@@ -1,24 +1,36 @@
 // @vitest-environment happy-dom
 import { act, render } from "@testing-library/react";
-import { Activity, type ActivityProps, createElement, createRef, StrictMode } from "react";
+import {
+  Activity,
+  createElement,
+  createRef,
+  StrictMode,
+  type ActivityProps,
+  type ReactNode,
+} from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type * as StandardEventsModule from "../../vendor/standard-events";
 import type { ViewEventElement } from "../../vendor/standard-events";
+import type { CollectionActions } from "../core/collection";
 import {
   defineViewEventElement,
   VIEW_EVENT_TAG_NAME,
 } from "../core/shopify-scripts/view-event-element";
 import { assert } from "../core/test-utils";
+import { CollectionProvider, useCollectionActions } from "./collection";
 import { CollectionView, type CollectionViewProps } from "./collection-view";
 
-vi.mock("../core/shopify-scripts/standard-events", () => ({
-  importStandardEventsFromCDN: () =>
-    Promise.resolve({
-      createViewEventElement: () => FakeViewEventElement,
-    } as Partial<typeof StandardEventsModule>),
-}));
+vi.mock("../core/shopify-scripts/standard-events", async () => {
+  const { fakeStandardEvents } = await import("../core/collection/__tests__/fake-standard-events");
+  return {
+    importStandardEventsFromCDN: () =>
+      Promise.resolve({
+        ...fakeStandardEvents,
+        createViewEventElement: () => FakeViewEventElement,
+      }),
+  };
+});
 
 // Records the props that the component gives React, so the `class` test does not depend on how
 // the installed React version maps `className` on custom elements.
@@ -46,6 +58,18 @@ class FakeViewEventElement extends HTMLElement {
 const collection = { id: "gid://shopify/Collection/1", handle: "shirts", title: "Shirts" };
 const otherCollection = { id: "gid://shopify/Collection/2", handle: "pants", title: "Pants" };
 
+function inProvider(children: ReactNode, handle = "shirts", urlSearch = "", dataSearch = "") {
+  return createElement(
+    CollectionProvider,
+    { data: { handle, dataSearch }, urlSearch, onChange: () => {} },
+    children,
+  );
+}
+
+function view(props: CollectionViewProps, children?: ReactNode) {
+  return inProvider(createElement(CollectionView, props, children), props.collection.handle);
+}
+
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 function getElement(container: HTMLElement) {
@@ -59,13 +83,13 @@ function payloadOf(element: Element) {
 }
 
 describe("CollectionView", () => {
+  let events: CustomEvent[];
+  const record = (event: Event) => events.push(event as CustomEvent);
+
   beforeAll(async () => {
     defineViewEventElement();
     await customElements.whenDefined(VIEW_EVENT_TAG_NAME);
   });
-
-  let events: CustomEvent[];
-  const record = (event: Event) => events.push(event as CustomEvent);
 
   beforeEach(() => {
     events = [];
@@ -79,8 +103,7 @@ describe("CollectionView", () => {
 
   it("renders the element with the view attributes, children, and HTML attributes", () => {
     const { container } = render(
-      createElement(
-        CollectionView,
+      view(
         {
           collection,
           productsCount: 8,
@@ -105,7 +128,7 @@ describe("CollectionView", () => {
 
   it("passes className as class before React renders the custom element", () => {
     vi.mocked(createElement).mockClear();
-    render(createElement(CollectionView, { collection, productsCount: 8, className: "grid" }));
+    render(view({ collection, productsCount: 8, className: "grid" }));
 
     const props = vi
       .mocked(createElement)
@@ -115,9 +138,7 @@ describe("CollectionView", () => {
   });
 
   it("renders a manual element and its payload on the server", () => {
-    const html = renderToString(
-      createElement(CollectionView, { collection, productsCount: 8, className: "grid" }),
-    );
+    const html = renderToString(view({ collection, productsCount: 8, className: "grid" }));
 
     expect(html).toContain(`<${VIEW_EVENT_TAG_NAME}`);
     expect(html).toContain('class="grid"');
@@ -127,19 +148,17 @@ describe("CollectionView", () => {
   });
 
   it("sends the view once on mount, again for a new handle, and not for a new productsCount", async () => {
-    const { container, rerender } = render(
-      createElement(CollectionView, { collection, productsCount: 8 }),
-    );
+    const { container, rerender } = render(view({ collection, productsCount: 8 }));
     await settle();
     expect(events).toHaveLength(1);
     const element = getElement(container);
 
-    rerender(createElement(CollectionView, { collection: { ...collection }, productsCount: 16 }));
+    rerender(view({ collection: { ...collection }, productsCount: 16 }));
     await settle();
     expect(events).toHaveLength(1);
     expect(payloadOf(element).collection.productsCount).toBe(16);
 
-    rerender(createElement(CollectionView, { collection: otherCollection, productsCount: 4 }));
+    rerender(view({ collection: otherCollection, productsCount: 4 }));
     await settle();
 
     expect(events).toHaveLength(2);
@@ -151,57 +170,40 @@ describe("CollectionView", () => {
   });
 
   it("sends the view once in StrictMode", async () => {
-    render(
-      createElement(
-        StrictMode,
-        null,
-        createElement(CollectionView, { collection, productsCount: 8 }),
-      ),
-    );
+    render(createElement(StrictMode, null, view({ collection, productsCount: 8 })));
     await settle();
 
     expect(events).toHaveLength(1);
   });
 
   it("sends the view only while an <Activity> shows it, and again each time it is shown", async () => {
-    const view = (mode: "hidden" | "visible") =>
-      createElement(
-        Activity,
-        { mode } as ActivityProps,
-        createElement(CollectionView, { collection, productsCount: 8 }),
-      );
+    const hideable = (mode: "hidden" | "visible") =>
+      createElement(Activity, { mode } as ActivityProps, view({ collection, productsCount: 8 }));
 
-    const { rerender } = render(view("hidden"));
+    const { rerender } = render(hideable("hidden"));
     await settle();
     expect(events).toHaveLength(0);
 
-    rerender(view("visible"));
+    rerender(hideable("visible"));
     await settle();
     expect(events).toHaveLength(1);
 
-    rerender(view("hidden"));
+    rerender(hideable("hidden"));
     await settle();
     expect(events).toHaveLength(1);
 
-    rerender(view("visible"));
+    rerender(hideable("visible"));
     await settle();
     expect(events).toHaveLength(2);
   });
-
   it("remounts the element with the intersect trigger for a new handle", () => {
     const { container, rerender } = render(
-      createElement(CollectionView, { collection, productsCount: 8, trigger: "intersect" }),
+      view({ collection, productsCount: 8, trigger: "intersect" }),
     );
     const element = getElement(container);
     expect(element.getAttribute("view-event-trigger")).toBe("intersect");
 
-    rerender(
-      createElement(CollectionView, {
-        collection: otherCollection,
-        productsCount: 4,
-        trigger: "intersect",
-      }),
-    );
+    rerender(view({ collection: otherCollection, productsCount: 4, trigger: "intersect" }));
 
     expect(getElement(container)).not.toBe(element);
   });
@@ -209,12 +211,7 @@ describe("CollectionView", () => {
   it("sends nothing by itself with the manual trigger, and elementRef sends the view", async () => {
     const elementRef = createRef<HTMLElement & ViewEventElement>();
     const { container } = render(
-      createElement(CollectionView, {
-        collection,
-        productsCount: 8,
-        trigger: "manual",
-        elementRef,
-      }),
+      view({ collection, productsCount: 8, trigger: "manual", elementRef }),
     );
     await settle();
     const element = getElement(container);
@@ -225,5 +222,111 @@ describe("CollectionView", () => {
     expect(elementRef.current).toBe(element);
     elementRef.current.dispatchViewEvent();
     expect(events).toHaveLength(1);
+  });
+});
+
+type UpdateEvent = Event & {
+  collection: { productsCount: number };
+  promise: Promise<{ productsCount: number }>;
+};
+
+let actions: CollectionActions | undefined;
+function Controls() {
+  actions = useCollectionActions();
+  return null;
+}
+
+function getActions() {
+  assert(actions, "expected the collection actions");
+  return actions;
+}
+
+function page(urlSearch: string, dataSearch: string, productsCount: number) {
+  return inProvider(
+    createElement(CollectionView, { collection, productsCount }, createElement(Controls)),
+    "shirts",
+    urlSearch,
+    dataSearch,
+  );
+}
+
+describe("CollectionView updates", () => {
+  const events: UpdateEvent[] = [];
+  const record = (event: Event) => events.push(event as UpdateEvent);
+  const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  beforeAll(async () => {
+    defineViewEventElement();
+    await customElements.whenDefined(VIEW_EVENT_TAG_NAME);
+  });
+
+  afterEach(() => {
+    document.removeEventListener("shopify:collection:update", record);
+    events.length = 0;
+    actions = undefined;
+    vi.restoreAllMocks();
+  });
+
+  it("throws outside a CollectionProvider", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(() => render(createElement(CollectionView, { collection, productsCount: 1 }))).toThrow(
+      "CollectionView must be used inside a <CollectionProvider>.",
+    );
+  });
+
+  it("sends an update from the element for a sort change and resolves with the new count", async () => {
+    document.addEventListener("shopify:collection:update", record);
+    const viewTargets: EventTarget[] = [];
+    const recordView = (viewEvent: Event) => {
+      if (viewEvent.target) viewTargets.push(viewEvent.target);
+    };
+    document.addEventListener("shopify:collection:view", recordView);
+    const { container, rerender } = render(page("", "", 8));
+    await flush();
+    document.removeEventListener("shopify:collection:view", recordView);
+
+    act(() => getActions().setSortKey("PRICE"));
+
+    expect(events.map((event) => event.collection.productsCount)).toEqual([8]);
+    const event = events[0];
+    assert(event, "expected an update event");
+    // The element that sent the view also sends the updates.
+    expect(event.target).toBe(getElement(container));
+    expect(viewTargets).toEqual([getElement(container)]);
+
+    // The router moves to the new URL first, then the loader data arrives.
+    rerender(page("sort_by=price-ascending", "", 8));
+    rerender(page("sort_by=price-ascending", "sort_by=price-ascending", 3));
+
+    await expect(event.promise).resolves.toEqual({ productsCount: 3 });
+  });
+
+  it("resolves both updates when a filter is turned on and off before the URL changes", async () => {
+    document.addEventListener("shopify:collection:update", record);
+    render(page("", "", 8));
+    await flush();
+
+    act(() => getActions().toggleFilter({ available: true }));
+    act(() => getActions().toggleFilter({ available: true }));
+
+    expect(events).toHaveLength(2);
+    await expect(Promise.all(events.map((event) => event.promise))).resolves.toEqual([
+      { productsCount: 8 },
+      { productsCount: 8 },
+    ]);
+  });
+
+  it("rejects a pending update with an AbortError on unmount", async () => {
+    document.addEventListener("shopify:collection:update", record);
+    const { unmount } = render(page("", "", 8));
+    await flush();
+
+    act(() => getActions().setSortKey("PRICE"));
+    unmount();
+
+    const event = events[0];
+    assert(event, "expected an update event");
+    await expect(event.promise).rejects.toMatchObject({ name: "AbortError" });
   });
 });
