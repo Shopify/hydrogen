@@ -63,12 +63,15 @@ export type CollectionViewProps = CollectionViewOptions &
  * `<Activity>`, an element with the `connect` trigger sends the view event again each time it is
  * shown. Each update event has the products count before the change. Its promise resolves with the
  * new `productsCount` when the new results render, and rejects with an `AbortError` when the
- * collection changes or the component unmounts first. Back and forward navigation send no update
- * event.
+ * collection changes, when back or forward navigation leaves the change, or when the component
+ * unmounts first. Back and forward navigation send no update event.
  *
  * Set `trigger` to change when the view event is sent, such as `intersect`. With
  * `trigger="manual"`, the component doesn't send the view event: pass an `elementRef` and call
  * `elementRef.current.dispatchViewEvent()`. The trigger doesn't change the update events.
+ *
+ * On a page without filters and without `CollectionProvider`, render `VIEW_EVENT_TAG_NAME`
+ * with the attributes from `getCollectionViewAttributes` from `@shopify/hydrogen` instead.
  *
  * @param props - The collection, the products count, the trigger, the element ref, the children, and HTML attributes for the element.
  * @returns The collection view element.
