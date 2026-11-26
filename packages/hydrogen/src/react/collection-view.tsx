@@ -104,6 +104,8 @@ export function CollectionView(props: CollectionViewProps): ReactElement {
     viewRef.current = { collection, productsCount };
   });
 
+  // With the `connect` trigger, sends the view on mount, when the handle changes, and when an
+  // <Activity> shows it again.
   useViewEvent(ref, sendsOnConnect, collection.handle);
 
   useEffect(() => {
