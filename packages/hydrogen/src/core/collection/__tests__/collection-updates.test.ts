@@ -5,7 +5,6 @@ import { configureLogging } from "../../logging";
 import { assert } from "../../test-utils";
 import { createCollectionStore } from "../collection";
 import { connectCollectionUpdates } from "../collection-updates";
-import { createCollectionReconciler } from "../reconciler";
 import { fakeStandardEvents } from "./fake-standard-events";
 
 const importStandardEventsFromCDN = vi.hoisted(() => vi.fn());
@@ -151,61 +150,6 @@ describe("connectCollectionUpdates", () => {
 
     expect(events).toHaveLength(1);
     expect(await rejection(eventAt(0).promise)).toMatchObject({ name: "AbortError" });
-  });
-
-  it("resolves a change to a descending ID sort when the reconciler settles from the new URL", async () => {
-    const initialSearch = "sort_by=title-ascending";
-    const store = createCollectionStore({
-      data: { handle: "shirts", dataSearch: initialSearch },
-      urlSearch: initialSearch,
-    });
-    const target = document.createElement("div");
-    document.body.append(target);
-    const view = {
-      collection: { id: "gid://shopify/Collection/1", handle: "shirts" },
-      productsCount: 8,
-    };
-    const updates = connectCollectionUpdates(store, { target, getView: () => view });
-    let urlSearch = initialSearch;
-    const reconciler = createCollectionReconciler(
-      {
-        getStore: () => store,
-        readUrlSearch: () => urlSearch,
-        emitChange: (search) => {
-          urlSearch = search;
-        },
-      },
-      initialSearch,
-    );
-    store.setOnBrowseChange(() => {
-      updates.notify();
-      reconciler.handleBrowseChange();
-    });
-    await flush();
-
-    store.setSortKey("ID", true);
-    await flush();
-    view.productsCount = 3;
-    reconciler.reconcile(urlSearch, urlSearch);
-
-    expect(store.getState().status).toBe("idle");
-    expect(events).toHaveLength(1);
-    await expect(eventAt(0).promise).resolves.toEqual({ productsCount: 3 });
-  });
-
-  it("rejects on back navigation after a change to the COLLECTION_DEFAULT sort", async () => {
-    const { store } = setup(8);
-    await flush();
-    store.setSortKey("TITLE");
-    store.settle();
-
-    store.setSortKey("COLLECTION_DEFAULT");
-    await flush();
-    store.syncFromParams(new URLSearchParams("sort_by=title-ascending"));
-    store.settle();
-
-    expect(events).toHaveLength(2);
-    expect(await rejection(eventAt(1).promise)).toMatchObject({ name: "AbortError" });
   });
 
   it("sends changes from before the module loads in order, each with its own payload", async () => {

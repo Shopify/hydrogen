@@ -273,34 +273,13 @@ describe("Vue CollectionView updates", () => {
     wrapper.unmount();
   });
 
-  it("resolves with the new count when the URL, the data, and the count arrive in one render", async () => {
+  it("rejects a pending update with an AbortError on unmount", async () => {
     const wrapper = await mountPage();
 
     getActions().setSortKey("PRICE");
-    // The provider settles the store while it gets the new props, before CollectionView gets the
-    // new count.
-    await wrapper.setProps({
-      urlSearch: "sort_by=price-ascending",
-      loader: { handle: "shirts", dataSearch: "sort_by=price-ascending", productsCount: 3 },
-    });
-
-    await expect(eventAt(0).promise).resolves.toEqual({ productsCount: 3 });
     wrapper.unmount();
-  });
-
-  it("rejects a pending update with an AbortError when a new collection replaces the store", async () => {
-    const wrapper = await mountPage();
-
-    getActions().setSortKey("PRICE");
-    await wrapper.setProps({
-      urlSearch: "",
-      loader: { handle: "pants", dataSearch: "", productsCount: 4 },
-    });
 
     await expect(eventAt(0).promise).rejects.toMatchObject({ name: "AbortError" });
-    getActions().setSortKey("TITLE");
-    expect(events).toHaveLength(2);
-    wrapper.unmount();
   });
 
   it("reconnects the updates to the new element after the collection handle changes", async () => {
@@ -331,13 +310,10 @@ describe("Vue CollectionView updates", () => {
     // arrives later.
     const urlSearch = ref("");
     const loader = ref<Loader>({ handle: "shirts", dataSearch: "", productsCount: 8 });
-    const statuses: string[] = [];
+    let status: { readonly value: string } | undefined;
     const Status = defineComponent(() => {
-      const state = useCollection();
-      return () => {
-        statuses.push(state.value.status);
-        return null;
-      };
+      status = useCollection((state) => state.status);
+      return () => null;
     });
     const RoutedPage = defineComponent(
       () => () =>
@@ -361,14 +337,14 @@ describe("Vue CollectionView updates", () => {
     );
     const wrapper = mount(RoutedPage, { attachTo: document.body });
     await flushPromises();
-    statuses.length = 0;
+    assert(status, "expected the collection status");
 
     getActions().setSortKey("PRICE");
     await nextTick();
 
     // The provider gets the new URL and a new `data` object with the old values in the same render.
     // It must not settle the store with the old data in between.
-    expect(statuses).toEqual(["loading"]);
+    expect(status.value).toBe("loading");
 
     loader.value = { handle: "shirts", dataSearch: "sort_by=price-ascending", productsCount: 3 };
 

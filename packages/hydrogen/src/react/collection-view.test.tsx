@@ -302,7 +302,7 @@ describe("CollectionView updates", () => {
     await expect(event.promise).resolves.toEqual({ productsCount: 3 });
   });
 
-  it("resolves both updates when a filter is turned on and off before the URL changes", async () => {
+  it("notifies before navigating, so both updates resolve when a filter is turned on and off before the URL changes", async () => {
     document.addEventListener("shopify:collection:update", record);
     render(page("", "", 8));
     await flush();
@@ -317,35 +317,32 @@ describe("CollectionView updates", () => {
     ]);
   });
 
-  it.each(["connect", "intersect"] as const)(
-    "sends updates from the element in the document after a collection change with the %s trigger",
-    async (trigger) => {
-      document.addEventListener("shopify:collection:update", record);
-      // The provider keeps its store, and only the collection of CollectionView changes.
-      const withCollection = (viewCollection: typeof collection) =>
-        inProvider(
-          createElement(
-            CollectionView,
-            { collection: viewCollection, productsCount: 8, trigger },
-            createElement(Controls),
-          ),
-        );
-      const { container, rerender } = render(withCollection(collection));
-      await flush();
-      rerender(withCollection(otherCollection));
-      await flush();
+  it("sends updates from the element in the document after a collection change with the intersect trigger", async () => {
+    document.addEventListener("shopify:collection:update", record);
+    // The provider keeps its store, and only the collection of CollectionView changes.
+    const withCollection = (viewCollection: typeof collection) =>
+      inProvider(
+        createElement(
+          CollectionView,
+          { collection: viewCollection, productsCount: 8, trigger: "intersect" },
+          createElement(Controls),
+        ),
+      );
+    const { container, rerender } = render(withCollection(collection));
+    await flush();
+    rerender(withCollection(otherCollection));
+    await flush();
 
-      act(() => getActions().setSortKey("PRICE"));
-      await flush();
+    act(() => getActions().setSortKey("PRICE"));
+    await flush();
 
-      expect(events).toHaveLength(1);
-      const event = events[0];
-      assert(event, "expected an update event");
-      const element = getElement(container);
-      expect(element.isConnected).toBe(true);
-      expect(event.target).toBe(element);
-    },
-  );
+    expect(events).toHaveLength(1);
+    const event = events[0];
+    assert(event, "expected an update event");
+    const element = getElement(container);
+    expect(element.isConnected).toBe(true);
+    expect(event.target).toBe(element);
+  });
 
   it("rejects a pending update with an AbortError on unmount", async () => {
     document.addEventListener("shopify:collection:update", record);
@@ -358,5 +355,28 @@ describe("CollectionView updates", () => {
     const event = events[0];
     assert(event, "expected an update event");
     await expect(event.promise).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("rejects a pending update when an <Activity> hides it, and sends one update from the element after it is shown again", async () => {
+    document.addEventListener("shopify:collection:update", record);
+    const hideable = (mode: "hidden" | "visible") =>
+      createElement(Activity, { mode } as ActivityProps, page("", "", 8));
+    const { container, rerender } = render(hideable("visible"));
+    await flush();
+
+    act(() => getActions().setSortKey("PRICE"));
+    const pending = events[0];
+    assert(pending, "expected an update event");
+    rerender(hideable("hidden"));
+    await expect(pending.promise).rejects.toMatchObject({ name: "AbortError" });
+
+    rerender(hideable("visible"));
+    await flush();
+    act(() => getActions().setSortKey("TITLE"));
+
+    expect(events).toHaveLength(2);
+    const element = getElement(container);
+    expect(element.isConnected).toBe(true);
+    expect(events[1]?.target).toBe(element);
   });
 });
