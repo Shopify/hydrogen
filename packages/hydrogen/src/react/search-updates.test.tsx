@@ -84,4 +84,17 @@ describe("SearchUpdates", () => {
 
     await expect(event.promise).resolves.toEqual({ totalCount: 0 });
   });
+
+  it("rejects a pending update with an AbortError on unmount", async () => {
+    document.addEventListener("shopify:search:update", record);
+    const { unmount } = render(page("q=shirt", "q=shirt", 12));
+    await flush();
+
+    act(() => getActions().setSortKey("PRICE"));
+    unmount();
+
+    const [event] = events;
+    assert(event, "expected a search update event");
+    await expect(event.promise).rejects.toMatchObject({ name: "AbortError" });
+  });
 });

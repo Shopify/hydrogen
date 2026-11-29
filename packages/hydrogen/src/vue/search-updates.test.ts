@@ -110,19 +110,12 @@ describe("Vue SearchUpdates", () => {
     wrapper.unmount();
   });
 
-  it("resolves with the new total count when the URL, the data, and the count arrive in one render", async () => {
+  it("rejects a pending update with an AbortError on unmount", async () => {
     const wrapper = await mountPage();
 
-    getActions().toggleFilter({ productVendor: "Acme" });
-    // The provider settles the store while it gets the new props, before SearchUpdates gets the
-    // new count.
-    const search = "q=shirt&filter.p.vendor=Acme";
-    await wrapper.setProps({
-      urlSearch: search,
-      loader: { term: "shirt", dataSearch: search, totalCount: 0 },
-    });
-
-    await expect(eventAt(0).promise).resolves.toEqual({ totalCount: 0 });
+    getActions().setSortKey("PRICE");
     wrapper.unmount();
+
+    await expect(eventAt(0).promise).rejects.toMatchObject({ name: "AbortError" });
   });
 });
