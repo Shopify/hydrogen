@@ -120,7 +120,9 @@ export function CollectionView(props: CollectionViewProps): ReactElement {
       unregister();
       updates.disconnect();
     };
-  }, [store, registerBrowseChangeListener]);
+    // With the `intersect` and `dialog` triggers, the element is keyed on the handle, so a new
+    // collection gets a new element. Connect again so the update events start at the new element.
+  }, [store, registerBrowseChangeListener, collection.handle]);
 
   const mergedRef = useCallback(
     (element: (HTMLElement & ViewEventElement) | null) => {

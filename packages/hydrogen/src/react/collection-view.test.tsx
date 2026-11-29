@@ -317,6 +317,36 @@ describe("CollectionView updates", () => {
     ]);
   });
 
+  it.each(["connect", "intersect"] as const)(
+    "sends updates from the element in the document after a collection change with the %s trigger",
+    async (trigger) => {
+      document.addEventListener("shopify:collection:update", record);
+      // The provider keeps its store, and only the collection of CollectionView changes.
+      const withCollection = (viewCollection: typeof collection) =>
+        inProvider(
+          createElement(
+            CollectionView,
+            { collection: viewCollection, productsCount: 8, trigger },
+            createElement(Controls),
+          ),
+        );
+      const { container, rerender } = render(withCollection(collection));
+      await flush();
+      rerender(withCollection(otherCollection));
+      await flush();
+
+      act(() => getActions().setSortKey("PRICE"));
+      await flush();
+
+      expect(events).toHaveLength(1);
+      const event = events[0];
+      assert(event, "expected an update event");
+      const element = getElement(container);
+      expect(element.isConnected).toBe(true);
+      expect(event.target).toBe(element);
+    },
+  );
+
   it("rejects a pending update with an AbortError on unmount", async () => {
     document.addEventListener("shopify:collection:update", record);
     const { unmount } = render(page("", "", 8));
