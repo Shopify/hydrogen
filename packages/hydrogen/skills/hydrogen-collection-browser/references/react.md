@@ -23,9 +23,14 @@ import {
   type MoneyV2,
   type ProductFilter,
 } from "@shopify/hydrogen";
-import { CollectionProvider, useCollection, useCollectionForm } from "@shopify/hydrogen/react";
+import {
+  CollectionProvider,
+  useCollection,
+  useCollectionActions,
+  useCollectionForm,
+} from "@shopify/hydrogen/react";
 import type { ProductFilter as StorefrontApiProductFilter } from "@shopify/hydrogen/storefront-api-types";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type MouseEvent } from "react";
 ```
 
 Use `getSortByValue(...)` for option values so the `sort_by` query param round-trips through `parseCollectionParams()`:
@@ -386,18 +391,33 @@ function chipLabel(filter: ProductFilter, availableFilters: AvailableFilter[]): 
   return describeFilter(filter);
 }
 
+// Runs the store action for a plain click, so `CollectionView` sends the update event. The link
+// still works without JavaScript and for clicks with a modifier key or another button.
+function onPlainClick(action: () => void) {
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    action();
+  };
+}
+
 function ActiveFilterChip({ availableFilters, collectionPath, filter, state }: Props) {
+  const { toggleFilter } = useCollectionActions();
   const currentParams = serializeCollectionParams(state);
   const removal = getFilterRemovalUrl(currentParams, filter);
   const href = removal === "?" ? collectionPath : `${collectionPath}${removal}`;
 
   return (
-    <a href={href}>
+    <a href={href} onClick={onPlainClick(() => toggleFilter(filter))}>
       {chipLabel(filter, availableFilters)}
     </a>
   );
 }
 ```
+
+Render clear-all the same way: a link for no-JS and modified clicks, with `onClick={onPlainClick(reset)}` from `useCollectionActions()`.
 
 When passing `browse.filters` into a `gql()` query variable typed from Storefront API introspection, match the app's established pattern. The Hydrogen examples cast the parsed filters to the generated Storefront API `ProductFilter` type at the query variable boundary:
 

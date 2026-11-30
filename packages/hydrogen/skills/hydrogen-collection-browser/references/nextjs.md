@@ -109,7 +109,7 @@ For search forms:
 
 ## Links And Clear URLs
 
-Use `next/link` for clear links and active filter chips. If a removal URL is `"?"`, link to the base pathname. For search pages, preserve `q` when removing filters.
+Use `next/link` for clear links and active filter chips. If a removal URL is `"?"`, link to the base pathname. For search pages, preserve `q` when removing filters. On a plain click, call `event.preventDefault()` and the store action (`toggleFilter(filter)` for a chip, `reset()` for clear-all) instead of following the link, so `CollectionView` sends the update event. See `ActiveFilterChip` in the React reference.
 
 ## Gotchas
 
