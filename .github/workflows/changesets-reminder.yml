@@ -12,7 +12,7 @@ jobs:
   remind:
     name: Changeset Reminder
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && github.actor != 'shopify-build-cli[bot]' }}
     permissions:
       contents: read
       pull-requests: write # post the reminder, and hide it once a changeset is added
