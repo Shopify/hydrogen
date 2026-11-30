@@ -152,6 +152,19 @@ describe("connectCollectionUpdates", () => {
     expect(await rejection(eventAt(0).promise)).toMatchObject({ name: "AbortError" });
   });
 
+  it("sends an update when the customer goes back to the earlier filters and sort before back navigation loads", async () => {
+    const { store } = setup();
+    await flush();
+
+    // Back navigation syncs the store without `notify()`, and its data hasn't loaded yet.
+    store.syncFromParams(new URLSearchParams("sort_by=title-ascending"));
+    await Promise.resolve();
+    store.reset();
+
+    expect(events).toHaveLength(1);
+    expect(eventAt(0)).not.toHaveProperty("sortKey");
+  });
+
   it("sends changes from before the module loads in order, each with its own payload", async () => {
     const load = Promise.withResolvers<unknown>();
     importStandardEventsFromCDN.mockReturnValue(load.promise);
