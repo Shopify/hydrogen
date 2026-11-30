@@ -118,7 +118,7 @@ jobs:
 
       - name: Upload Playwright report
         if: failure()
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: storefront-e2e-report-${{ matrix.template.port }}
           path: packages/storefront-e2e/playwright-report/
@@ -127,7 +127,7 @@ jobs:
 
       - name: Upload Playwright JSON results
         if: failure()
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: storefront-e2e-results-${{ matrix.template.port }}
           path: packages/storefront-e2e/playwright-results.json
@@ -136,7 +136,7 @@ jobs:
 
       - name: Upload template dev log
         if: failure()
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: storefront-e2e-dev-log-${{ matrix.template.port }}
           path: template-dev.log
