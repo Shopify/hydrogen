@@ -162,6 +162,50 @@ describe("handleShopifyApiProxy", () => {
     expect(headers.get("x-custom-header")).toBe("custom-value");
   });
 
+  it("does not forward Web Bot Auth fields, which sign the storefront authority", async () => {
+    await handleShopifyApiProxy(
+      new Request("https://my-app.com/__shopify/browsing_context_suggestions.json", {
+        headers: {
+          signature: "sig1=:c2lnbmF0dXJl:",
+          "signature-agent": '"https://agent.example"',
+          "signature-input": 'sig1=("@authority" "signature-agent");tag="web-bot-auth"',
+          "user-agent": "Bot/1.0",
+        },
+      }),
+    );
+
+    const call = mockFetch.mock.calls[0];
+    assert(call, "expected fetch to be called");
+    expect(call[0].href).toBe("https://test-store.myshopify.com/browsing_context_suggestions.json");
+    const headers = new Headers(call[1].headers);
+    expect(headers.get("signature")).toBeNull();
+    expect(headers.get("signature-agent")).toBeNull();
+    expect(headers.get("signature-input")).toBeNull();
+    expect(headers.get("user-agent")).toBe("Bot/1.0");
+  });
+
+  it.each([
+    "shopify-buyer-signals-input",
+    "shopify-buyer-signals-signature",
+    "shopify-storefront-buyer-authority",
+    "shopify-storefront-buyer-ja4",
+    "shopify-storefront-buyer-signature",
+    "shopify-storefront-buyer-signature-agent",
+    "shopify-storefront-buyer-signature-input",
+    "shopify-storefront-buyer-user-agent",
+  ])("does not forward the caller-set %s header", async (header) => {
+    await handleShopifyApiProxy(
+      new Request("https://my-app.com/__shopify/api/collect", {
+        method: "POST",
+        headers: { [header]: "forged" },
+      }),
+    );
+
+    const call = mockFetch.mock.calls[0];
+    assert(call, "expected fetch to be called");
+    expect(new Headers(call[1].headers).get(header)).toBeNull();
+  });
+
   it("consumes upstream cookies from SFR responses and strips timing", async () => {
     const headers = new Headers({ "server-timing": '_y;desc="unique"' });
     headers.append("set-cookie", "future_cookie=value; Path=/; Secure");

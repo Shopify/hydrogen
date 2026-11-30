@@ -1,4 +1,4 @@
-import { PROXY_REQUEST_HEADER_DENYLIST } from "../../headers";
+import { STOREFRONT_PROXY_REQUEST_HEADER_DENYLIST } from "../../headers";
 import { SHOPIFY_API_PROXY_PREFIX, SHOPIFY_API_PROXY_RE } from "../../url";
 import type { HydrogenRouteInterceptor } from "../route-types";
 import { rewriteShopifyJsPathname } from "./ajax-api";
@@ -8,7 +8,7 @@ const SHOPIFY_API_PROXY_ROOT_RE = /^\/__shopify\/*$/;
 
 const proxyShopifyApiRequest = createProxyInterceptor({
   match: SHOPIFY_API_PROXY_RE,
-  requestHeaders: { deny: PROXY_REQUEST_HEADER_DENYLIST },
+  requestHeaders: { deny: STOREFRONT_PROXY_REQUEST_HEADER_DENYLIST },
   rewritePathname: (pathname) => {
     const upstreamPathname =
       "/" + pathname.slice(SHOPIFY_API_PROXY_PREFIX.length).replace(/^\/+/, "");

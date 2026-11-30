@@ -15,6 +15,14 @@ export const SHOPIFY_UNIQUE_TOKEN_HEADER = "X-Shopify-UniqueToken";
 export const SHOPIFY_VISIT_TOKEN_HEADER = "X-Shopify-VisitToken";
 export const STOREFRONT_ACCESS_TOKEN_HEADER = "X-Shopify-Storefront-Access-Token";
 export const STOREFRONT_BUYER_IP_HEADER = "Shopify-Storefront-Buyer-IP";
+export const STOREFRONT_BUYER_AUTHORITY_HEADER = "Shopify-Storefront-Buyer-Authority";
+export const STOREFRONT_BUYER_JA4_HEADER = "Shopify-Storefront-Buyer-JA4";
+export const STOREFRONT_BUYER_USER_AGENT_HEADER = "Shopify-Storefront-Buyer-User-Agent";
+export const STOREFRONT_BUYER_SIGNATURE_HEADER = "Shopify-Storefront-Buyer-Signature";
+export const STOREFRONT_BUYER_SIGNATURE_INPUT_HEADER = "Shopify-Storefront-Buyer-Signature-Input";
+export const STOREFRONT_BUYER_SIGNATURE_AGENT_HEADER = "Shopify-Storefront-Buyer-Signature-Agent";
+export const BUYER_SIGNALS_INPUT_HEADER = "Shopify-Buyer-Signals-Input";
+export const BUYER_SIGNALS_SIGNATURE_HEADER = "Shopify-Buyer-Signals-Signature";
 export const STOREFRONT_PRIVATE_TOKEN_HEADER = "Shopify-Storefront-Private-Token";
 export const STOREFRONT_URL_HEADER = "x-storefront-url";
 
@@ -39,6 +47,9 @@ export type StandardHeaderName =
   | "proxy-authorization"
   | "referer"
   | typeof SEC_GPC_HEADER
+  | "signature"
+  | "signature-agent"
+  | "signature-input"
   | typeof SURROGATE_CONTROL_HEADER
   | "te"
   | "trailer"
@@ -58,6 +69,8 @@ export type StandardHeaderName =
   | "x-shopify-client-ip";
 
 export type ShopifyHeaderName =
+  | typeof BUYER_SIGNALS_INPUT_HEADER
+  | typeof BUYER_SIGNALS_SIGNATURE_HEADER
   | typeof CONSENT_MANAGEMENT_HEADER
   | typeof HYDROGEN_VERSION_HEADER
   | typeof REQUEST_GROUP_ID_HEADER
@@ -70,7 +83,13 @@ export type ShopifyHeaderName =
   | typeof SHOPIFY_UNIQUE_TOKEN_HEADER
   | typeof SHOPIFY_VISIT_TOKEN_HEADER
   | typeof STOREFRONT_ACCESS_TOKEN_HEADER
+  | typeof STOREFRONT_BUYER_AUTHORITY_HEADER
   | typeof STOREFRONT_BUYER_IP_HEADER
+  | typeof STOREFRONT_BUYER_JA4_HEADER
+  | typeof STOREFRONT_BUYER_SIGNATURE_AGENT_HEADER
+  | typeof STOREFRONT_BUYER_SIGNATURE_HEADER
+  | typeof STOREFRONT_BUYER_SIGNATURE_INPUT_HEADER
+  | typeof STOREFRONT_BUYER_USER_AGENT_HEADER
   | typeof STOREFRONT_ID_HEADER
   | typeof STOREFRONT_PRIVATE_TOKEN_HEADER
   | typeof STOREFRONT_URL_HEADER;
@@ -152,7 +171,11 @@ export const AJAX_API_REQUEST_HEADER_ALLOWLIST = defineHeaderList(
 // `content-length` are also removed so fetch can derive them for the upstream
 // request. See https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.1
 // Client IP and forwarding headers are removed because the caller controls them.
+// Buyer signal headers are removed for the same reason: on Oxygen, only the platform's
+// outbound worker may set them, from the original request it received.
 export const PROXY_REQUEST_HEADER_DENYLIST = defineHeaderList(
+  BUYER_SIGNALS_INPUT_HEADER,
+  BUYER_SIGNALS_SIGNATURE_HEADER,
   "cf-connecting-ip",
   "connection",
   "content-length",
@@ -162,7 +185,13 @@ export const PROXY_REQUEST_HEADER_DENYLIST = defineHeaderList(
   "oxygen-buyer-ip",
   "proxy-authenticate",
   "proxy-authorization",
+  STOREFRONT_BUYER_AUTHORITY_HEADER,
   STOREFRONT_BUYER_IP_HEADER,
+  STOREFRONT_BUYER_JA4_HEADER,
+  STOREFRONT_BUYER_SIGNATURE_AGENT_HEADER,
+  STOREFRONT_BUYER_SIGNATURE_HEADER,
+  STOREFRONT_BUYER_SIGNATURE_INPUT_HEADER,
+  STOREFRONT_BUYER_USER_AGENT_HEADER,
   "te",
   "trailer",
   "transfer-encoding",
@@ -177,4 +206,20 @@ export const PROXY_REQUEST_HEADER_DENYLIST = defineHeaderList(
   "x-forwarded-ssl",
   "x-real-ip",
   "x-shopify-client-ip",
+);
+
+// Web Bot Auth (RFC 9421) fields sign the storefront authority the buyer requested.
+// A proxy that sends the request to the store's `myshopify.com` domain changes that
+// authority, so a forwarded signature can never verify there. Shopify then records a
+// signature mismatch instead of an unsigned request. On Oxygen, the platform forwards
+// the buyer's original fields in separate, signed headers.
+export const WEB_BOT_AUTH_REQUEST_HEADERS = defineHeaderList(
+  "signature",
+  "signature-agent",
+  "signature-input",
+);
+
+export const STOREFRONT_PROXY_REQUEST_HEADER_DENYLIST = defineHeaderList(
+  ...PROXY_REQUEST_HEADER_DENYLIST,
+  ...WEB_BOT_AUTH_REQUEST_HEADERS,
 );
