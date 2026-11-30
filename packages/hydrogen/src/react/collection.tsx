@@ -24,9 +24,6 @@ import {
   type CollectionStore,
 } from "../core/collection";
 import type { CollectionState } from "../core/collection";
-import { getLogger } from "../core/logging";
-
-const log = getLogger("collection");
 
 const CollectionContext = createContext<CollectionStore | null>(null);
 
@@ -112,14 +109,7 @@ export function CollectionProvider({
       urlSearchRef.current,
     );
     store.setOnBrowseChange(() => {
-      for (const listener of browseChangeListeners) {
-        // Analytics must never stop the navigation.
-        try {
-          listener();
-        } catch (error) {
-          log.error("collection browse change listener failed", { error });
-        }
-      }
+      for (const listener of browseChangeListeners) listener();
       reconcilerRef.current?.handleBrowseChange();
     });
     return () => {

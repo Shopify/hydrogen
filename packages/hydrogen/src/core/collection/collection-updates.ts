@@ -114,11 +114,6 @@ export function connectCollectionUpdates(
     for (const update of updates) update.reject(new DOMException(ABORT_MESSAGE, "AbortError"));
   };
 
-  const abortOtherCollections = () => {
-    const { handle } = getView().collection;
-    abort(pending.filter((update) => update.handle !== handle));
-  };
-
   // A filter or sort change without `notify()`, such as back or forward navigation, leaves the
   // pending changes.
   const checkChangeWithoutNotify = () => {
@@ -179,7 +174,6 @@ export function connectCollectionUpdates(
   // microtask for `notify()`.
   const unsubscribe = store.subscribe((state) =>
     guard(() => {
-      if (pending.length > 0) abortOtherCollections();
       if (!checkScheduled && !browseStateEqual(state, notified)) {
         checkScheduled = true;
         queueMicrotask(() => {
