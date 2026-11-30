@@ -62,9 +62,8 @@ async function tryAddProductToCart(
   await expect(overlayLine).toBeVisible({ timeout: CART_SETTLE_TIMEOUT_MS });
   // The drawer can show the optimistic line before the add request settles. Navigating away
   // then aborts the request, and a new cart's cookie never lands.
-  await expect(overlayLine).not.toHaveAttribute("aria-busy", "true", {
-    timeout: CART_SETTLE_TIMEOUT_MS,
-  });
+  const busy = page.locator(':is([aria-busy="true"], :has([aria-busy="true"]))');
+  await expect(overlayLine.and(busy)).toHaveCount(0, { timeout: CART_SETTLE_TIMEOUT_MS });
   await page.goto(cartPath);
   await expectCartLine(page, expectation);
 
