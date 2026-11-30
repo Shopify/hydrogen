@@ -6573,6 +6573,34 @@ describe("changes during the first cart load", () => {
       expect([...store.getState().pending.lines]).toEqual(["line-existing"]);
     });
 
+    it("holds a form add submitted before connect() until the first load lands", async () => {
+      store.destroy();
+      const firstLoad = createDeferred<{ cart: CartData | null }>();
+      mockGetCart.mockReset();
+      mockGetCart.mockReturnValueOnce(firstLoad.promise);
+      store = createCartStore();
+      await getShopifyStandardActions();
+
+      void formAdd();
+      store.connect();
+      await macrotask();
+
+      expect(mockUpdateCart).not.toHaveBeenCalled();
+      expect(mockGetCart).toHaveBeenCalledTimes(1);
+
+      firstLoad.resolve({
+        cart: makeCartState({
+          totalQuantity: LOADED_QUANTITY,
+          lines: [lineWithMerchandise("line-existing", LOADED_QUANTITY, VARIANT_ADDED)],
+        }),
+      });
+      await vi.waitFor(() => expect(mockUpdateCart).toHaveBeenCalledTimes(1));
+
+      expect(getCartLines(store.getState().data).map((line) => [line.id, line.quantity])).toEqual([
+        ["line-existing", LOADED_QUANTITY + 1],
+      ]);
+    });
+
     it("lets the analytics tracker take the loaded cart as its baseline", async () => {
       const publish = vi.fn();
       Object.assign(window.Shopify as object, {
