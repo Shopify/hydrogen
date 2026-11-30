@@ -19,7 +19,7 @@ jobs:
   templates:
     name: ${{ matrix.template.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       npm_config_registry: https://registry.npmjs.org/
       PLAYWRIGHT_BROWSER_CHANNEL: chrome
@@ -108,6 +108,14 @@ jobs:
         env:
           STOREFRONT_BASE_URL: http://localhost:${{ matrix.template.port }}/
           STOREFRONT_SKIP_NO_JS_VARIANTS: ${{ matrix.template.directory == 'examples/nextjs' }}
+
+      # DIAGNOSTICS (temporary): repeat the flaky stock-limit test to catch a failing first cart read.
+      - name: Repeat stock-limit cart test
+        if: always() && matrix.template.directory == 'templates/react-router'
+        timeout-minutes: 15
+        run: pnpm --filter @shopify/storefront-e2e exec playwright test specs/cart/cart.spec.ts -g "rolls back an optimistic add" --repeat-each 40 --reporter=list
+        env:
+          STOREFRONT_BASE_URL: http://localhost:${{ matrix.template.port }}/
 
       - name: Stop server
         if: always()

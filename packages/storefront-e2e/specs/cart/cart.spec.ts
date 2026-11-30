@@ -1,7 +1,7 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Request } from "@playwright/test";
 
 import { createContractError } from "../../src/contract";
-import { test, type CartTestProduct } from "./config";
+import { test, type CartTestProduct, type StockLimitCartTestProduct } from "./config";
 
 const CART_SETTLE_TIMEOUT_MS = 15_000;
 const ADD_TO_CART_NAME = /add to cart/i;
@@ -49,7 +49,81 @@ test("cart rolls back an optimistic add beyond available stock", async ({ data, 
     return;
   }
 
-  const expectation = await tryAddProductToCart(page, product, data.paths.cart);
+  // DIAGNOSTICS (temporary): record what happens to the cart reads, printed only on failure.
+  const diagnostics = recordCartDiagnostics(page);
+
+  try {
+    await runStockLimitScenario(page, product, data.paths.cart, diagnostics.note);
+  } catch (error) {
+    console.log(`[cart-diagnostics]\n${diagnostics.lines.join("\n")}`);
+    throw error;
+  }
+});
+
+function isCartRequest(request: Request): boolean {
+  return new URL(request.url()).pathname.endsWith("/api/cart");
+}
+
+function frameUrl(request: Request): string {
+  try {
+    return request.frame().url();
+  } catch {
+    return "<no frame>";
+  }
+}
+
+function recordCartDiagnostics(page: Page): {
+  lines: string[];
+  note: (message: string) => void;
+} {
+  const start = Date.now();
+  const lines: string[] = [];
+  const note = (message: string) => lines.push(`+${Date.now() - start}ms ${message}`);
+
+  page.on("console", (message) => note(`console.${message.type()}: ${message.text()}`));
+  page.on("pageerror", (error) => note(`pageerror: ${error.message}`));
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) note(`navigated: ${frame.url()}`);
+  });
+  page.on("request", (request) => {
+    if (!isCartRequest(request)) return;
+    void request.allHeaders().then((headers) => {
+      const cookieNames = (headers.cookie ?? "")
+        .split(";")
+        .map((cookie) => cookie.split("=")[0]?.trim())
+        .filter(Boolean);
+      note(
+        `request ${request.method()} frame=${frameUrl(request)} cookies=[${cookieNames.join(",")}]`,
+      );
+    });
+  });
+  page.on("requestfailed", (request) => {
+    if (!isCartRequest(request)) return;
+    note(
+      `requestfailed ${request.method()} frame=${frameUrl(request)}: ${request.failure()?.errorText}`,
+    );
+  });
+  page.on("response", (response) => {
+    if (!isCartRequest(response.request())) return;
+    void response
+      .text()
+      .catch((error: unknown) => `<body unavailable: ${String(error)}>`)
+      .then((body) => {
+        const summary = body.replace(/"(checkoutUrl|id)":"[^"]*"/g, '"$1":"…"').slice(0, 400);
+        note(`response ${response.request().method()} ${response.status()}: ${summary}`);
+      });
+  });
+
+  return { lines, note };
+}
+
+async function runStockLimitScenario(
+  page: Page,
+  product: StockLimitCartTestProduct,
+  cartPath: string,
+  note: (message: string) => void,
+): Promise<void> {
+  const expectation = await tryAddProductToCart(page, product, cartPath);
   if (!expectation) {
     throw createContractError({
       capability: "product-cart",
@@ -60,6 +134,7 @@ test("cart rolls back an optimistic add beyond available stock", async ({ data, 
     });
   }
   await setCartLineQuantity(page, expectation, product.maxQuantity);
+  note("--- stock limit set, starting the held scenario ---");
 
   const requestGate = createRequestGate();
   const firstReadGate = createRequestGate();
@@ -71,19 +146,32 @@ test("cart rolls back an optimistic add beyond available stock", async ({ data, 
   await page.route(CART_ENDPOINT_PATTERN, async (route) => {
     const request = route.request();
     if (request.method() === "POST") {
+      note("route: holding POST");
       await requestGate.wait;
     } else if (!firstReadSeen && new URL(request.frame().url()).pathname === productPathname) {
       firstReadSeen = true;
+      note(`route: holding first read, frame=${request.frame().url()}`);
       await firstReadGate.wait;
+    } else {
+      note(`route: passing ${request.method()} through, frame=${request.frame().url()}`);
     }
-    await route.continue();
+    try {
+      await route.continue();
+    } catch (error) {
+      note(
+        `route: continue ${request.method()} failed: ${String(error)}; failure=${request.failure()?.errorText}`,
+      );
+      throw error;
+    }
   });
   await page.goto(product.path);
+  note("goto resolved");
 
   const addToCart = page.getByRole("button", { name: ADD_TO_CART_NAME }).first();
 
   try {
     await addToCart.click();
+    note("clicked add to cart, releasing first read");
     firstReadGate.release();
     const line = await openCartOverlayFor(page, product.productTitle);
     await expect(line).toBeVisible({ timeout: CART_SETTLE_TIMEOUT_MS });
@@ -93,7 +181,7 @@ test("cart rolls back an optimistic add beyond available stock", async ({ data, 
         message: `Expected cart line quantity to optimistically increase from ${product.maxQuantity} to ${product.maxQuantity + 1}.`,
       })
       .toBe(product.maxQuantity + 1);
-    await expectCartTotalsStatus(page, CART_TOTALS_UPDATING_TEXT, data.paths.cart);
+    await expectCartTotalsStatus(page, CART_TOTALS_UPDATING_TEXT, cartPath);
 
     requestGate.release();
     await expect
@@ -101,13 +189,13 @@ test("cart rolls back an optimistic add beyond available stock", async ({ data, 
         message: `Expected cart line quantity to roll back to the stock limit of ${product.maxQuantity}.`,
       })
       .toBe(product.maxQuantity);
-    await expectCartTotalsStatus(page, CART_TOTALS_UPDATED_TEXT, data.paths.cart);
+    await expectCartTotalsStatus(page, CART_TOTALS_UPDATED_TEXT, cartPath);
   } finally {
     firstReadGate.release();
     requestGate.release();
     await page.unroute(CART_ENDPOINT_PATTERN);
   }
-});
+}
 
 function createRequestGate(): { wait: Promise<void>; release: () => void } {
   let release: (() => void) | undefined;
