@@ -61,10 +61,8 @@ export type CollectionViewProps = CollectionViewOptions &
  * the page loaded as `productsCount`. The view event is sent again when the collection handle
  * changes, but not when filters, sorting, or pagination change the products. Inside a React
  * `<Activity>`, an element with the `connect` trigger sends the view event again each time it is
- * shown. Each update event has the products count before the change. Its promise resolves with the
- * new `productsCount` when the new results render, and rejects with an `AbortError` when the
- * collection changes, when back or forward navigation leaves the change, or when the component
- * unmounts first. Back and forward navigation send no update event.
+ * shown. Each update event has the products count before the change, and its promise resolves
+ * with the new `productsCount`. See `connectCollectionUpdates` for when the promise rejects.
  *
  * Set `trigger` to change when the view event is sent, such as `intersect`. With
  * `trigger="manual"`, the component doesn't send the view event: pass an `elementRef` and call
@@ -78,8 +76,6 @@ export type CollectionViewProps = CollectionViewOptions &
  * @publicDocs
  */
 export function CollectionView(props: CollectionViewProps): ReactElement {
-  // `productsCount` and `trigger` go into the view attributes, and `elementRef` into the ref, not
-  // onto the element.
   const {
     collection,
     productsCount,
@@ -91,7 +87,6 @@ export function CollectionView(props: CollectionViewProps): ReactElement {
   } = props;
   const store = useRequiredStore("CollectionView");
   const registerBrowseChangeListener = useRegisterBrowseChangeListener("CollectionView");
-  // One element sends the view and the update events.
   const ref = useRef<HTMLElement & ViewEventElement>(null);
   const viewRef = useRef<CollectionViewOptions>({ collection, productsCount });
   const attributes = getCollectionViewAttributes(props);
@@ -104,8 +99,6 @@ export function CollectionView(props: CollectionViewProps): ReactElement {
     viewRef.current = { collection, productsCount };
   });
 
-  // With the `connect` trigger, sends the view on mount, when the handle changes, and when an
-  // <Activity> shows it again.
   useViewEvent(ref, sendsOnConnect, collection.handle);
 
   useEffect(() => {
