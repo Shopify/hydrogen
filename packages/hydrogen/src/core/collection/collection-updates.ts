@@ -159,7 +159,7 @@ export function connectCollectionUpdates(
   importStandardEventsFromCDN().then(
     (module) => {
       loaded = module;
-      if (connected) dispatchQueued();
+      dispatchQueued();
     },
     (error: unknown) => {
       loadFailed = true;
