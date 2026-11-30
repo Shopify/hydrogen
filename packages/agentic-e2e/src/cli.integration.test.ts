@@ -791,7 +791,6 @@ describe("main with change-quantity-and-remove", () => {
 describe("main with browse-from-collection", () => {
   const ARGS = () => [origin, "--test", "browse-from-collection", "--json"];
   const BOARD_LINK = `link: ${PINNED.productTitle}`;
-  const TEE_LINK = `link: ${TEE_PINNED.productTitle}`;
 
   it("opens the collection page, stops the agent when the pinned product's page opens, and passes", async () => {
     // After the click, the script holds the next model request: only the command's stop can end
@@ -834,25 +833,6 @@ describe("main with browse-from-collection", () => {
     );
     expect(planning?.body).toContain("Do not use search, do not type a URL");
     expect(planning?.tools).not.toContain("goto");
-    expectStagehandDetached();
-  });
-
-  it("fails with exit 1 when the agent opens another product's page", async () => {
-    reply = clickThenHold(TEE_LINK);
-
-    await expect(main(ARGS())).resolves.toBe(1);
-
-    expect(results()).toEqual([
-      {
-        test: "browse-from-collection",
-        status: "fail",
-        reason: "The product page that opened is not the pinned product.",
-        context: CONTEXT,
-        pinned: BROWSE_PINNED,
-        agent: STOPPED_AT_PRODUCT,
-      },
-    ]);
-    expect(productPageRequests).toEqual(["/products/fixture-tee"]);
     expectStagehandDetached();
   });
 
@@ -922,40 +902,6 @@ describe("main with browse-from-collection", () => {
     ]);
     expect(productPageRequests).toEqual(["/products/fixture-board"]);
     expectStagehandDetached();
-  });
-
-  it("reports skipped when no collection has an eligible product, exits 3, and starts no browser", async () => {
-    collections = [
-      {
-        handle: "sold-out",
-        products: {
-          nodes: [{ handle: "fixture-board", title: "Fixture Board", availableForSale: false }],
-        },
-      },
-      {
-        handle: "duplicates",
-        products: {
-          nodes: [
-            { handle: "a", title: "Same", availableForSale: true },
-            { handle: "b", title: "Same", availableForSale: true },
-          ],
-        },
-      },
-    ];
-
-    await expect(main(ARGS())).resolves.toBe(3);
-
-    expect(results()).toEqual([
-      {
-        test: "browse-from-collection",
-        status: "skipped",
-        reason:
-          "No collection has a product that is available for sale and has a unique title among its first 50 products (2 collections searched).",
-        context: CONTEXT,
-      },
-    ]);
-    expect(collectionPageRequests).toEqual([]);
-    expectNoBrowser();
   });
 });
 

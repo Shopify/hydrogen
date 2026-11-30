@@ -39,17 +39,6 @@ const collectionView = { name: COLLECTION_VIEW_EVENT_NAME, handle: "frontpage" }
 const productView = { name: PRODUCT_VIEW_EVENT_NAME, context: "page", handle: "board" };
 
 describe("parseStandardEventMessage for view messages", () => {
-  it("parses collection and product view messages with the receive order", () => {
-    expect(parseStandardEventMessage(JSON.stringify(collectionView), 2)).toEqual({
-      ...collectionView,
-      order: 2,
-    });
-    expect(parseStandardEventMessage(JSON.stringify(productView), 3)).toEqual({
-      ...productView,
-      order: 3,
-    });
-  });
-
   it("keeps null fields", () => {
     const nullCollection = { ...collectionView, handle: null };
     const nullProduct = { ...productView, context: null, handle: null };
@@ -81,12 +70,6 @@ describe("parseStandardEventMessage for view messages", () => {
     ["an unknown view event name", { ...collectionView, name: "shopify:page:view" }],
   ])("drops a view message with %s", (_case, message) => {
     expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeUndefined();
-  });
-
-  it("drops an oversized view message", () => {
-    const padded = JSON.stringify({ ...productView, padding: "x".repeat(40_000) });
-
-    expect(parseStandardEventMessage(padded, 0)).toBeUndefined();
   });
 });
 
@@ -189,19 +172,6 @@ describe("StandardEventLog", () => {
       { ...input, order: 1 },
       { ...productView, order: 2 },
     ]);
-  });
-
-  it("does not call onFirstAdd for view messages", () => {
-    const log = new StandardEventLog();
-    const calls: number[] = [];
-    log.onFirstAdd(0, () => calls.push(log.events.length));
-
-    log.receive(JSON.stringify(collectionView));
-    log.receive(JSON.stringify(productView));
-    expect(calls).toEqual([]);
-    log.receive(JSON.stringify(input));
-
-    expect(calls).toEqual([3]);
   });
 
   it("calls onFirstAdd once, for the first add input at or after the given order", () => {

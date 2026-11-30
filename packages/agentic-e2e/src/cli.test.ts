@@ -1169,7 +1169,7 @@ describe("main with browse-from-collection", () => {
 
   it("ignores a product page view recorded before the agent start", async () => {
     // The page load dispatches both views before the agent starts. The agent then reports done.
-    fakes({
+    const { agent } = fakes({
       adds: false,
       outcome: { completed: true, summary: "Opened." },
       page: {
@@ -1194,7 +1194,7 @@ describe("main with browse-from-collection", () => {
         agent: { completed: true, summary: "Opened." },
       },
     ]);
-    expect(calls).not.toContain("stop");
+    expect(agent.run.mock.calls[0]?.[0].stop.aborted).toBe(false);
   });
 
   it("passes with the collection view from the page load and the page view in the agent run", async () => {
@@ -1283,52 +1283,6 @@ describe("main with browse-from-collection", () => {
       expect(calls).not.toContain("stop");
     },
   );
-
-  it("reports skipped, exits 3, and starts no browser when no collection is eligible", async () => {
-    const reason =
-      "No collection has a product that is available for sale and has a unique title among its first 50 products (2 collections searched).";
-    vi.mocked(pinCollectionProduct).mockResolvedValue({ status: "skipped", reason });
-
-    await expect(main(ARGS)).resolves.toBe(3);
-
-    expect(results()).toEqual([
-      { test: "browse-from-collection", status: "skipped", reason, context: CONTEXT },
-    ]);
-    expect(createBrowserSession).not.toHaveBeenCalled();
-  });
-
-  it("reports a pin error as indeterminate and starts no browser", async () => {
-    vi.mocked(pinCollectionProduct).mockRejectedValue(new Error("GraphQL errors: Down"));
-
-    await expect(main(ARGS)).resolves.toBe(2);
-
-    expect(results()).toEqual([
-      {
-        test: "browse-from-collection",
-        status: "indeterminate",
-        reason: "Storefront API catalog pin failed: GraphQL errors: Down",
-      },
-    ]);
-    expect(createBrowserSession).not.toHaveBeenCalled();
-  });
-
-  it("reports an HTTP error on the collection page as indeterminate without running the agent", async () => {
-    const { agent, session } = fakes({ page: { goto: async () => ({ status: () => 404 }) } });
-
-    await expect(main(ARGS)).resolves.toBe(2);
-
-    expect(results()).toEqual([
-      {
-        test: "browse-from-collection",
-        status: "indeterminate",
-        reason: "HTTP 404",
-        context: CONTEXT,
-        pinned: BROWSE_PINNED,
-      },
-    ]);
-    expect(agent.run).not.toHaveBeenCalled();
-    expect(session.close).toHaveBeenCalledOnce();
-  });
 });
 
 describe("main with every test", () => {

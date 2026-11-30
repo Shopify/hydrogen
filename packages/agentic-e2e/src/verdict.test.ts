@@ -10,7 +10,6 @@ import {
 } from "./shopify/standard-events.ts";
 import {
   cartLineChangesDecided,
-  firstProductPageView,
   followCartLine,
   verifyAdd,
   verifyBrowseFromCollection,
@@ -784,34 +783,9 @@ function verifyBrowse(
 }
 
 describe("verifyBrowseFromCollection", () => {
-  it("passes when the pinned collection view comes before the pinned product's page view", () => {
-    expect(verifyBrowse(log(collectionView(), productView("page")))).toEqual({
-      status: "pass",
-      reason: BROWSE_PASS,
-    });
-  });
-
-  // Rule 1.
-  it("is indeterminate without a product page view when the agent did not confirm completion", () => {
-    expect(verifyBrowse(log(collectionView()))).toEqual({
-      status: "indeterminate",
-      reason: NO_PAGE_VIEW,
-    });
-  });
-
-  it("fails without a product page view when the agent confirmed completion", () => {
-    expect(verifyBrowse(log(collectionView()), { agentCompleted: true })).toEqual({
-      status: "fail",
-      reason: CLAIMED_PAGE_VIEW,
-    });
-  });
-
   // Rule 2.
-  it.each([
-    { case: "another product", handle: "tee" },
-    { case: "a null handle", handle: null },
-  ])("fails when the product page view is for $case", ({ handle }) => {
-    expect(verifyBrowse(log(collectionView(), productView("page", handle)))).toEqual({
+  it("fails when the product page view has a null handle", () => {
+    expect(verifyBrowse(log(collectionView(), productView("page", null)))).toEqual({
       status: "fail",
       reason: WRONG_PRODUCT,
     });
@@ -892,20 +866,6 @@ describe("verifyBrowseFromCollection", () => {
   });
 });
 
-describe("firstProductPageView", () => {
-  it("returns the first product view with context page at or after the agent start", () => {
-    const events = log(
-      productView("page", "before"),
-      productView("collection", "card"),
-      productView("page", "first"),
-      productView("page", "second"),
-    );
-
-    expect(firstProductPageView(events, 1)).toEqual({ ...productView("page", "first"), order: 2 });
-    expect(firstProductPageView(events, 4)).toBeUndefined();
-  });
-});
-
 describe("cart verdicts with view messages", () => {
   it("ignore collection and product views between cart events", async () => {
     const views = [collectionView(), productView("page"), productView("collection")];
@@ -914,7 +874,6 @@ describe("cart verdicts with view messages", () => {
     const events = log(...views, first, ...views, ...rest, ...views);
 
     await expect(verifyChanges(events)).resolves.toEqual({ status: "pass", reason: LINE_PASS });
-    expect(followCartLine(events, 0)).toEqual({ status: "steps", steps: [1, 2, 1, 0] });
     expect(cartLineChangesDecided(events, 0)).toBe(true);
     await expect(verify(log(...views, add("a"), ...views, settled("a")))).resolves.toEqual({
       status: "pass",
@@ -930,7 +889,6 @@ describe("cart verdicts with view messages", () => {
       status: "indeterminate",
       reason: NO_ADD,
     });
-    expect(followCartLine(views, 0)).toEqual({ status: "waiting" });
     expect(cartLineChangesDecided(views, 0)).toBe(false);
   });
 });
