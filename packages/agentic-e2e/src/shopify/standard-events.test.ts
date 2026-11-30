@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { verifyBrowseFromCollection } from "../verdict.ts";
 import {
   CART_LINES_UPDATE_EVENT_NAME,
   StandardEventLog,
   COLLECTION_VIEW_EVENT_NAME,
+  MAX_HANDLE_LENGTH,
   MAX_ARRAY_ITEMS,
   MAX_STRING,
   parseStandardEventMessage,
@@ -69,10 +71,10 @@ describe("parseStandardEventMessage for view messages", () => {
   });
 
   it.each([
-    ["a too long collection handle", { ...collectionView, handle: "x".repeat(MAX_STRING + 1) }],
+    ["a too long collection handle", { ...collectionView, handle: "x".repeat(4097) }],
     ["a missing collection handle", { name: COLLECTION_VIEW_EVENT_NAME }],
     ["a numeric collection handle", { ...collectionView, handle: 1 }],
-    ["a too long product handle", { ...productView, handle: "x".repeat(MAX_STRING + 1) }],
+    ["a too long product handle", { ...productView, handle: "x".repeat(4097) }],
     ["a too long product context", { ...productView, context: "x".repeat(MAX_STRING + 1) }],
     ["a missing product context", { name: PRODUCT_VIEW_EVENT_NAME, handle: "board" }],
     ["a numeric product context", { ...productView, context: 1 }],
@@ -285,19 +287,23 @@ async function flush(): Promise<void> {
 
 describe("recordStandardEvents", () => {
   let messages: unknown[];
+  let sent: string[];
   let target: EventTarget;
 
   beforeEach(() => {
     messages = [];
+    sent = [];
     target = new EventTarget();
     vi.stubGlobal("document", target);
     vi.stubGlobal(BINDING, (message: string) => {
+      sent.push(message);
       messages.push(JSON.parse(message));
     });
     recordStandardEvents({
       binding: BINDING,
       maxArrayItems: MAX_ARRAY_ITEMS,
       maxString: MAX_STRING,
+      maxHandle: MAX_HANDLE_LENGTH,
     });
   });
 
@@ -586,7 +592,7 @@ describe("recordStandardEvents", () => {
     expect(parseStandardEventMessage(JSON.stringify(messages[0]), 0)).toBeDefined();
   });
 
-  it("sends null for missing or non-string view fields, and bounds long strings", () => {
+  it("sends null for missing or non-string view fields, bounds a long context, and keeps a long handle whole", () => {
     dispatch({}, COLLECTION_VIEW_EVENT_NAME);
     dispatch({ collection: { handle: 7 } }, COLLECTION_VIEW_EVENT_NAME);
     dispatch({ context: 1, product: null }, PRODUCT_VIEW_EVENT_NAME);
@@ -602,12 +608,55 @@ describe("recordStandardEvents", () => {
       {
         name: PRODUCT_VIEW_EVENT_NAME,
         context: "c".repeat(MAX_STRING),
-        handle: "h".repeat(MAX_STRING),
+        handle: "h".repeat(MAX_STRING + 5),
       },
     ]);
     for (const message of messages) {
       expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeDefined();
     }
+  });
+
+  /**
+   * Dispatches a collection view and then a product page view, passes each page message to a log,
+   * and returns the browse verdict for the pinned handles.
+   */
+  function browse(
+    viewed: { collection: string; product: string },
+    pinned: { collection: string; product: string },
+  ): string {
+    dispatch({ collection: { handle: viewed.collection } }, COLLECTION_VIEW_EVENT_NAME);
+    dispatch({ context: "page", product: { handle: viewed.product } }, PRODUCT_VIEW_EVENT_NAME);
+    const log = new StandardEventLog();
+    for (const message of sent) log.receive(message);
+    return verifyBrowseFromCollection({
+      events: log.events,
+      agentStart: 0,
+      collectionHandle: pinned.collection,
+      productHandle: pinned.product,
+      agentCompleted: false,
+    }).status;
+  }
+
+  it.each([
+    // JSON escapes each control character as 6 characters: the largest page message.
+    ["4096-character handles", "pass", "\u0001".repeat(4096), "\u0002".repeat(4096)],
+    // Over the limit, the handle is null, but the product page view still decides.
+    ["4097-character handles", "fail", "c".repeat(4097), "p".repeat(4097)],
+  ])("gives views with the pinned %s the verdict %s", (_case, status, collection, product) => {
+    const handles = { collection, product };
+
+    expect(browse(handles, handles)).toBe(status);
+  });
+
+  const pin200 = { collection: "c".repeat(200), product: "p".repeat(200) };
+  const pin4096 = { collection: "c".repeat(4096), product: "p".repeat(4096) };
+  it.each([
+    ["another product", pin200, { ...pin200, product: `${pin200.product}-2` }],
+    ["another collection", pin200, { ...pin200, collection: `${pin200.collection}-2` }],
+    ["an over-limit product", pin4096, { ...pin4096, product: `${pin4096.product}-2` }],
+    ["an over-limit collection", pin4096, { ...pin4096, collection: `${pin4096.collection}-2` }],
+  ])("fails for %s whose handle starts with the pinned handle", (_case, pinned, viewed) => {
+    expect(browse(viewed, pinned)).toBe("fail");
   });
 
   it("does not throw into the page when a view field throws on read", () => {
