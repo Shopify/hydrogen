@@ -19,11 +19,9 @@ export type SearchUpdatesProps = SearchUpdatesView;
  * the empty state, so the `div` stays on the page when a filter matches no products. Attributes
  * such as `class` go on the `div`.
  *
- * The event has the search term, the active filters, and the sort key (`PRICE` or `RELEVANCE`). Its
- * promise resolves with the `totalCount` that the component renders after the provider settles,
- * and rejects with an `AbortError` when the search term changes or the component unmounts first.
- * Pass the `totalCount` of the Storefront API `search` query, from the same data as the results.
- * Back and forward navigation send no update event.
+ * The event has the search term, the active filters, and the sort key, and its promise resolves
+ * with the new `totalCount`. See `connectSearchUpdates` for the details. Pass the `totalCount` of
+ * the Storefront API `search` query, from the same data as the results.
  *
  * @publicDocs
  */

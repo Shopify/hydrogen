@@ -13901,7 +13901,7 @@
     "src/react/search-updates.tsx": {
       "filePath": "src/react/search-updates.tsx",
       "name": "SearchUpdatesGeneratedType",
-      "description": "Sends the `shopify:search:update` event for each filter or sort change that the customer makes on the search page. Render it inside the search page's `CollectionProvider`. It throws outside a provider.\n\nThe component renders a `div`, and the events start at it. Wrap the filters, the results, and the empty state, so the `div` stays on the page when a filter matches no products.\n\nThe event has the search term, the active filters, and the sort key (`PRICE` or `RELEVANCE`). Its promise resolves with the `totalCount` that the component renders after the provider settles, and rejects with an `AbortError` when the search term changes or the component unmounts first. Pass the `totalCount` of the Storefront API `search` query, from the same data as the results. Back and forward navigation send no update event.",
+      "description": "Sends the `shopify:search:update` event for each filter or sort change that the customer makes on the search page. Render it inside the search page's `CollectionProvider`. It throws outside a provider.\n\nThe component renders a `div`, and the events start at it. Wrap the filters, the results, and the empty state, so the `div` stays on the page when a filter matches no products.\n\nThe event has the search term, the active filters, and the sort key, and its promise resolves with the new `totalCount`. See `connectSearchUpdates` for the details. Pass the `totalCount` of the Storefront API `search` query, from the same data as the results.",
       "isPublicDocs": true,
       "params": [
         {
