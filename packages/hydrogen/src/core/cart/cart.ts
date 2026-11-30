@@ -2530,16 +2530,17 @@ export function createCartStore<TData extends CartData = CartData>(
   }
 
   let initialCartLoadStarted = syncInitialData || asyncInitialData;
+  const connect = () => {
+    const connected = connectCartStore(store, handlers);
+    if (!connected || initialCartLoadStarted) return;
+    initialCartLoadStarted = true;
+    loadCartInStore(store).catch((error: unknown) =>
+      log.error("cart initial load failed", { error }),
+    );
+  };
 
   return {
-    connect: () => {
-      const connected = connectCartStore(store, handlers);
-      if (!connected || initialCartLoadStarted) return;
-      initialCartLoadStarted = true;
-      loadCartInStore(store).catch((error: unknown) =>
-        log.error("cart initial load failed", { error }),
-      );
-    },
+    connect,
     destroy: () => destroyCartStore(store, handlers),
     hydrate: (data) => hydrateCartInStore(store, data),
     getState: () => store.observable.state,
@@ -2548,7 +2549,7 @@ export function createCartStore<TData extends CartData = CartData>(
     refresh: () => refreshCartInStore(store),
     reset: () => resetCartStore(store),
     handleFormSubmit: (event, eventDetail) =>
-      handleFormSubmitInStore(store, handlers, event, eventDetail),
+      handleFormSubmitInStore(store, connect, event, eventDetail),
   };
 }
 
@@ -2655,12 +2656,15 @@ function submitDiscountIntent(
 
 async function handleFormSubmitInStore(
   store: CartStoreContext,
-  handlers: CartEventHandlers,
+  connect: () => void,
   event: SubmitEvent,
   eventDetail?: Record<string, unknown>,
 ): Promise<void> {
   const { form, submitter } = requireFormEvent(event);
-  connectCartStore(store, handlers);
+  // A form can submit before the framework's effect calls connect(), for example a click between
+  // React's hydration commit and its passive effects. Connecting here also starts the first load,
+  // so the change is held behind it as it would be after connect().
+  connect();
   const intent = submitter.getAttribute("value") ?? "";
   const formData = new FormData(form);
 

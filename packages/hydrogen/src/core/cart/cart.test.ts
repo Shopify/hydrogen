@@ -6233,6 +6233,30 @@ describe("changes during the first cart load", () => {
       expect(ready).toBe(false);
     });
 
+    // React attaches a form's onSubmit when it commits hydration, but runs CartProvider's
+    // connect() in a later passive effect, so a fast click can submit before connect().
+    it("holds a form add submitted before connect() until the first load lands", async () => {
+      store.destroy();
+      const firstLoad = createDeferred<{ cart: CartData | null }>();
+      mockGetCart.mockReset();
+      mockGetCart.mockReturnValueOnce(firstLoad.promise);
+      store = createCartStore();
+
+      const change = formAdd();
+      store.connect();
+      await macrotask();
+
+      expect(mockUpdateCart).not.toHaveBeenCalled();
+
+      firstLoad.resolve({ cart: threeItemCart() });
+      await vi.waitFor(() => expect(mockUpdateCart).toHaveBeenCalledTimes(1));
+      expect(sentPayload(0)).toMatchObject({ cartId: CART_ID });
+      expect(store.getState().data.totalQuantity).toBe(LOADED_QUANTITY + 1);
+
+      resolveUpdate(0, addedToLoadedCart());
+      await change;
+    });
+
     it("replays a held add on the loaded cart and sends it once", async () => {
       const firstLoad = await connectWithPendingLoad();
       const change = formAdd();
