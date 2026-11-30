@@ -417,6 +417,7 @@ type CartStoreContext = {
   transportGate: TransportGate;
   cartSyncAttached: boolean;
   revalidateOnConnect: boolean;
+  loadOnConnect: boolean;
   lastSnapshotSequence: number;
 };
 
@@ -2252,6 +2253,14 @@ function connectCartStore(store: CartStoreContext, handlers: CartEventHandlers):
     store.revalidateOnConnect = false;
     refreshCartInStore(store);
   }
+  // A form can submit before the provider's effect calls connect(). Starting the load here holds
+  // that change behind it instead of building it on the empty cart.
+  if (store.loadOnConnect) {
+    store.loadOnConnect = false;
+    loadCartInStore(store).catch((error: unknown) =>
+      log.error("cart initial load failed", { error }),
+    );
+  }
   return true;
 }
 
@@ -2511,6 +2520,7 @@ export function createCartStore<TData extends CartData = CartData>(
     transportGate: { held: [], creatingCart: null },
     cartSyncAttached: false,
     revalidateOnConnect: false,
+    loadOnConnect: !syncInitialData && !asyncInitialData,
     lastSnapshotSequence: 0,
   };
   const handlers: CartEventHandlers = {
@@ -2529,16 +2539,9 @@ export function createCartStore<TData extends CartData = CartData>(
     ).catch((error: unknown) => log.error("cart initial load failed", { error }));
   }
 
-  let initialCartLoadStarted = syncInitialData || asyncInitialData;
-
   return {
     connect: () => {
-      const connected = connectCartStore(store, handlers);
-      if (!connected || initialCartLoadStarted) return;
-      initialCartLoadStarted = true;
-      loadCartInStore(store).catch((error: unknown) =>
-        log.error("cart initial load failed", { error }),
-      );
+      connectCartStore(store, handlers);
     },
     destroy: () => destroyCartStore(store, handlers),
     hydrate: (data) => hydrateCartInStore(store, data),
