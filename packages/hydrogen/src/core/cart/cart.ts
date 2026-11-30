@@ -417,7 +417,7 @@ type CartStoreContext = {
   transportGate: TransportGate;
   cartSyncAttached: boolean;
   revalidateOnConnect: boolean;
-  initialLoadPending: boolean;
+  loadOnConnect: boolean;
   lastSnapshotSequence: number;
 };
 
@@ -2255,8 +2255,8 @@ function connectCartStore(store: CartStoreContext, handlers: CartEventHandlers):
   }
   // A form can submit before the provider's effect calls connect(). Starting the load here holds
   // that change behind it instead of building it on the empty cart.
-  if (store.initialLoadPending) {
-    store.initialLoadPending = false;
+  if (store.loadOnConnect) {
+    store.loadOnConnect = false;
     loadCartInStore(store).catch((error: unknown) =>
       log.error("cart initial load failed", { error }),
     );
@@ -2520,7 +2520,7 @@ export function createCartStore<TData extends CartData = CartData>(
     transportGate: { held: [], creatingCart: null },
     cartSyncAttached: false,
     revalidateOnConnect: false,
-    initialLoadPending: !syncInitialData && !asyncInitialData,
+    loadOnConnect: !syncInitialData && !asyncInitialData,
     lastSnapshotSequence: 0,
   };
   const handlers: CartEventHandlers = {

@@ -6599,6 +6599,7 @@ describe("changes during the first cart load", () => {
       expect(getCartLines(store.getState().data).map((line) => [line.id, line.quantity])).toEqual([
         ["line-existing", LOADED_QUANTITY + 1],
       ]);
+      expect(sentPayload(0)).toMatchObject({ cartId: CART_ID });
     });
 
     it("lets the analytics tracker take the loaded cart as its baseline", async () => {
