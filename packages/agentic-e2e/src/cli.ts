@@ -11,6 +11,13 @@ import { TEST_NAMES, testDefinition, type Pinned, type TestName } from "./tests.
 
 export const EXIT_CODES = { pass: 0, fail: 1, indeterminate: 2, skipped: 3, usage: 64 } as const;
 
+/** The `--test` line of the help, with every test name. */
+const TEST_OPTION = `  --test <name>  ${wrap(
+  `Run only this test: ${TEST_NAMES.slice(0, -1).join(", ")}, or ${TEST_NAMES[TEST_NAMES.length - 1]}. Default: every test.`,
+  79,
+  " ".repeat(17),
+)}`;
+
 export const USAGE = `Usage: pnpm agentic-e2e <url> [--test <name>] [--json]
 
 Runs every test in the list below, in order, one at a time. With --test, runs only that test.
@@ -22,7 +29,7 @@ exactly 1 unit of that variant to the cart (and, in change-quantity-and-remove, 
 quantity and remove it). They check the cart events and do not read the cart.
 browse-from-collection pins a collection and a product in it, opens the collection page, and asks
 the agent to open that product's page. Each test is one agent run (one paid model run), so a run
-without --test makes four agent runs.
+without --test makes ${TEST_NAMES.length} agent runs.
 Requires SHOPIFY_PROXY_KEY.
 
 Output: one table line for each test, with the status, the test name, and the reason when the
@@ -58,8 +65,7 @@ Tests:
                               shopify:product:view with context "page" for the product.
 
 Options:
-  --test <name>  Run only this test: add-to-cart, choose-a-variant, change-quantity-and-remove,
-                 or browse-from-collection. Default: every test.
+${TEST_OPTION}
   --json         Print JSON result lines and the progress lines, for scripts and triage.
   -h, --help     Show this help.
 
@@ -255,6 +261,25 @@ async function runTests(url: URL, tests: readonly TestName[], json: boolean): Pr
   // Fewer results than tests: the interrupt stopped the run. The tests that did not run print no
   // line, but count as one `indeterminate`, so the exit is never 0 or 3.
   return suiteExitCode(statuses.length < tests.length ? [...statuses, "indeterminate"] : statuses);
+}
+
+/**
+ * Breaks `text` at spaces into lines of at most `width` characters (a longer word stays whole).
+ * Each line after the first starts with `indent`.
+ */
+function wrap(text: string, width: number, indent: string): string {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    if (line !== "" && line.length + 1 + word.length > width) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = line === "" ? word : `${line} ${word}`;
+    }
+  }
+  lines.push(line);
+  return lines.join(`\n${indent}`);
 }
 
 if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === import.meta.filename) {

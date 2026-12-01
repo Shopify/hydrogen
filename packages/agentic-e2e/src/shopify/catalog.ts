@@ -21,9 +21,8 @@ export type PinnedVariant = {
   selectedOptions: Array<{ name: string; value: string }>;
 };
 
-export type CatalogPin =
-  | { status: "pinned"; pinned: PinnedVariant }
-  | { status: "skipped"; reason: string };
+/** What a pin function returns: the pinned store data, or why nothing could be pinned. */
+export type Pin<P> = { status: "pinned"; pinned: P } | { status: "skipped"; reason: string };
 
 // Not `$country` or `$language`: the client would fill those from its locale. The pin functions
 // pass the discovered context explicitly. The same applies to `VARIANT_CHOICE_QUERY`.
@@ -134,7 +133,7 @@ export async function pinVariant(
   storefrontUrl: URL,
   context: StorefrontLocale,
   signal: AbortSignal,
-): Promise<CatalogPin> {
+): Promise<Pin<PinnedVariant>> {
   const client = publicStorefrontClient(storefrontUrl);
   return searchCatalog(
     () => "No eligible variant",
@@ -160,7 +159,7 @@ export async function pinVariantWithTwoUnits(
   storefrontUrl: URL,
   context: StorefrontLocale,
   signal: AbortSignal,
-): Promise<CatalogPin> {
+): Promise<Pin<PinnedVariant>> {
   const client = publicStorefrontClient(storefrontUrl);
   let checked = 0;
   const notFound = (): string =>
@@ -233,7 +232,7 @@ export async function pinNonDefaultVariant(
   storefrontUrl: URL,
   context: StorefrontLocale,
   signal: AbortSignal,
-): Promise<CatalogPin> {
+): Promise<Pin<PinnedVariant>> {
   const client = publicStorefrontClient(storefrontUrl);
   return searchCatalog(
     () => "No product with at least 2 variants available for sale",
@@ -264,8 +263,8 @@ async function searchCatalog(
   notFound: () => string,
   readPage: (
     after: string | null,
-  ) => Promise<{ pageInfo: PageInfo; found: CatalogPin | undefined }>,
-): Promise<CatalogPin> {
+  ) => Promise<{ pageInfo: PageInfo; found: Pin<PinnedVariant> | undefined }>,
+): Promise<Pin<PinnedVariant>> {
   let after: string | null = null;
   for (let page = 1; page <= PAGE_LIMIT; page++) {
     const { pageInfo, found: result } = await readPage(after);
@@ -284,7 +283,7 @@ async function searchCatalog(
   };
 }
 
-function found(pinned: PinnedVariant | undefined): CatalogPin | undefined {
+function found(pinned: PinnedVariant | undefined): Pin<PinnedVariant> | undefined {
   return pinned === undefined ? undefined : { status: "pinned", pinned };
 }
 
@@ -334,10 +333,6 @@ export type PinnedCollectionProduct = {
   productTitle: string;
 };
 
-export type CollectionPin =
-  | { status: "pinned"; pinned: PinnedCollectionProduct }
-  | { status: "skipped"; reason: string };
-
 // No product filter and no sort key: the products come in the collection's default order, as on
 // the storefront's collection page.
 const COLLECTION_PRODUCT_QUERY = `query AgenticE2ECollectionProduct($collections: Int!, $products: Int!, $storefrontCountry: CountryCode!, $storefrontLanguage: LanguageCode!) @inContext(country: $storefrontCountry, language: $storefrontLanguage) {
@@ -375,7 +370,7 @@ export async function pinCollectionProduct(
   storefrontUrl: URL,
   context: StorefrontLocale,
   signal: AbortSignal,
-): Promise<CollectionPin> {
+): Promise<Pin<PinnedCollectionProduct>> {
   const client = publicStorefrontClient(storefrontUrl);
   const variables = {
     collections: COLLECTIONS_SEARCHED,

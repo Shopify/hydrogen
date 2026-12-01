@@ -1,6 +1,7 @@
 import type { Page } from "playwright-core";
 
 import type { ModelConfig } from "./agent/model-config.ts";
+import type { ObjectiveInput } from "./agent/objective.ts";
 import {
   attachStagehand,
   type AgentOutcome,
@@ -8,6 +9,7 @@ import {
 } from "./agent/stagehand-agent.ts";
 import { errorMessage, untilAborted } from "./async.ts";
 import { createBrowserSession } from "./browser/session.ts";
+import type { Pin } from "./shopify/catalog.ts";
 import { observeStandardEvents, type RecordedStandardEvent } from "./shopify/standard-events.ts";
 import type { StorefrontContext } from "./shopify/storefront.ts";
 import { EVENT_OUTCOME_WAIT_MS, type Verdict, type VerifyInput } from "./verdict/verdict.ts";
@@ -53,17 +55,13 @@ export type RunResult<P> =
  */
 export type TestDefinition<P> = {
   /** Pins the store data of the test in the active context. */
-  pin: (
-    url: URL,
-    context: StorefrontContext,
-    signal: AbortSignal,
-  ) => Promise<{ status: "pinned"; pinned: P } | { status: "skipped"; reason: string }>;
+  pin: (url: URL, context: StorefrontContext, signal: AbortSignal) => Promise<Pin<P>>;
   /** The progress line of the pin, without the test name. */
   pinnedLine: (pinned: P) => string;
   /** The page that the browser opens before the agent starts. */
   startUrl: (storefrontUrl: URL, pinned: P) => URL;
   /** The task that the agent gets. */
-  task: (input: { pinned: P; context: StorefrontContext }) => string;
+  task: (input: ObjectiveInput<P>) => string;
   /** The `reason` of the agent outcome when the command stops the agent run. */
   stopReason: string;
   /**
