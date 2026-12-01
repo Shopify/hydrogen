@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { verifyBrowseFromCollection } from "../verdict.ts";
+import { addRecorded, verifyBrowseFromCollection } from "../verdict.ts";
 import {
   CART_LINES_UPDATE_EVENT_NAME,
   StandardEventLog,
@@ -174,11 +174,14 @@ describe("StandardEventLog", () => {
     ]);
   });
 
-  it("calls onFirstAdd once, for the first add input at or after the given order", () => {
+  it("calls onceWhen once, for the first add input at or after the given order", () => {
     const log = new StandardEventLog();
     log.receive(JSON.stringify(input));
     const calls: number[] = [];
-    log.onFirstAdd(1, () => calls.push(log.events.length));
+    log.onceWhen(
+      () => addRecorded(log.events, 1),
+      () => calls.push(log.events.length),
+    );
 
     // Before `from`, an update, and an outcome do not count.
     log.receive(JSON.stringify({ ...input, id: "u", action: "update" }));
@@ -190,12 +193,15 @@ describe("StandardEventLog", () => {
     expect(calls).toEqual([4]);
   });
 
-  it("calls onFirstAdd at once when the add is already in the log", () => {
+  it("calls onceWhen at once when the add is already in the log", () => {
     const log = new StandardEventLog();
     log.receive(JSON.stringify(input));
     const calls: number[] = [];
 
-    log.onFirstAdd(0, () => calls.push(1));
+    log.onceWhen(
+      () => addRecorded(log.events, 0),
+      () => calls.push(1),
+    );
 
     expect(calls).toEqual([1]);
   });

@@ -6,8 +6,8 @@ import {
   PRODUCT_VIEW_EVENT_NAME,
 } from "./shopify/standard-events.ts";
 
-/** How long the check waits for the outcomes of the recorded cart events. */
-export const CART_EVENT_OUTCOME_WAIT_MS = 5_000;
+/** How long a verdict waits for the outcomes of the recorded events. */
+export const EVENT_OUTCOME_WAIT_MS = 5_000;
 
 export type Verdict =
   | { status: "pass"; reason: string }
@@ -44,24 +44,42 @@ type Add = CartEvent & {
 /** Warning code prefixes for stock and availability problems of a line. */
 const BLOCKING_WARNING_PREFIXES = ["MERCHANDISE_", "PRODUCT_"];
 
-export type VerifyCartEventsInput = {
+/** What every verdict reads. The pin of the test adds the rest. */
+export type VerifyInput = {
   /** The live list of Standard Event messages. It can grow while the check runs. */
   events: readonly RecordedStandardEvent[];
   /** Receive order when the agent started. Earlier messages do not count. */
   agentStart: number;
-  /** The pinned variant. */
-  variantId: string;
   /**
    * The agent confirmed that it completed the task (a `done` action with `taskCompleted: true`).
-   * Used only when no add event was recorded.
+   * Used only when the events cannot decide alone, such as when no add event was recorded.
    */
   agentCompleted: boolean;
   /**
-   * Waits until `done()` is true, up to {@link CART_EVENT_OUTCOME_WAIT_MS}, and ends on the
+   * Waits until `done()` is true, up to {@link EVENT_OUTCOME_WAIT_MS}, and ends on the
    * interrupt.
    */
   waitForOutcomes: (done: () => boolean) => Promise<void>;
 };
+
+export type VerifyCartEventsInput = VerifyInput & {
+  /** The pinned variant. */
+  variantId: string;
+};
+
+/**
+ * The stop rule of the tests that stop at the first add event: true when an `input` with
+ * `action: "add"` at or after `agentStart` (a receive order) is in `events`.
+ */
+export function addRecorded(events: readonly RecordedStandardEvent[], agentStart: number): boolean {
+  return events.some(
+    (event) =>
+      event.order >= agentStart &&
+      event.name === CART_LINES_UPDATE_EVENT_NAME &&
+      event.phase === "input" &&
+      event.action === "add",
+  );
+}
 
 /**
  * Decides the result from the recorded add events and, only when there is no add event, from
@@ -73,7 +91,7 @@ export type VerifyCartEventsInput = {
  *   the agent reports. Else indeterminate.
  * - Every add event at or after `agentStart` must hold exactly 1 unit of the pinned variant and
  *   have a promise. Then it waits (through `waitForOutcomes`, bounded by the caller to
- *   {@link CART_EVENT_OUTCOME_WAIT_MS} and ended by the caller on the interrupt) until every add
+ *   {@link EVENT_OUTCOME_WAIT_MS} and ended by the caller on the interrupt) until every add
  *   event has an outcome, or a problem is known. The first problem in this order is the fail
  *   reason: a wrong item or quantity; no promise; a rejected promise; a promise that resolved
  *   with cart `userErrors`; with a value that is not an object; with `userErrors` or `warnings`
@@ -108,7 +126,7 @@ export async function verifyAdd({
   const problem = addProblem(adds());
   if (problem !== undefined) return fail(problem);
   if (adds().some((add) => add.outcome === undefined)) {
-    return fail(`An add event had no outcome within ${CART_EVENT_OUTCOME_WAIT_MS} ms.`);
+    return fail(`An add event had no outcome within ${EVENT_OUTCOME_WAIT_MS} ms.`);
   }
   return {
     status: "pass",
@@ -382,10 +400,10 @@ export async function verifyCartLineChanges({
   const certain = problem();
   if (certain !== undefined) return fail(certain);
   if (adds().some((add) => add.outcome === undefined)) {
-    return fail(`An add event had no outcome within ${CART_EVENT_OUTCOME_WAIT_MS} ms.`);
+    return fail(`An add event had no outcome within ${EVENT_OUTCOME_WAIT_MS} ms.`);
   }
   if (others().some((event) => event.outcome === undefined)) {
-    return fail(`A cart change event had no outcome within ${CART_EVENT_OUTCOME_WAIT_MS} ms.`);
+    return fail(`A cart change event had no outcome within ${EVENT_OUTCOME_WAIT_MS} ms.`);
   }
   const follow = followLine(recordedCartEvents(events, agentStart));
   if (follow.status !== "steps") {
@@ -434,20 +452,12 @@ function changeProblem(changes: CartEvent[]): string | undefined {
   return undefined;
 }
 
-export type VerifyBrowseInput = {
-  /** The recorded messages, in receive order. */
-  events: readonly RecordedStandardEvent[];
-  /** Receive order when the agent started. An earlier product page view does not count. */
-  agentStart: number;
+/** No promise to wait for: `waitForOutcomes` is not read. */
+export type VerifyBrowseInput = Omit<VerifyInput, "waitForOutcomes"> & {
   /** The pinned collection. */
   collectionHandle: string;
   /** The pinned product in it. */
   productHandle: string;
-  /**
-   * The agent confirmed that it completed the task (a `done` action with `taskCompleted: true`).
-   * Used only when no product page view was recorded.
-   */
-  agentCompleted: boolean;
 };
 
 /**

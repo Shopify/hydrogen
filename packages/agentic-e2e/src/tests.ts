@@ -20,6 +20,7 @@ import {
   type PinnedVariant,
 } from "./shopify/catalog.ts";
 import {
+  addRecorded,
   cartLineChangesDecided,
   firstProductPageView,
   verifyAdd,
@@ -56,7 +57,7 @@ const TESTS: { [T in TestName]: TestDefinition<PinnedByTest[T]> } = {
     startUrl: productPage,
     task: buildAddToCartObjective,
     stopReason: STOPPED_AT_ADD,
-    stopWhen: (log, agentStart, stop) => log.onFirstAdd(agentStart, stop),
+    stopWhen: addRecorded,
     verify: (input, pinned) => verifyAdd({ ...input, variantId: pinned.variantId }),
   },
   "choose-a-variant": {
@@ -65,7 +66,7 @@ const TESTS: { [T in TestName]: TestDefinition<PinnedByTest[T]> } = {
     startUrl: productPage,
     task: buildAddToCartObjective,
     stopReason: STOPPED_AT_ADD,
-    stopWhen: (log, agentStart, stop) => log.onFirstAdd(agentStart, stop),
+    stopWhen: addRecorded,
     verify: (input, pinned) => verifyAdd({ ...input, variantId: pinned.variantId }),
   },
   "change-quantity-and-remove": {
@@ -74,8 +75,7 @@ const TESTS: { [T in TestName]: TestDefinition<PinnedByTest[T]> } = {
     startUrl: productPage,
     task: buildChangeQuantityAndRemoveObjective,
     stopReason: STOPPED_AFTER_CART_CHANGES,
-    stopWhen: (log, agentStart, stop) =>
-      log.onceWhen(() => cartLineChangesDecided(log.events, agentStart), stop),
+    stopWhen: cartLineChangesDecided,
     verify: (input, pinned) => verifyCartLineChanges({ ...input, variantId: pinned.variantId }),
   },
   "browse-from-collection": {
@@ -85,14 +85,11 @@ const TESTS: { [T in TestName]: TestDefinition<PinnedByTest[T]> } = {
     startUrl: (storefrontUrl, pinned) => collectionUrl(storefrontUrl, pinned.collectionHandle),
     task: buildBrowseObjective,
     stopReason: STOPPED_AT_PRODUCT_PAGE,
-    stopWhen: (log, agentStart, stop) =>
-      log.onceWhen(() => firstProductPageView(log.events, agentStart) !== undefined, stop),
+    stopWhen: (events, agentStart) => firstProductPageView(events, agentStart) !== undefined,
     // No promise to wait for: `waitForOutcomes` is not used.
     verify: async (input, pinned) =>
       verifyBrowseFromCollection({
-        events: input.events,
-        agentStart: input.agentStart,
-        agentCompleted: input.agentCompleted,
+        ...input,
         collectionHandle: pinned.collectionHandle,
         productHandle: pinned.productHandle,
       }),

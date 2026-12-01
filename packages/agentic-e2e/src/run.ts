@@ -8,9 +8,9 @@ import {
 } from "./agent/stagehand-agent.ts";
 import { errorMessage, untilAborted } from "./async.ts";
 import { createBrowserSession } from "./browser/session.ts";
-import { observeStandardEvents, type StandardEventLog } from "./shopify/standard-events.ts";
+import { observeStandardEvents, type RecordedStandardEvent } from "./shopify/standard-events.ts";
 import type { StorefrontContext } from "./shopify/storefront.ts";
-import { CART_EVENT_OUTCOME_WAIT_MS, type Verdict, type VerifyCartEventsInput } from "./verdict.ts";
+import { EVENT_OUTCOME_WAIT_MS, type Verdict, type VerifyInput } from "./verdict.ts";
 
 const NAVIGATION_DEADLINE_MS = 30_000;
 const READY_TIMEOUT_MS = 15_000;
@@ -47,9 +47,6 @@ export type RunResult<P> =
   | { status: "skipped"; reason: string; context: StorefrontContext }
   | Indeterminate<P>;
 
-/** What every verdict reads. The pin of the test adds the rest. */
-type VerifyInput = Omit<VerifyCartEventsInput, "variantId">;
-
 /**
  * The steps that differ between tests, for a test that pins `P`. The browser and agent steps are
  * the same for every test.
@@ -69,8 +66,11 @@ export type TestDefinition<P> = {
   task: (input: { pinned: P; context: StorefrontContext }) => string;
   /** The `reason` of the agent outcome when the command stops the agent run. */
   stopReason: string;
-  /** Calls `stop` once, when the events of the agent run decide the test. */
-  stopWhen: (log: StandardEventLog, agentStart: number, stop: () => void) => void;
+  /**
+   * True when the events at or after `agentStart` decide the test. The command then stops the
+   * agent run, once.
+   */
+  stopWhen: (events: readonly RecordedStandardEvent[], agentStart: number) => boolean;
   /** Decides the verdict from the recorded events. */
   verify: (input: VerifyInput, pinned: P) => Promise<Verdict>;
 };
@@ -170,7 +170,10 @@ async function runAgent<P>(
     const agentStart = log.events.length;
     // The stop rule of the test stops the agent. This is separate from the interrupt.
     const stop = new AbortController();
-    definition.stopWhen(log, agentStart, () => stop.abort());
+    log.onceWhen(
+      () => definition.stopWhen(log.events, agentStart),
+      () => stop.abort(),
+    );
     // An early end (step limit, deadline, error) still goes to the verdict. An interrupt throws.
     agentOutcome = await agent.run({
       page: session.page,
@@ -194,7 +197,7 @@ async function runAgent<P>(
           agentStart,
           agentCompleted: agentOutcome.completed,
           // The 5-second limit starts here, after the confirmed detach.
-          waitForOutcomes: async (done) => log.waitFor(done, CART_EVENT_OUTCOME_WAIT_MS, interrupt),
+          waitForOutcomes: async (done) => log.waitFor(done, EVENT_OUTCOME_WAIT_MS, interrupt),
         },
         pinned,
       ),
