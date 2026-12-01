@@ -8,15 +8,8 @@ import {
   type AgentRunInput,
 } from "./agent/stagehand-agent.ts";
 import { createBrowserSession } from "./browser/session.ts";
-import {
-  formatResultLine,
-  main,
-  parseCliArgs,
-  suiteExitCode,
-  TEST_NAMES,
-  USAGE,
-  type RunResult,
-} from "./cli.ts";
+import { formatResultLine, main, parseCliArgs, suiteExitCode, USAGE } from "./cli.ts";
+import type { RunResult } from "./run.ts";
 import {
   pinCollectionProduct,
   pinNonDefaultVariant,
@@ -34,6 +27,7 @@ import {
 } from "./shopify/standard-events.ts";
 import { discoverContext, type StorefrontContext } from "./shopify/storefront.ts";
 import { SPINNER_INTERVAL_MS } from "./spinner.ts";
+import { TEST_NAMES } from "./tests.ts";
 
 vi.mock("./browser/session.ts", () => ({ createBrowserSession: vi.fn() }));
 vi.mock("./agent/stagehand-agent.ts", async (importOriginal) => ({
@@ -353,7 +347,7 @@ describe("formatResultLine", () => {
 });
 
 describe("suiteExitCode", () => {
-  it.each<{ statuses: RunResult["status"][]; code: number }>([
+  it.each<{ statuses: RunResult<unknown>["status"][]; code: number }>([
     { statuses: ["pass"], code: 0 },
     { statuses: ["fail"], code: 1 },
     { statuses: ["indeterminate"], code: 2 },
