@@ -7,6 +7,7 @@ import {
   isFilterInputActive,
   parseCollectionParams,
   serializeCollectionParams,
+  submitSearch,
 } from "@shopify/hydrogen";
 import { SearchUpdates } from "@shopify/hydrogen/vue";
 
@@ -44,6 +45,12 @@ const currentSortValue = computed(() => {
 const hasActiveFilters = computed(() => state.value.filters.length > 0);
 const isLoading = computed(() => state.value.status === "loading");
 const currentParams = computed(() => serializeCollectionParams(state.value));
+
+function onSearchSubmit(event: SubmitEvent) {
+  submitSearch(event, (query) =>
+    navigateTo(query ? `/search?${new URLSearchParams({ q: query })}` : "/search"),
+  );
+}
 
 function onSortChange(event: Event) {
   (event.target as HTMLSelectElement).form?.requestSubmit();
@@ -222,7 +229,7 @@ function visibleFilters(filters: AvailableFilter[]) {
     </header>
 
     <!-- Search form -->
-    <form method="get" action="/search" class="mt-8 flex max-w-xl gap-3">
+    <form method="get" action="/search" class="mt-8 flex max-w-xl gap-3" @submit="onSearchSubmit">
       <input
         v-bind="registerSearchField('query')"
         :value="term"

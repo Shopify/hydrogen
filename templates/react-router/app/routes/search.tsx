@@ -1,7 +1,9 @@
 import {
   AnalyticsEvent,
   createPredictiveSearchFormRegister,
+  getSearchResultUrl,
   getSortByValue,
+  submitSearch,
   withStorefrontRateLimit,
 } from "@shopify/hydrogen";
 import { CollectionProvider, SearchUpdates } from "@shopify/hydrogen/react";
@@ -114,6 +116,8 @@ function Breadcrumb() {
 const registerSearchForm = createPredictiveSearchFormRegister();
 
 function SearchHeader({ term }: { term: string }) {
+  const navigate = useNavigate();
+
   return (
     <div className="mb-8">
       <h1 className="type-display text-on-surface mb-6">Search</h1>
@@ -123,6 +127,11 @@ function SearchHeader({ term }: { term: string }) {
         role="search"
         aria-label="Search"
         className="mb-8 max-w-lg"
+        onSubmit={(event) =>
+          submitSearch(event, (query) =>
+            navigate(getSearchResultUrl({ baseUrl: "/search", term: query })),
+          )
+        }
       >
         <label htmlFor="search-q" className="text-on-surface mb-1.5 block text-sm font-medium">
           Search

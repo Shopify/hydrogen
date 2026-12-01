@@ -1,4 +1,4 @@
-import { getPredictiveSearchItemUrl, getSearchResultUrl } from "@shopify/hydrogen";
+import { getPredictiveSearchItemUrl, getSearchResultUrl, submitSearch } from "@shopify/hydrogen";
 import type { PredictiveSearchProductItem, PredictiveSearchState } from "@shopify/hydrogen";
 import {
   PredictiveSearchProvider,
@@ -58,11 +58,11 @@ function SearchDialog() {
             {...formProps({
               className: "relative flex-1",
               "aria-labelledby": TITLE_ID,
-              onSubmit: (event, term) => {
-                event.preventDefault();
-                closeSearchDrawer();
-                void navigate(getSearchResultUrl({ baseUrl: SEARCH_PAGE_PATH, term }));
-              },
+              onSubmit: (event) =>
+                submitSearch(event, (term) => {
+                  closeSearchDrawer();
+                  return navigate(getSearchResultUrl({ baseUrl: SEARCH_PAGE_PATH, term }));
+                }),
             })}
           >
             <label htmlFor={INPUT_ID} className="sr-only">

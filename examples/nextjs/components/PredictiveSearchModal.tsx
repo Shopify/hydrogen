@@ -2,6 +2,7 @@
 
 import {
   getPredictiveSearchItemUrl,
+  submitSearch,
   type PredictiveSearchData,
   type PredictiveSearchState,
 } from "@shopify/hydrogen";
@@ -13,6 +14,7 @@ import {
   usePredictiveSearchForm,
 } from "@shopify/hydrogen/react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 
 import { content } from "@/lib/content";
@@ -54,6 +56,7 @@ function PredictiveSearchDialogInner({
   const state = usePredictiveSearch();
   const { clear } = usePredictiveSearchActions();
   const { formProps, register } = usePredictiveSearchForm();
+  const router = useRouter();
 
   // Open/close the native <dialog> and clear predictive state on close so stale
   // suggestions do not reappear on the next open.
@@ -87,7 +90,17 @@ function PredictiveSearchDialogInner({
       </h2>
       <div className="flex h-full flex-col">
         <div className="border-border flex shrink-0 items-center gap-2 border-b p-4">
-          <form {...formProps()} role="search" className="flex flex-1 items-center gap-2">
+          <form
+            {...formProps({
+              onSubmit: (event) =>
+                submitSearch(event, (term) => {
+                  onClose();
+                  router.push(`/search?q=${encodeURIComponent(term)}`);
+                }),
+            })}
+            role="search"
+            className="flex flex-1 items-center gap-2"
+          >
             <label htmlFor="predictive-search-q" className="sr-only">
               {content.search.label}
             </label>

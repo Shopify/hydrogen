@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   getPredictiveSearchItemUrl,
+  submitSearch,
   type PredictiveSearchData,
   type PredictiveSearchResourceItem,
   type MoneyV2,
@@ -33,6 +34,13 @@ const term = computed(() => state.value.term);
 function closeSearch() {
   isOpen.value = false;
   clear();
+}
+
+function handleSubmit(event: SubmitEvent) {
+  submitSearch(event, (searchTerm) => {
+    closeSearch();
+    return navigateTo(getSearchPageUrl(searchTerm));
+  });
 }
 
 function handleBlur(event: FocusEvent) {
@@ -82,7 +90,7 @@ const showPanel = computed(() => isOpen.value && term.value);
 
 <template>
   <div class="relative" @blur="handleBlur">
-    <form v-bind="formProps({ onSubmit: closeSearch })" class="flex items-center gap-1">
+    <form v-bind="formProps({ onSubmit: handleSubmit })" class="flex items-center gap-1">
       <input
         v-bind="
           register('query', {
