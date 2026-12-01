@@ -1,7 +1,7 @@
-import { type AddEvent, MAX_LINES } from "./shopify/add-events.ts";
+import { type RecordedStandardEvent, MAX_ARRAY_ITEMS } from "./shopify/standard-events.ts";
 
-/** How long the check waits for the outcomes of the recorded add events. */
-export const ADD_WAIT_MS = 5_000;
+/** How long the check waits for the outcomes of the recorded cart events. */
+export const CART_EVENT_OUTCOME_WAIT_MS = 5_000;
 
 export type Verdict =
   | { status: "pass"; reason: string }
@@ -19,7 +19,7 @@ type CartEvent = {
   hasPromise: boolean;
   outcome: "resolved" | "rejected" | undefined;
   /** What the promise resolved with, when it resolved. */
-  settled: Extract<AddEvent, { phase: "settled" }> | undefined;
+  settled: Extract<RecordedStandardEvent, { phase: "settled" }> | undefined;
   /** The `cart.lines` of the resolved result. `null` when it had none, or before it resolved. */
   resultLines: ResultLine[] | null;
 };
@@ -33,9 +33,9 @@ type Add = CartEvent & {
 /** Warning code prefixes for stock and availability problems of a line. */
 const BLOCKING_WARNING_PREFIXES = ["MERCHANDISE_", "PRODUCT_"];
 
-export type VerifyAddInput = {
-  /** The live list of add event messages. It can grow while `verifyAdd` runs. */
-  events: readonly AddEvent[];
+export type VerifyCartEventsInput = {
+  /** The live list of Standard Event messages. It can grow while the check runs. */
+  events: readonly RecordedStandardEvent[];
   /** Receive order when the agent started. Earlier messages do not count. */
   agentStart: number;
   /** The pinned variant. */
@@ -45,7 +45,10 @@ export type VerifyAddInput = {
    * Used only when no add event was recorded.
    */
   agentCompleted: boolean;
-  /** Waits until `done()` is true, up to {@link ADD_WAIT_MS}, and ends on the interrupt. */
+  /**
+   * Waits until `done()` is true, up to {@link CART_EVENT_OUTCOME_WAIT_MS}, and ends on the
+   * interrupt.
+   */
   waitForOutcomes: (done: () => boolean) => Promise<void>;
 };
 
@@ -59,13 +62,13 @@ export type VerifyAddInput = {
  *   the agent reports. Else indeterminate.
  * - Every add event at or after `agentStart` must hold exactly 1 unit of the pinned variant and
  *   have a promise. Then it waits (through `waitForOutcomes`, bounded by the caller to
- *   {@link ADD_WAIT_MS} and ended by the caller on the interrupt) until every add event has an
- *   outcome, or a problem is known. The first problem in this order is the fail reason: a wrong
- *   item or quantity; no promise; a rejected promise; a promise that resolved with cart
- *   `userErrors`; with a value that is not an object; with `userErrors` or `warnings` that are
- *   present but not arrays; without a non-null `cart`; with a warning whose `code` starts with
- *   `MERCHANDISE_` or `PRODUCT_` (stock and availability); more than one add event. Then no
- *   outcome: fail.
+ *   {@link CART_EVENT_OUTCOME_WAIT_MS} and ended by the caller on the interrupt) until every add
+ *   event has an outcome, or a problem is known. The first problem in this order is the fail
+ *   reason: a wrong item or quantity; no promise; a rejected promise; a promise that resolved
+ *   with cart `userErrors`; with a value that is not an object; with `userErrors` or `warnings`
+ *   that are present but not arrays; without a non-null `cart`; with a warning whose `code`
+ *   starts with `MERCHANDISE_` or `PRODUCT_` (stock and availability); more than one add event.
+ *   Then no outcome: fail.
  * - Exactly one add event resolved with a cart, without cart `userErrors` and without stock or
  *   availability warnings: pass. Other warnings, for example `DISCOUNT_*`, do not fail.
  */
@@ -75,7 +78,7 @@ export async function verifyAdd({
   variantId,
   agentCompleted,
   waitForOutcomes,
-}: VerifyAddInput): Promise<Verdict> {
+}: VerifyCartEventsInput): Promise<Verdict> {
   const adds = (): Add[] => recordedAdds(events, agentStart, variantId);
   if (adds().length === 0) {
     if (agentCompleted) {
@@ -94,7 +97,7 @@ export async function verifyAdd({
   const problem = addProblem(adds());
   if (problem !== undefined) return fail(problem);
   if (adds().some((add) => add.outcome === undefined)) {
-    return fail(`An add event had no outcome within ${ADD_WAIT_MS} ms.`);
+    return fail(`An add event had no outcome within ${CART_EVENT_OUTCOME_WAIT_MS} ms.`);
   }
   return {
     status: "pass",
@@ -107,7 +110,10 @@ export async function verifyAdd({
  * `shopify:cart:lines-update` inputs, any action, at or after `agentStart`, in receive order,
  * with outcomes matched by correlation ID.
  */
-function recordedCartEvents(events: readonly AddEvent[], agentStart: number): CartEvent[] {
+function recordedCartEvents(
+  events: readonly RecordedStandardEvent[],
+  agentStart: number,
+): CartEvent[] {
   const recent = events.filter((event) => event.order >= agentStart);
   const inputs = new Map<string, CartEvent>();
   for (const event of recent) {
@@ -138,7 +144,11 @@ function recordedCartEvents(events: readonly AddEvent[], agentStart: number): Ca
  * `shopify:cart:lines-update` inputs with `action: "add"`, any product, at or after `agentStart`,
  * with outcomes matched by correlation ID.
  */
-function recordedAdds(events: readonly AddEvent[], agentStart: number, variantId: string): Add[] {
+function recordedAdds(
+  events: readonly RecordedStandardEvent[],
+  agentStart: number,
+  variantId: string,
+): Add[] {
   return recordedCartEvents(events, agentStart)
     .filter((event) => event.action === "add")
     .map((event) => ({
@@ -180,7 +190,7 @@ function addProblem(adds: Add[]): string | undefined {
         code !== null && BLOCKING_WARNING_PREFIXES.some((prefix) => code.startsWith(prefix)),
     );
   if (blocking.length > 0) {
-    const codes = [...new Set(blocking)].slice(0, MAX_LINES).join(", ");
+    const codes = [...new Set(blocking)].slice(0, MAX_ARRAY_ITEMS).join(", ");
     return `An add event resolved with stock or availability warnings: ${codes}.`;
   }
   if (adds.length > 1) {
@@ -210,7 +220,10 @@ export type LineFollow =
   | { status: "steps"; steps: number[] };
 
 /** Follows the cart line of the first add event at or after `agentStart`. See {@link LineFollow}. */
-export function followCartLine(events: readonly AddEvent[], agentStart: number): LineFollow {
+export function followCartLine(
+  events: readonly RecordedStandardEvent[],
+  agentStart: number,
+): LineFollow {
   return followLine(recordedCartEvents(events, agentStart));
 }
 
@@ -222,7 +235,10 @@ export function followCartLine(events: readonly AddEvent[], agentStart: number):
  * {@link EXPECTED_LINE_STEPS} (complete, or already contradicted). A change with no outcome yet
  * and no such problem keeps it waiting.
  */
-export function cartLineChangesDecided(events: readonly AddEvent[], agentStart: number): boolean {
+export function cartLineChangesDecided(
+  events: readonly RecordedStandardEvent[],
+  agentStart: number,
+): boolean {
   const cartEvents = recordedCartEvents(events, agentStart);
   if (changeProblem(cartEvents.filter((event) => event.action !== "add")) !== undefined) {
     return true;
@@ -330,7 +346,7 @@ export async function verifyCartLineChanges({
   variantId,
   agentCompleted,
   waitForOutcomes,
-}: VerifyAddInput): Promise<Verdict> {
+}: VerifyCartEventsInput): Promise<Verdict> {
   const adds = (): Add[] => recordedAdds(events, agentStart, variantId);
   const others = (): CartEvent[] =>
     recordedCartEvents(events, agentStart).filter((event) => event.action !== "add");
@@ -352,10 +368,10 @@ export async function verifyCartLineChanges({
   const certain = problem();
   if (certain !== undefined) return fail(certain);
   if (adds().some((add) => add.outcome === undefined)) {
-    return fail(`An add event had no outcome within ${ADD_WAIT_MS} ms.`);
+    return fail(`An add event had no outcome within ${CART_EVENT_OUTCOME_WAIT_MS} ms.`);
   }
   if (others().some((event) => event.outcome === undefined)) {
-    return fail(`A cart change event had no outcome within ${ADD_WAIT_MS} ms.`);
+    return fail(`A cart change event had no outcome within ${CART_EVENT_OUTCOME_WAIT_MS} ms.`);
   }
   const follow = followLine(recordedCartEvents(events, agentStart));
   if (follow.status !== "steps") {

@@ -5,8 +5,8 @@ import type { Page } from "playwright-core";
 
 import { shopifyProxyModel, type ModelConfig } from "./agent/model-config.ts";
 import {
-  buildChangeQuantityObjective,
-  buildObjective,
+  buildChangeQuantityAndRemoveObjective,
+  buildAddToCartObjective,
   type ObjectiveInput,
 } from "./agent/objective.ts";
 import {
@@ -19,7 +19,6 @@ import {
 import { errorMessage, untilAborted } from "./async.ts";
 import { createBrowserSession } from "./browser/session.ts";
 import { withInterruptSignals } from "./interrupt.ts";
-import { observeAddEvents, type AddEventLog } from "./shopify/add-events.ts";
 import {
   pinNonDefaultVariant,
   pinVariant,
@@ -28,15 +27,16 @@ import {
   type CatalogPin,
   type PinnedVariant,
 } from "./shopify/catalog.ts";
+import { observeStandardEvents, type StandardEventLog } from "./shopify/standard-events.ts";
 import { discoverContext, type StorefrontContext } from "./shopify/storefront.ts";
 import { canAnimate, createSpinner, SILENT_SPINNER } from "./spinner.ts";
 import {
-  ADD_WAIT_MS,
+  CART_EVENT_OUTCOME_WAIT_MS,
   cartLineChangesDecided,
   verifyAdd,
   verifyCartLineChanges,
   type Verdict,
-  type VerifyAddInput,
+  type VerifyCartEventsInput,
 } from "./verdict.ts";
 
 const NAVIGATION_DEADLINE_MS = 30_000;
@@ -113,7 +113,7 @@ type Indeterminate = {
   agent?: AgentOutcome;
 };
 
-type AddRun =
+type AgentRunResult =
   | { status: "pass" | "fail"; reason: string; agent: AgentOutcome }
   | { status: "indeterminate"; reason: string; agent?: AgentOutcome };
 
@@ -364,29 +364,29 @@ type TestDefinition = {
   /** The `reason` of the agent outcome when the command stops the agent run. */
   stopReason: string;
   /** Calls `stop` once, when the events of the agent run decide the test. */
-  stopWhen: (log: AddEventLog, agentStart: number, stop: () => void) => void;
+  stopWhen: (log: StandardEventLog, agentStart: number, stop: () => void) => void;
   /** Decides the verdict from the cart events. */
-  verify: (input: VerifyAddInput) => Promise<Verdict>;
+  verify: (input: VerifyCartEventsInput) => Promise<Verdict>;
 };
 
 const TESTS = {
   "add-to-cart": {
     pin: pinVariant,
-    task: buildObjective,
+    task: buildAddToCartObjective,
     stopReason: STOPPED_AT_ADD,
     stopWhen: (log, agentStart, stop) => log.onFirstAdd(agentStart, stop),
     verify: verifyAdd,
   },
   "choose-a-variant": {
     pin: pinNonDefaultVariant,
-    task: buildObjective,
+    task: buildAddToCartObjective,
     stopReason: STOPPED_AT_ADD,
     stopWhen: (log, agentStart, stop) => log.onFirstAdd(agentStart, stop),
     verify: verifyAdd,
   },
   "change-quantity-and-remove": {
     pin: pinVariantWithTwoUnits,
-    task: buildChangeQuantityObjective,
+    task: buildChangeQuantityAndRemoveObjective,
     stopReason: STOPPED_AFTER_CART_CHANGES,
     stopWhen: (log, agentStart, stop) =>
       log.onceWhen(() => cartLineChangesDecided(log.events, agentStart), stop),
@@ -412,7 +412,7 @@ async function runAgent(
   interrupt: AbortSignal,
   progress: Log,
   warn: Log,
-): Promise<AddRun> {
+): Promise<AgentRunResult> {
   const url = productUrl(storefrontUrl, pinned.productHandle);
   progress(`Opening ${url.href}`);
   const starting = createBrowserSession(undefined, { signal: interrupt });
@@ -420,7 +420,7 @@ async function runAgent(
   let agentOutcome: AgentOutcome | undefined;
   try {
     const session = await starting;
-    const log = await untilAborted(observeAddEvents(session.page), interrupt);
+    const log = await untilAborted(observeStandardEvents(session.page), interrupt);
     attaching = attachStagehand(session.cdpUrl);
     const agent = await untilAborted(attaching, interrupt);
     await openPage(session.page, url, interrupt);
@@ -454,7 +454,7 @@ async function runAgent(
         variantId: pinned.variantId,
         agentCompleted: agentOutcome.completed,
         // The 5-second limit starts here, after the confirmed detach.
-        waitForOutcomes: async (done) => log.waitFor(done, ADD_WAIT_MS, interrupt),
+        waitForOutcomes: async (done) => log.waitFor(done, CART_EVENT_OUTCOME_WAIT_MS, interrupt),
       }),
       interrupt,
     );

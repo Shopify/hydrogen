@@ -1,14 +1,14 @@
 import type { Page } from "playwright-core";
 import { z } from "zod";
 
-export const ADD_EVENT_NAME = "shopify:cart:lines-update";
-const BINDING = "__agenticE2eAddEvent";
-export const MAX_LINES = 50;
+export const CART_LINES_UPDATE_EVENT_NAME = "shopify:cart:lines-update";
+const STANDARD_EVENT_BINDING = "__agenticE2eStandardEvent";
+export const MAX_ARRAY_ITEMS = 50;
 export const MAX_STRING = 200;
 // 50 lines of 2 strings of 200 characters fit in it.
 const MAX_MESSAGE_LENGTH = 32_768;
 
-export type ScriptLimits = { binding: string; maxLines: number; maxString: number };
+export type ScriptLimits = { binding: string; maxArrayItems: number; maxString: number };
 
 /**
  * Runs in the page before page scripts, on each document of the main page. It listens for
@@ -24,7 +24,7 @@ export type ScriptLimits = { binding: string; maxLines: number; maxString: numbe
  * dispatch events or throw into the page. Its rejection handler marks a native `event.promise` as
  * handled, so the storefront may not get an `unhandledrejection` for it.
  */
-export function recordAddEvents({ binding, maxLines, maxString }: ScriptLimits): void {
+export function recordStandardEvents({ binding, maxArrayItems, maxString }: ScriptLimits): void {
   const send: unknown = Reflect.get(globalThis, binding);
   if (typeof send !== "function") return;
   // Captured now: page scripts that run later can replace these globals.
@@ -59,7 +59,7 @@ export function recordAddEvents({ binding, maxLines, maxString }: ScriptLimits):
       id,
       action: text(field(event, "action")),
       lines: isArray(lines)
-        ? lines.slice(0, maxLines).map((line: unknown) => ({
+        ? lines.slice(0, maxArrayItems).map((line: unknown) => ({
             id: text(field(line, "id")),
             merchandiseId: text(field(line, "merchandiseId")),
             quantity: number(field(line, "quantity")),
@@ -83,7 +83,7 @@ export function recordAddEvents({ binding, maxLines, maxString }: ScriptLimits):
           if (warnings === undefined) warningCodes = [];
           else if (isArray(warnings)) {
             warningCodes = warnings
-              .slice(0, maxLines)
+              .slice(0, maxArrayItems)
               .map((warning: unknown) => text(field(warning, "code")));
           }
           post({
@@ -96,7 +96,7 @@ export function recordAddEvents({ binding, maxLines, maxString }: ScriptLimits):
             warningCodes,
             // The same `text` bound as the input lines, so a line ID compares equal in both.
             lines: isArray(cartLines)
-              ? cartLines.slice(0, maxLines).map((line: unknown) => ({
+              ? cartLines.slice(0, maxArrayItems).map((line: unknown) => ({
                   id: text(field(line, "id")),
                   quantity: number(field(line, "quantity")),
                 }))
@@ -123,7 +123,7 @@ export function recordAddEvents({ binding, maxLines, maxString }: ScriptLimits):
 }
 
 const id = z.string().min(1).max(64);
-const name = z.literal(ADD_EVENT_NAME);
+const name = z.literal(CART_LINES_UPDATE_EVENT_NAME);
 const text = z.string().max(MAX_STRING).nullable();
 const messageSchema = z.discriminatedUnion("phase", [
   z.object({
@@ -133,7 +133,7 @@ const messageSchema = z.discriminatedUnion("phase", [
     action: text,
     lines: z
       .array(z.object({ id: text, merchandiseId: text, quantity: z.number().nullable() }))
-      .max(MAX_LINES),
+      .max(MAX_ARRAY_ITEMS),
     hasPromise: z.boolean(),
   }),
   z.object({
@@ -143,10 +143,10 @@ const messageSchema = z.discriminatedUnion("phase", [
     isObject: z.boolean(),
     hasCart: z.boolean(),
     userErrors: z.int().min(0).nullable(),
-    warningCodes: z.array(text).max(MAX_LINES).nullable(),
+    warningCodes: z.array(text).max(MAX_ARRAY_ITEMS).nullable(),
     lines: z
       .array(z.object({ id: text, quantity: z.number().nullable() }))
-      .max(MAX_LINES)
+      .max(MAX_ARRAY_ITEMS)
       .nullable(),
   }),
   z.object({ name, phase: z.literal("failed"), id }),
@@ -156,10 +156,13 @@ const messageSchema = z.discriminatedUnion("phase", [
  * One recorded message. `order` is its receive order in Node, from 0. A line `id` can hold the
  * cart token: keep it in memory only, never in a result, a reason, or a progress line.
  */
-export type AddEvent = z.infer<typeof messageSchema> & { order: number };
+export type RecordedStandardEvent = z.infer<typeof messageSchema> & { order: number };
 
 /** Parses one page message. Returns `undefined` for an oversized or invalid message. */
-export function parseAddEventMessage(message: unknown, order: number): AddEvent | undefined {
+export function parseStandardEventMessage(
+  message: unknown,
+  order: number,
+): RecordedStandardEvent | undefined {
   if (typeof message !== "string" || message.length > MAX_MESSAGE_LENGTH) return undefined;
   let raw: unknown;
   try {
@@ -171,13 +174,13 @@ export function parseAddEventMessage(message: unknown, order: number): AddEvent 
   return parsed.success ? { ...parsed.data, order } : undefined;
 }
 
-/** The in-memory list of add event messages from the main page, in receive order. */
-export class AddEventLog {
-  readonly events: AddEvent[] = [];
+/** The in-memory list of Standard Event messages from the main page, in receive order. */
+export class StandardEventLog {
+  readonly events: RecordedStandardEvent[] = [];
   readonly #listeners = new Set<() => void>();
 
   receive(message: unknown): void {
-    const event = parseAddEventMessage(message, this.events.length);
+    const event = parseStandardEventMessage(message, this.events.length);
     if (event === undefined) return;
     this.events.push(event);
     for (const listener of this.#listeners) listener();
@@ -237,14 +240,14 @@ export class AddEventLog {
  * page scripts on each document of this page. Messages from frames are dropped: only the main
  * page is observed.
  */
-export async function observeAddEvents(page: Page): Promise<AddEventLog> {
-  const log = new AddEventLog();
-  await page.exposeBinding(BINDING, (source, message: unknown) => {
+export async function observeStandardEvents(page: Page): Promise<StandardEventLog> {
+  const log = new StandardEventLog();
+  await page.exposeBinding(STANDARD_EVENT_BINDING, (source, message: unknown) => {
     if (source.frame === page.mainFrame()) log.receive(message);
   });
-  await page.addInitScript(recordAddEvents, {
-    binding: BINDING,
-    maxLines: MAX_LINES,
+  await page.addInitScript(recordStandardEvents, {
+    binding: STANDARD_EVENT_BINDING,
+    maxArrayItems: MAX_ARRAY_ITEMS,
     maxString: MAX_STRING,
   });
   return log;

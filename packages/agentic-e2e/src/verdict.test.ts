@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ADD_EVENT_NAME, type AddEvent } from "./shopify/add-events.ts";
+import {
+  CART_LINES_UPDATE_EVENT_NAME,
+  type RecordedStandardEvent,
+} from "./shopify/standard-events.ts";
 import {
   cartLineChangesDecided,
   followCartLine,
@@ -25,13 +28,17 @@ const MALFORMED = "An add event resolved with userErrors or warnings that are no
 const NO_CART = "An add event resolved without a cart.";
 const MORE_THAN_ONE = "More than one add event was recorded.";
 
-type Message = AddEvent extends infer T ? (T extends AddEvent ? Omit<T, "order"> : never) : never;
+type Message = RecordedStandardEvent extends infer T
+  ? T extends RecordedStandardEvent
+    ? Omit<T, "order">
+    : never
+  : never;
 type Line = { id?: string | null; merchandiseId: string | null; quantity: number | null };
 type ResultLine = { id: string | null; quantity: number | null };
 
 function add(id: string, lines: Line[] = [{ merchandiseId: VARIANT, quantity: 1 }]): Message {
   return {
-    name: ADD_EVENT_NAME,
+    name: CART_LINES_UPDATE_EVENT_NAME,
     phase: "input",
     id,
     action: "add",
@@ -52,7 +59,7 @@ function settled(
   fields: Partial<Pick<Settled, "isObject" | "hasCart" | "warningCodes" | "lines">> = {},
 ): Message {
   return {
-    name: ADD_EVENT_NAME,
+    name: CART_LINES_UPDATE_EVENT_NAME,
     phase: "settled",
     id,
     isObject: true,
@@ -65,15 +72,15 @@ function settled(
 }
 
 function failed(id: string): Message {
-  return { name: ADD_EVENT_NAME, phase: "failed", id };
+  return { name: CART_LINES_UPDATE_EVENT_NAME, phase: "failed", id };
 }
 
 /** A live event list, in receive order. */
-function log(...messages: Message[]): AddEvent[] {
+function log(...messages: Message[]): RecordedStandardEvent[] {
   return messages.map((message, order) => ({ ...message, order }));
 }
 
-function push(events: AddEvent[], message: Message): void {
+function push(events: RecordedStandardEvent[], message: Message): void {
   events.push({ ...message, order: events.length });
 }
 
@@ -82,7 +89,7 @@ const noWait = async (): Promise<void> => undefined;
 
 /** The agent started at order 0 and did not confirm completion. */
 async function verify(
-  events: AddEvent[],
+  events: RecordedStandardEvent[],
   wait: (done: () => boolean) => Promise<void> = noWait,
   agentCompleted = false,
 ) {
@@ -303,7 +310,7 @@ const OTHER_LINE = "gid://shopify/CartLine/other?cart=secret-token";
 /** An `update` (or `remove` for 0) input that sets `line` to `quantity`. */
 function change(id: string, quantity: number, line = LINE): Message {
   return {
-    name: ADD_EVENT_NAME,
+    name: CART_LINES_UPDATE_EVENT_NAME,
     phase: "input",
     id,
     action: quantity === 0 ? "remove" : "update",
@@ -332,7 +339,7 @@ function fullRun(): Message[] {
 }
 
 async function verifyChanges(
-  events: AddEvent[],
+  events: RecordedStandardEvent[],
   agentCompleted = false,
   wait: (done: () => boolean) => Promise<void> = noWait,
 ) {

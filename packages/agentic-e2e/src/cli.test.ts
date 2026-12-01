@@ -16,13 +16,17 @@ import {
   USAGE,
   type RunResult,
 } from "./cli.ts";
-import { ADD_EVENT_NAME, AddEventLog, observeAddEvents } from "./shopify/add-events.ts";
 import {
   pinNonDefaultVariant,
   pinVariant,
   pinVariantWithTwoUnits,
   type PinnedVariant,
 } from "./shopify/catalog.ts";
+import {
+  CART_LINES_UPDATE_EVENT_NAME,
+  StandardEventLog,
+  observeStandardEvents,
+} from "./shopify/standard-events.ts";
 import { discoverContext, type StorefrontContext } from "./shopify/storefront.ts";
 import { SPINNER_INTERVAL_MS } from "./spinner.ts";
 
@@ -31,9 +35,9 @@ vi.mock("./agent/stagehand-agent.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./agent/stagehand-agent.ts")>()),
   attachStagehand: vi.fn(),
 }));
-vi.mock("./shopify/add-events.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./shopify/add-events.ts")>()),
-  observeAddEvents: vi.fn(),
+vi.mock("./shopify/standard-events.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./shopify/standard-events.ts")>()),
+  observeStandardEvents: vi.fn(),
 }));
 vi.mock("./shopify/storefront.ts", () => ({ discoverContext: vi.fn() }));
 vi.mock("./shopify/catalog.ts", async (importOriginal) => ({
@@ -98,8 +102,8 @@ let stderr: string[];
 let writes: Array<[stream: "stdout" | "stderr", chunk: string]>;
 /** Calls in order, to check the order of work. */
 let calls: string[];
-/** The add event log of the current run. */
-let log: AddEventLog;
+/** The Standard Event log of the current run. */
+let log: StandardEventLog;
 /** The arguments of each call of the log's wait. */
 let waits: Array<{ ms: number; signal: AbortSignal }>;
 
@@ -125,9 +129,9 @@ beforeEach(() => {
     calls.push("pin two units");
     return { status: "pinned", pinned: PINNED };
   });
-  vi.mocked(observeAddEvents).mockImplementation(async () => {
+  vi.mocked(observeStandardEvents).mockImplementation(async () => {
     calls.push("observe");
-    log = new AddEventLog();
+    log = new StandardEventLog();
     return log;
   });
   writes = [];
@@ -155,7 +159,7 @@ afterEach(() => {
   vi.mocked(pinVariant).mockReset();
   vi.mocked(pinNonDefaultVariant).mockReset();
   vi.mocked(pinVariantWithTwoUnits).mockReset();
-  vi.mocked(observeAddEvents).mockReset();
+  vi.mocked(observeStandardEvents).mockReset();
 });
 
 describe("parseCliArgs", () => {
@@ -422,7 +426,7 @@ describe("main", () => {
     expect(discoverContext).toHaveBeenCalledWith(storefrontUrl, expect.any(AbortSignal));
     expect(pinVariant).toHaveBeenCalledWith(storefrontUrl, CONTEXT, expect.any(AbortSignal));
     expect(pinNonDefaultVariant).not.toHaveBeenCalled();
-    expect(observeAddEvents).toHaveBeenCalledWith(session.page);
+    expect(observeStandardEvents).toHaveBeenCalledWith(session.page);
     expect(session.page.goto).toHaveBeenCalledWith(
       "https://shop.example/products/board",
       expect.anything(),
@@ -703,8 +707,8 @@ describe("main", () => {
 
   it("ignores a settled add recorded before the agent started", async () => {
     fakes({ adds: false });
-    vi.mocked(observeAddEvents).mockImplementation(async () => {
-      log = new AddEventLog();
+    vi.mocked(observeStandardEvents).mockImplementation(async () => {
+      log = new StandardEventLog();
       // Recorded before `agent.run` is called. Nothing is recorded after it.
       recordAdd();
       recordOutcome("settled");
@@ -1615,9 +1619,9 @@ function fakes({
     cdpUrl: "ws://browser",
     close: vi.fn(track("close", undefined)),
   };
-  vi.mocked(observeAddEvents).mockImplementation(async () => {
+  vi.mocked(observeStandardEvents).mockImplementation(async () => {
     calls.push("observe");
-    log = new AddEventLog();
+    log = new StandardEventLog();
     const waitFor = log.waitFor.bind(log);
     log.waitFor = async (done, ms, signal) => {
       calls.push("wait");
@@ -1660,7 +1664,7 @@ function recordAdd(variantId = PINNED.variantId): void {
   const lines = [{ id: null, merchandiseId: variantId, quantity: 1 }];
   log.receive(
     JSON.stringify({
-      name: ADD_EVENT_NAME,
+      name: CART_LINES_UPDATE_EVENT_NAME,
       id: "a-1",
       phase: "input",
       action: "add",
@@ -1676,7 +1680,7 @@ function recordOutcome(
 ): void {
   calls.push(phase);
   const result = { isObject: true, hasCart: true, userErrors: 0, warningCodes: [], lines };
-  log.receive(JSON.stringify({ name: ADD_EVENT_NAME, id: "a-1", phase, ...result }));
+  log.receive(JSON.stringify({ name: CART_LINES_UPDATE_EVENT_NAME, id: "a-1", phase, ...result }));
 }
 
 /** Records one change of `LINE_ID` to `quantity` (0 removes it), and its resolved result. */
@@ -1685,11 +1689,18 @@ function recordChange(id: string, quantity: number): void {
   const action = quantity === 0 ? "remove" : "update";
   const lines = [{ id: LINE_ID, merchandiseId: null, quantity }];
   log.receive(
-    JSON.stringify({ name: ADD_EVENT_NAME, id, phase: "input", action, lines, hasPromise: true }),
+    JSON.stringify({
+      name: CART_LINES_UPDATE_EVENT_NAME,
+      id,
+      phase: "input",
+      action,
+      lines,
+      hasPromise: true,
+    }),
   );
   log.receive(
     JSON.stringify({
-      name: ADD_EVENT_NAME,
+      name: CART_LINES_UPDATE_EVENT_NAME,
       id,
       phase: "settled",
       isObject: true,
