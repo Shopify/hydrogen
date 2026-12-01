@@ -72,12 +72,12 @@ Runs every test in the list below, in order, one at a time. With --test, runs on
 Each test asks the Storefront API at the origin of <url> for the active country and language,
 pins the store data that it needs, opens a page in a new headless browser session, asks an AI
 agent to do one task, checks Shopify Standard Events in code, and prints one result line when it
-ends. The cart tests pin one
-eligible variant, open its product page, and ask the agent to add exactly 1 unit of that variant
-to the cart (and, in change-quantity-and-remove, to change its quantity and remove it). They
-check the cart events and do not read the cart. browse-from-collection pins a collection and a
-product in it, opens the collection page, and asks the agent to open that product's page. Each
-test is one agent run (one paid model run), so a run without --test makes four agent runs.
+ends. The cart tests pin one eligible variant, open its product page, and ask the agent to add
+exactly 1 unit of that variant to the cart (and, in change-quantity-and-remove, to change its
+quantity and remove it). They check the cart events and do not read the cart.
+browse-from-collection pins a collection and a product in it, opens the collection page, and asks
+the agent to open that product's page. Each test is one agent run (one paid model run), so a run
+without --test makes four agent runs.
 Requires SHOPIFY_PROXY_KEY.
 
 Output: one table line for each test, with the status, the test name, and the reason when the
