@@ -20,6 +20,7 @@ import {
   createCollectionReconciler,
   type CollectionActions,
   type CollectionData,
+  type CollectionHistoryStrategy,
   type CollectionReconciler,
   type CollectionStore,
 } from "../core/collection";
@@ -47,8 +48,10 @@ export interface CollectionProviderProps {
    * Receives the new search string after the customer changes filters or sort. Navigate to the search string with your router.
    *
    * The search string starts with `?`, or is empty when no params remain.
+   *
+   * Use `strategy` to push a new history entry or replace the current entry. The strategy is the `history` option of the collection action when the action sets it. Otherwise, the strategy is `replace` when the URL already has search params or when the provider navigates again to the latest target after rapid changes, and `push` when the URL has no search params.
    */
-  onChange?: (searchString: string) => void;
+  onChange?: (searchString: string, strategy: CollectionHistoryStrategy) => void;
   /** Content that reads and changes collection state through the collection hooks. */
   children?: ReactNode;
 }
@@ -104,13 +107,13 @@ export function CollectionProvider({
       {
         getStore: () => store,
         readUrlSearch: () => urlSearchRef.current,
-        emitChange: (s) => onChangeRef.current?.(s),
+        emitChange: (s, strategy) => onChangeRef.current?.(s, strategy),
       },
       urlSearchRef.current,
     );
-    store.setOnBrowseChange(() => {
+    store.setOnBrowseChange((options) => {
       for (const listener of browseChangeListeners) listener();
-      reconcilerRef.current?.handleBrowseChange();
+      reconcilerRef.current?.handleBrowseChange(options);
     });
     return () => {
       store.setOnBrowseChange(null);

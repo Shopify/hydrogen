@@ -34,9 +34,8 @@ Nuxt can lag for one tick after `navigateTo`, so pin the target URL search while
 
 ```vue
 <script setup lang="ts">
-import { normalizeCollectionSearch } from "@shopify/hydrogen";
+import { normalizeCollectionSearch, type CollectionHistoryStrategy } from "@shopify/hydrogen";
 import { CollectionProvider } from "~/storefront/collection";
-import { takePushNextChange } from "~/utils/plain-click";
 
 const route = useRoute();
 const urlSearchOverride = ref<string | null>(null);
@@ -46,14 +45,12 @@ const collectionData = computed(() => ({
   dataSearch: props.dataSearch,
 }));
 
-async function handleChange(search: string) {
-  // A chip or clear-all click pushes, like the link. Read it before any await.
-  const push = takePushNextChange();
+async function handleChange(search: string, strategy: CollectionHistoryStrategy) {
   const normalizedSearch = normalizeCollectionSearch(search);
   props.setQueryWatchSuppressed(true);
   urlSearchOverride.value = normalizedSearch;
   try {
-    await navigateTo(`${route.path}${search}`, { replace: !push && urlSearch.value.length > 0 });
+    await navigateTo(`${route.path}${search}`, { replace: strategy === "replace" });
     await props.refreshCollection(search);
   } finally {
     urlSearchOverride.value = null;
@@ -102,7 +99,7 @@ Apply form helper props with `v-bind`. Branch on `filter.type`: render min/max n
 
 ## Links And Clear URLs
 
-Render active filter chips and clear-all as links, so they work without JavaScript. On a plain click, call `event.preventDefault()` and the store action from `useCollectionActions()` (`toggleFilter(filter)` for a chip, `reset()` for clear-all), so `CollectionView` sends the update event. Put `onPlainClick` and `takePushNextChange` in `utils/plain-click.ts`, as in the React reference, with the DOM `MouseEvent` type. `handleChange` above calls `takePushNextChange()`, so that change pushes a history entry, like the link, and Back returns to the filtered results.
+Render active filter chips and clear-all as links, so they work without JavaScript. On a plain click, call `event.preventDefault()` and the store action from `useCollectionActions()` (`toggleFilter(filter, { history: "push" })` for a chip, `reset({ history: "push" })` for clear-all), so `CollectionView` sends the update event. Skip clicks with a modifier key or another button, as `isPlainClick` does in the React reference, with the DOM `MouseEvent` type. The `history` option makes `handleChange` receive `"push"`, so the change adds a history entry, like the link, and Back returns to the filtered results.
 
 ## Search Pages
 

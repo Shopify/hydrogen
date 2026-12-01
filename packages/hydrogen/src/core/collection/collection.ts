@@ -12,6 +12,15 @@ import {
   serializeCollectionParams,
 } from "./url";
 
+/** How the router records a collection navigation in the browser history. */
+export type CollectionHistoryStrategy = "push" | "replace";
+
+/** Options for collection store actions. */
+export type CollectionActionOptions = {
+  /** How the router records the navigation. The store passes the value to the browse change callback. */
+  history?: CollectionHistoryStrategy;
+};
+
 /** The collection handle and the search string that your loader fetched products for. */
 export type CollectionData = {
   /**
@@ -63,8 +72,9 @@ export type CollectionStore = {
 
   /**
    * Adds the filter when it's inactive and removes the filter when it's active, then sets the status to `loading`.
+   * Pass `{ history: "push" }` to make the navigation add a history entry, such as for a link that the change replaces.
    */
-  toggleFilter(filter: ProductFilter): void;
+  toggleFilter(filter: ProductFilter, options?: CollectionActionOptions): void;
 
   /**
    * Changes the sort key and direction, then sets the status to `loading`.
@@ -74,8 +84,9 @@ export type CollectionStore = {
 
   /**
    * Clears all filters, restores the collection's default sort, and sets the status to `loading`.
+   * Pass `{ history: "push" }` to make the navigation add a history entry, such as for a link that the change replaces.
    */
-  reset(): void;
+  reset(options?: CollectionActionOptions): void;
 
   /**
    * Returns `true` when the URL search params hold the same filters and sort as the store.
@@ -117,9 +128,9 @@ export type CollectionStore = {
 
   /**
    * Sets the callback that runs after each filter or sort change. Navigate to the new URL in the callback.
-   * Pass `null` to remove the callback.
+   * The callback receives the options of `toggleFilter` or `reset`, or an empty object. Pass `null` to remove the callback.
    */
-  setOnBrowseChange(callback: (() => void) | null): void;
+  setOnBrowseChange(callback: ((options: CollectionActionOptions) => void) | null): void;
 
   /**
    * Toggles the filter in a filter value's `input` JSON string from the Storefront API.
@@ -157,15 +168,15 @@ export type CreateCollectionStoreOptions = {
   urlSearch?: string;
   /**
    * Runs after each filter or sort change from a store method. Navigate to the new URL in the callback.
-   * Syncing from URL params and settling the store don't run the callback.
+   * The callback receives the options of `toggleFilter` or `reset`, or an empty object. Syncing from URL params and settling the store don't run the callback.
    */
-  onBrowseChange?: () => void;
+  onBrowseChange?: (options: CollectionActionOptions) => void;
 };
 
 type CollectionStoreContext = {
   observable: ReturnType<typeof createObservable<CollectionState>>;
   handle: string;
-  onBrowseChange: (() => void) | null;
+  onBrowseChange: ((options: CollectionActionOptions) => void) | null;
 };
 
 /**
@@ -200,10 +211,10 @@ export function createCollectionStore(options: CreateCollectionStoreOptions): Co
     getState: () => context.observable.state,
     subscribe: (listener) => context.observable.subscribe(listener),
     setFilters: (filters) => applyBrowseChange(context, { filters: normalizeFilters(filters) }),
-    toggleFilter: (filter) => toggleFilter(context, filter),
+    toggleFilter: (filter, actionOptions) => toggleFilter(context, filter, actionOptions),
     setSortKey: (sortKey, reverse) =>
       applyBrowseChange(context, { sortKey, reverse: reverse ?? false }),
-    reset: () => resetStore(context),
+    reset: (actionOptions) => resetStore(context, actionOptions),
     matchesParams: (searchParams) => matchesParams(context, searchParams),
     syncFromParams: (searchParams) => syncFromParams(context, searchParams),
     settle: () => settleStore(context),
@@ -254,6 +265,7 @@ function applyBrowseChange(
   context: CollectionStoreContext,
   change: BrowseChange,
   notify = true,
+  options: CollectionActionOptions = {},
 ): void {
   context.observable.setState((prev) => {
     const merged = { ...prev, ...change, status: "loading" as const };
@@ -261,11 +273,15 @@ function applyBrowseChange(
     return merged;
   });
   if (notify) {
-    context.onBrowseChange?.();
+    context.onBrowseChange?.(options);
   }
 }
 
-function toggleFilter(context: CollectionStoreContext, filter: ProductFilter): void {
+function toggleFilter(
+  context: CollectionStoreContext,
+  filter: ProductFilter,
+  options?: CollectionActionOptions,
+): void {
   const current = context.observable.state.filters;
   const isActive = current.some((f) => filterEquals(f, filter));
 
@@ -273,7 +289,7 @@ function toggleFilter(context: CollectionStoreContext, filter: ProductFilter): v
     ? current.filter((f) => !filterEquals(f, filter))
     : normalizeFilters([...current, filter]);
 
-  applyBrowseChange(context, { filters: next });
+  applyBrowseChange(context, { filters: next }, true, options);
 }
 
 function normalizeFilters(filters: ProductFilter[]): ProductFilter[] {
@@ -300,13 +316,18 @@ function normalizeFilters(filters: ProductFilter[]): ProductFilter[] {
   return normalized;
 }
 
-function resetStore(context: CollectionStoreContext): void {
+function resetStore(context: CollectionStoreContext, options?: CollectionActionOptions): void {
   const initial = createInitialCollectionState(context.handle);
-  applyBrowseChange(context, {
-    filters: initial.filters,
-    sortKey: initial.sortKey,
-    reverse: initial.reverse,
-  });
+  applyBrowseChange(
+    context,
+    {
+      filters: initial.filters,
+      sortKey: initial.sortKey,
+      reverse: initial.reverse,
+    },
+    true,
+    options,
+  );
 }
 
 function matchesParams(context: CollectionStoreContext, searchParams: URLSearchParams): boolean {

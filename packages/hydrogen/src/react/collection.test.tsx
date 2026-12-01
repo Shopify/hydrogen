@@ -170,7 +170,7 @@ describe("CollectionProvider", () => {
       result.current.toggleFilter({ tag: "sale" });
     });
 
-    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=sale");
+    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=sale", "push");
   });
 
   it("syncs store from external urlSearch prop changes", () => {
@@ -474,7 +474,7 @@ describe("CollectionProvider", () => {
     loaderData = { handle: "shoes", dataSearch: "filter.p.tag=A&filter.p.tag=B" };
     rerender();
 
-    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=B");
+    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=B", "replace");
 
     vi.mocked(latestStore.matchesParams).mockReturnValue(true);
     latestStore.setState(makeCollectionState("shoes", { status: "loading" }));
@@ -518,7 +518,7 @@ describe("CollectionProvider", () => {
     loaderData = { handle: "shoes", dataSearch: "filter.p.tag=A" };
     rerender();
 
-    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=B");
+    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=B", "replace");
   });
 
   it("re-dispatches navigation when router settles at an intermediate URL", () => {
@@ -567,7 +567,7 @@ describe("CollectionProvider", () => {
     rerender();
 
     // Effect should re-dispatch navigation to the correct target
-    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=B");
+    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=B", "replace");
 
     // Now the router processes the re-dispatched navigation
     vi.mocked(latestStore.matchesParams).mockReturnValue(true);

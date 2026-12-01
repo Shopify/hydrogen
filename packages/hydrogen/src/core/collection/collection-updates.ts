@@ -76,9 +76,9 @@ type Update = {
  *   target: filtersAndResultsElement,
  *   getView: () => ({ collection, productsCount: products.length }),
  * });
- * store.setOnBrowseChange(() => {
+ * store.setOnBrowseChange((options) => {
  *   updates.notify();
- *   reconciler.handleBrowseChange();
+ *   reconciler.handleBrowseChange(options);
  * });
  * // On cleanup:
  * updates.disconnect();

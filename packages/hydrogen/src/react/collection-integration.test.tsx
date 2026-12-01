@@ -61,7 +61,7 @@ describe("CollectionProvider integration", () => {
     });
 
     expect(result.current.state.status).toBe("loading");
-    expect(onChange).toHaveBeenLastCalledWith(`?${BEIGE}`);
+    expect(onChange).toHaveBeenLastCalledWith(`?${BEIGE}`, "push");
 
     urlSearch = BEIGE;
     loaderData = { handle: "freestyle", dataSearch: BEIGE };
@@ -128,7 +128,22 @@ describe("CollectionProvider integration", () => {
     // The router still shows the first URL and its data, so neither prop changes.
     act(() => result.current.actions.toggleFilter({ available: true }));
 
-    expect(onChange).toHaveBeenLastCalledWith("");
+    expect(onChange).toHaveBeenLastCalledWith("", "push");
     expect(result.current.state).toMatchObject({ status: "idle", filters: [] });
+  });
+
+  it("passes the history option of an action to onChange", () => {
+    const onChange = vi.fn();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        CollectionProvider,
+        { data: { handle: "freestyle", dataSearch: BEIGE }, urlSearch: BEIGE, onChange },
+        children,
+      );
+    const { result } = renderHook(() => useCollectionActions(), { wrapper });
+
+    act(() => result.current.toggleFilter({ available: true }, { history: "push" }));
+
+    expect(onChange).toHaveBeenLastCalledWith(`?${BEIGE}&filter.v.availability=1`, "push");
   });
 });

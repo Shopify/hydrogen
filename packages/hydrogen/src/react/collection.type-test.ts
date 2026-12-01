@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { describe, expectTypeOf, it } from "vitest";
 
 import type { ViewEventElement } from "../../vendor/standard-events";
+import type { CollectionProviderProps } from "./collection";
 import type { CollectionViewProps } from "./collection-view";
 
 describe("react collection view types", () => {
@@ -20,5 +21,13 @@ describe("react collection view types", () => {
     expectTypeOf<ManualWithoutRef>().toMatchTypeOf<CollectionViewProps>();
     // @ts-expect-error `elementRef` is only for `trigger="manual"`.
     expectTypeOf<ConnectWithRef>().toMatchTypeOf<CollectionViewProps>();
+  });
+});
+
+describe("react collection provider types", () => {
+  it("still accepts a one-argument onChange", () => {
+    expectTypeOf<(searchString: string) => void>().toExtend<
+      NonNullable<CollectionProviderProps["onChange"]>
+    >();
   });
 });
