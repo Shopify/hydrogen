@@ -9,7 +9,7 @@ import type { AnyStorefrontQueryString } from "../../graphql";
 import { applyPrivateResponseCacheHeaders } from "../headers";
 import { getLogger } from "../logging";
 import type { ShopifyRequestContext } from "../request-context";
-import { createProxyResponseHeaders } from "../request-routing/interceptors/proxy";
+import { createStorefrontRouteResponseHeaders } from "../request-routing/interceptors/proxy";
 import {
   RATE_LIMITED_STATUS,
   createRateLimitResponseHeaders,
@@ -400,7 +400,7 @@ async function handleGet(
   const reconciledCart = await reconcileBuyerCountry(result.cart, storefrontClient, queries);
   const cart = await addLoggedInCheckoutParam(reconciledCart, context, customerSession);
   const data = { cart, ...(result.errors && { errors: result.errors }) };
-  const headers = createProxyResponseHeaders(result.headers);
+  const headers = createStorefrontRouteResponseHeaders(result.headers);
   applyPrivateResponseCacheHeaders(headers);
 
   return {
@@ -507,7 +507,7 @@ async function handlePost(
   );
   if (result.type !== "mutation") return result.response;
 
-  const headers = createProxyResponseHeaders(result.headers);
+  const headers = createStorefrontRouteResponseHeaders(result.headers);
   appendHeaders(headers, customerSessionHeaders);
 
   // Only persist carts the browser already owns, including newly-created carts.
