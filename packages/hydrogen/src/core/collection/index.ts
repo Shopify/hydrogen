@@ -42,6 +42,7 @@ export type {
 } from "./collection-updates";
 
 export { connectSearchUpdates } from "./search-updates";
+export { submitSearch } from "./search-submit";
 export type {
   ConnectSearchUpdatesOptions,
   SearchUpdatesConnection,

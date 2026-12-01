@@ -53,6 +53,7 @@ export function SearchUpdates({
     viewRef.current = { query, totalCount };
   });
 
+  // Connects again for a new search term, so the connection settles a submitted search for it.
   useEffect(() => {
     const target = elementRef.current;
     if (!target) return;
@@ -65,7 +66,7 @@ export function SearchUpdates({
       unregister();
       updates.disconnect();
     };
-  }, [store, registerBrowseChangeListener]);
+  }, [store, registerBrowseChangeListener, query]);
 
   return createElement("div", { ...rest, ref: elementRef }, children);
 }

@@ -223,6 +223,7 @@ export type {
   SearchUpdatesConnection,
   SearchUpdatesView,
 } from "./collection";
+export { submitSearch } from "./collection";
 
 export {
   canAddToCart,

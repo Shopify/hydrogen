@@ -31,8 +31,9 @@ export const SearchUpdates = defineComponent(
     const registerBrowseChangeListener = useRegisterBrowseChangeListener("SearchUpdates");
     const elementRef = shallowRef<HTMLElement | null>(null);
 
+    // Connects again for a new search term, so the connection settles a submitted search for it.
     watch(
-      [elementRef, storeRef],
+      [elementRef, storeRef, () => props.query],
       ([target, store], _, onCleanup) => {
         if (!target) return;
         const updates = connectSearchUpdates(store, {

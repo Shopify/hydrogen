@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, type PropType } from "vue";
 
 import type { CollectionActions } from "../core/collection";
+import { submitSearch } from "../core/collection/search-submit";
 import { assert } from "../core/test-utils";
 import { CollectionProvider, useCollectionActions } from "./collection";
 import { SearchUpdates } from "./search-updates";
@@ -35,13 +36,17 @@ const Page = defineComponent({
   props: {
     loader: { type: Object as PropType<Loader>, required: true },
     urlSearch: { type: String, required: true },
+    handle: { type: String, default: undefined },
   },
   setup(props) {
     return () =>
       h(
         CollectionProvider,
         {
-          data: { handle: `search:${props.loader.term}`, dataSearch: props.loader.dataSearch },
+          data: {
+            handle: props.handle ?? `search:${props.loader.term}`,
+            dataSearch: props.loader.dataSearch,
+          },
           urlSearch: props.urlSearch,
         },
         () =>
@@ -63,12 +68,13 @@ function eventAt(index: number): UpdateEvent {
   return event;
 }
 
-async function mountPage() {
+async function mountPage(handle?: string) {
   document.addEventListener("shopify:search:update", record);
   const wrapper = mount(Page, {
     props: {
       loader: { term: "shirt", dataSearch: "q=shirt", totalCount: 12 },
       urlSearch: "q=shirt",
+      handle,
     },
     attachTo: document.body,
   });
@@ -117,5 +123,19 @@ describe("Vue SearchUpdates", () => {
     wrapper.unmount();
 
     await expect(eventAt(0).promise).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("settles a submitted search when the query changes without a new store", async () => {
+    const wrapper = await mountPage("search");
+    const form = document.createElement("form");
+    form.innerHTML = '<input name="q" value="hat">';
+    document.body.append(form);
+
+    submitSearch({ currentTarget: form, preventDefault: () => {} }, () => {});
+    await flushPromises();
+    await wrapper.setProps({ loader: { term: "hat", dataSearch: "q=shirt", totalCount: 3 } });
+
+    await expect(eventAt(0).promise).resolves.toEqual({ totalCount: 3 });
+    wrapper.unmount();
   });
 });
