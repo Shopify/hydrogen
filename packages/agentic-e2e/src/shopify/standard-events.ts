@@ -48,7 +48,7 @@ export function recordStandardEvents({ binding, maxArrayItems, maxString }: Scri
   // oxlint-disable-next-line unicorn/consistent-function-scoping -- addInitScript sends only this function to the page.
   const number = (value: unknown): number | null =>
     typeof value === "number" && Number.isFinite(value) ? value : null;
-  const record = (event: Event): void => {
+  const recordCartLinesUpdate = (event: Event): void => {
     const id = `${prefix}-${++counter}`;
     const lines = field(event, "lines");
     const promise = field(event, "promise");
@@ -113,7 +113,7 @@ export function recordStandardEvents({ binding, maxArrayItems, maxString }: Scri
     "shopify:cart:lines-update",
     (event) => {
       try {
-        record(event);
+        recordCartLinesUpdate(event);
       } catch {
         // Never throw into the page.
       }
