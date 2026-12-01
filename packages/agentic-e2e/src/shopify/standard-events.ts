@@ -2,13 +2,27 @@ import type { Page } from "playwright-core";
 import { z } from "zod";
 
 export const CART_LINES_UPDATE_EVENT_NAME = "shopify:cart:lines-update";
+export const COLLECTION_VIEW_EVENT_NAME = "shopify:collection:view";
+export const PRODUCT_VIEW_EVENT_NAME = "shopify:product:view";
 const STANDARD_EVENT_BINDING = "__agenticE2eStandardEvent";
 export const MAX_ARRAY_ITEMS = 50;
 export const MAX_STRING = 200;
+/**
+ * The longest view handle that is recorded, in JavaScript string code units. A longer handle is
+ * recorded as `null`, never cut: the verdict compares whole handles. This is a safety bound of the
+ * recorder, not a Shopify handle limit. Escaped as JSON (at most 6 characters for each code unit),
+ * a view message with it still fits in `MAX_MESSAGE_LENGTH`.
+ */
+export const MAX_HANDLE_LENGTH = 4096;
 // 50 lines of 2 strings of 200 characters fit in it.
 const MAX_MESSAGE_LENGTH = 32_768;
 
-export type ScriptLimits = { binding: string; maxArrayItems: number; maxString: number };
+export type ScriptLimits = {
+  binding: string;
+  maxArrayItems: number;
+  maxString: number;
+  maxHandle: number;
+};
 
 /**
  * Runs in the page before page scripts, on each document of the main page. It listens for
@@ -23,8 +37,18 @@ export type ScriptLimits = { binding: string; maxArrayItems: number; maxString: 
  * `userErrors` or `warningCodes` is `null` when that field is present but not an array. It does not
  * dispatch events or throw into the page. Its rejection handler marks a native `event.promise` as
  * handled, so the storefront may not get an `unhandledrejection` for it.
+ *
+ * It also listens, the same way, for `shopify:collection:view` and `shopify:product:view`, which
+ * have no promise. For each it sends one message: `collection.handle`, or `product.handle` and a
+ * bounded copy of `context`. A handle is never cut: it is sent whole, or as `null` when it is
+ * longer than `maxHandle`.
  */
-export function recordStandardEvents({ binding, maxArrayItems, maxString }: ScriptLimits): void {
+export function recordStandardEvents({
+  binding,
+  maxArrayItems,
+  maxString,
+  maxHandle,
+}: ScriptLimits): void {
   const send: unknown = Reflect.get(globalThis, binding);
   if (typeof send !== "function") return;
   // Captured now: page scripts that run later can replace these globals.
@@ -45,6 +69,9 @@ export function recordStandardEvents({ binding, maxArrayItems, maxString }: Scri
     typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
   const text = (value: unknown): string | null =>
     typeof value === "string" ? value.slice(0, maxString) : null;
+  // Never cut: a cut handle can equal another product's or collection's handle.
+  const handle = (value: unknown): string | null =>
+    typeof value === "string" && value.length <= maxHandle ? value : null;
   // oxlint-disable-next-line unicorn/consistent-function-scoping -- addInitScript sends only this function to the page.
   const number = (value: unknown): number | null =>
     typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -109,23 +136,40 @@ export function recordStandardEvents({ binding, maxArrayItems, maxString }: Scri
       () => post({ name: event.type, phase: "failed", id }),
     );
   };
-  document.addEventListener(
-    "shopify:cart:lines-update",
-    (event) => {
-      try {
-        recordCartLinesUpdate(event);
-      } catch {
-        // Never throw into the page.
-      }
-    },
-    true,
-  );
+  const recordCollectionView = (event: Event): void => {
+    post({ name: event.type, handle: handle(field(field(event, "collection"), "handle")) });
+  };
+  const recordProductView = (event: Event): void => {
+    post({
+      name: event.type,
+      context: text(field(event, "context")),
+      handle: handle(field(field(event, "product"), "handle")),
+    });
+  };
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- addInitScript sends only this function to the page.
+  const listen = (type: string, handler: (event: Event) => void): void => {
+    document.addEventListener(
+      type,
+      (event) => {
+        try {
+          handler(event);
+        } catch {
+          // Never throw into the page.
+        }
+      },
+      true,
+    );
+  };
+  listen("shopify:cart:lines-update", recordCartLinesUpdate);
+  listen("shopify:collection:view", recordCollectionView);
+  listen("shopify:product:view", recordProductView);
 }
 
 const id = z.string().min(1).max(64);
 const name = z.literal(CART_LINES_UPDATE_EVENT_NAME);
 const text = z.string().max(MAX_STRING).nullable();
-const messageSchema = z.discriminatedUnion("phase", [
+const handle = z.string().max(MAX_HANDLE_LENGTH).nullable();
+const cartMessageSchema = z.discriminatedUnion("phase", [
   z.object({
     name,
     phase: z.literal("input"),
@@ -151,10 +195,18 @@ const messageSchema = z.discriminatedUnion("phase", [
   }),
   z.object({ name, phase: z.literal("failed"), id }),
 ]);
+const messageSchema = z.discriminatedUnion("name", [
+  cartMessageSchema,
+  z.object({ name: z.literal(COLLECTION_VIEW_EVENT_NAME), handle }),
+  // `context` is any bounded string, also one that the Standard Events contract does not list.
+  z.object({ name: z.literal(PRODUCT_VIEW_EVENT_NAME), context: text, handle }),
+]);
 
 /**
- * One recorded message. `order` is its receive order in Node, from 0. A line `id` can hold the
- * cart token: keep it in memory only, never in a result, a reason, or a progress line.
+ * One recorded message: a cart message (`shopify:cart:lines-update`, with a `phase`), or a
+ * collection or product view. `order` is its receive order in Node, from 0, shared by every kind.
+ * A line `id` can hold the cart token: keep it in memory only, never in a result, a reason, or a
+ * progress line.
  */
 export type RecordedStandardEvent = z.infer<typeof messageSchema> & { order: number };
 
@@ -174,7 +226,10 @@ export function parseStandardEventMessage(
   return parsed.success ? { ...parsed.data, order } : undefined;
 }
 
-/** The in-memory list of Standard Event messages from the main page, in receive order. */
+/**
+ * The in-memory list of recorded Standard Event messages from the main page (cart messages and
+ * collection and product views), in receive order.
+ */
 export class StandardEventLog {
   readonly events: RecordedStandardEvent[] = [];
   readonly #listeners = new Set<() => void>();
@@ -194,7 +249,11 @@ export class StandardEventLog {
     this.onceWhen(
       () =>
         this.events.some(
-          (event) => event.order >= from && event.phase === "input" && event.action === "add",
+          (event) =>
+            event.order >= from &&
+            event.name === CART_LINES_UPDATE_EVENT_NAME &&
+            event.phase === "input" &&
+            event.action === "add",
         ),
       listener,
     );
@@ -249,6 +308,7 @@ export async function observeStandardEvents(page: Page): Promise<StandardEventLo
     binding: STANDARD_EVENT_BINDING,
     maxArrayItems: MAX_ARRAY_ITEMS,
     maxString: MAX_STRING,
+    maxHandle: MAX_HANDLE_LENGTH,
   });
   return log;
 }

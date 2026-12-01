@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { verifyBrowseFromCollection } from "../verdict.ts";
 import {
   CART_LINES_UPDATE_EVENT_NAME,
   StandardEventLog,
+  COLLECTION_VIEW_EVENT_NAME,
+  MAX_HANDLE_LENGTH,
   MAX_ARRAY_ITEMS,
   MAX_STRING,
   parseStandardEventMessage,
+  PRODUCT_VIEW_EVENT_NAME,
   recordStandardEvents,
 } from "./standard-events.ts";
 
@@ -31,6 +35,43 @@ const settled = {
   warningCodes: ["MERCHANDISE_OUT_OF_STOCK", null],
   lines: [{ id: LINE, quantity: 1 }],
 };
+const collectionView = { name: COLLECTION_VIEW_EVENT_NAME, handle: "frontpage" };
+const productView = { name: PRODUCT_VIEW_EVENT_NAME, context: "page", handle: "board" };
+
+describe("parseStandardEventMessage for view messages", () => {
+  it("keeps null fields", () => {
+    const nullCollection = { ...collectionView, handle: null };
+    const nullProduct = { ...productView, context: null, handle: null };
+
+    expect(parseStandardEventMessage(JSON.stringify(nullCollection), 0)).toEqual({
+      ...nullCollection,
+      order: 0,
+    });
+    expect(parseStandardEventMessage(JSON.stringify(nullProduct), 0)).toEqual({
+      ...nullProduct,
+      order: 0,
+    });
+  });
+
+  it("keeps a product view context that the contract does not list, as a string", () => {
+    const message = { ...productView, context: "quick-buy" };
+
+    expect(parseStandardEventMessage(JSON.stringify(message), 0)).toEqual({ ...message, order: 0 });
+  });
+
+  it.each([
+    ["a too long collection handle", { ...collectionView, handle: "x".repeat(4097) }],
+    ["a missing collection handle", { name: COLLECTION_VIEW_EVENT_NAME }],
+    ["a numeric collection handle", { ...collectionView, handle: 1 }],
+    ["a too long product handle", { ...productView, handle: "x".repeat(4097) }],
+    ["a too long product context", { ...productView, context: "x".repeat(MAX_STRING + 1) }],
+    ["a missing product context", { name: PRODUCT_VIEW_EVENT_NAME, handle: "board" }],
+    ["a numeric product context", { ...productView, context: 1 }],
+    ["an unknown view event name", { ...collectionView, name: "shopify:page:view" }],
+  ])("drops a view message with %s", (_case, message) => {
+    expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeUndefined();
+  });
+});
 
 describe("parseStandardEventMessage", () => {
   it("parses input, settled, and failed messages with the receive order", () => {
@@ -113,9 +154,23 @@ describe("StandardEventLog", () => {
       JSON.stringify({ name: CART_LINES_UPDATE_EVENT_NAME, phase: "failed", id: "abc-1" }),
     );
 
-    expect(log.events.map((event) => [event.order, event.phase])).toEqual([
-      [0, "input"],
-      [1, "failed"],
+    expect(log.events).toEqual([
+      expect.objectContaining({ order: 0, phase: "input" }),
+      expect.objectContaining({ order: 1, phase: "failed" }),
+    ]);
+  });
+
+  it("gives view messages a receive order in the same sequence as cart messages", () => {
+    const log = new StandardEventLog();
+
+    log.receive(JSON.stringify(collectionView));
+    log.receive(JSON.stringify(input));
+    log.receive(JSON.stringify(productView));
+
+    expect(log.events).toEqual([
+      { ...collectionView, order: 0 },
+      { ...input, order: 1 },
+      { ...productView, order: 2 },
     ]);
   });
 
@@ -202,19 +257,23 @@ async function flush(): Promise<void> {
 
 describe("recordStandardEvents", () => {
   let messages: unknown[];
+  let sent: string[];
   let target: EventTarget;
 
   beforeEach(() => {
     messages = [];
+    sent = [];
     target = new EventTarget();
     vi.stubGlobal("document", target);
     vi.stubGlobal(BINDING, (message: string) => {
+      sent.push(message);
       messages.push(JSON.parse(message));
     });
     recordStandardEvents({
       binding: BINDING,
       maxArrayItems: MAX_ARRAY_ITEMS,
       maxString: MAX_STRING,
+      maxHandle: MAX_HANDLE_LENGTH,
     });
   });
 
@@ -476,6 +535,109 @@ describe("recordStandardEvents", () => {
 
     expect(target.dispatchEvent(hostile)).toBe(true);
     await flush();
+    expect(messages).toEqual([]);
+  });
+
+  it("sends only the collection handle of a collection view, and the message parses", () => {
+    dispatch(
+      { collection: { id: "gid://shopify/Collection/1", handle: "frontpage", productsCount: 3 } },
+      COLLECTION_VIEW_EVENT_NAME,
+    );
+
+    expect(messages).toEqual([{ name: COLLECTION_VIEW_EVENT_NAME, handle: "frontpage" }]);
+    expect(parseStandardEventMessage(JSON.stringify(messages[0]), 0)).toBeDefined();
+  });
+
+  it("sends only the context and product handle of a product view, and the message parses", () => {
+    dispatch(
+      {
+        context: "page",
+        product: { id: "gid://shopify/Product/1", title: "Board", handle: "board" },
+        promise: Promise.resolve({}),
+      },
+      PRODUCT_VIEW_EVENT_NAME,
+    );
+
+    expect(messages).toEqual([{ name: PRODUCT_VIEW_EVENT_NAME, context: "page", handle: "board" }]);
+    expect(parseStandardEventMessage(JSON.stringify(messages[0]), 0)).toBeDefined();
+  });
+
+  it("sends null for missing or non-string view fields, bounds a long context, and keeps a long handle whole", () => {
+    dispatch({}, COLLECTION_VIEW_EVENT_NAME);
+    dispatch({ collection: { handle: 7 } }, COLLECTION_VIEW_EVENT_NAME);
+    dispatch({ context: 1, product: null }, PRODUCT_VIEW_EVENT_NAME);
+    dispatch(
+      { context: "c".repeat(MAX_STRING + 5), product: { handle: "h".repeat(MAX_STRING + 5) } },
+      PRODUCT_VIEW_EVENT_NAME,
+    );
+
+    expect(messages).toEqual([
+      { name: COLLECTION_VIEW_EVENT_NAME, handle: null },
+      { name: COLLECTION_VIEW_EVENT_NAME, handle: null },
+      { name: PRODUCT_VIEW_EVENT_NAME, context: null, handle: null },
+      {
+        name: PRODUCT_VIEW_EVENT_NAME,
+        context: "c".repeat(MAX_STRING),
+        handle: "h".repeat(MAX_STRING + 5),
+      },
+    ]);
+    for (const message of messages) {
+      expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeDefined();
+    }
+  });
+
+  /**
+   * Dispatches a collection view and then a product page view, passes each page message to a log,
+   * and returns the browse verdict for the pinned handles.
+   */
+  function browse(
+    viewed: { collection: string; product: string },
+    pinned: { collection: string; product: string },
+  ): string {
+    dispatch({ collection: { handle: viewed.collection } }, COLLECTION_VIEW_EVENT_NAME);
+    dispatch({ context: "page", product: { handle: viewed.product } }, PRODUCT_VIEW_EVENT_NAME);
+    const log = new StandardEventLog();
+    for (const message of sent) log.receive(message);
+    return verifyBrowseFromCollection({
+      events: log.events,
+      agentStart: 0,
+      collectionHandle: pinned.collection,
+      productHandle: pinned.product,
+      agentCompleted: false,
+    }).status;
+  }
+
+  it.each([
+    // JSON escapes each control character as 6 characters: the largest page message.
+    ["4096-character handles", "pass", "\u0001".repeat(4096), "\u0002".repeat(4096)],
+    // Over the limit, the handle is null, but the product page view still decides.
+    ["4097-character handles", "fail", "c".repeat(4097), "p".repeat(4097)],
+  ])("gives views with the pinned %s the verdict %s", (_case, status, collection, product) => {
+    const handles = { collection, product };
+
+    expect(browse(handles, handles)).toBe(status);
+  });
+
+  const pin200 = { collection: "c".repeat(200), product: "p".repeat(200) };
+  const pin4096 = { collection: "c".repeat(4096), product: "p".repeat(4096) };
+  it.each([
+    ["another product", pin200, { ...pin200, product: `${pin200.product}-2` }],
+    ["another collection", pin200, { ...pin200, collection: `${pin200.collection}-2` }],
+    ["an over-limit product", pin4096, { ...pin4096, product: `${pin4096.product}-2` }],
+    ["an over-limit collection", pin4096, { ...pin4096, collection: `${pin4096.collection}-2` }],
+  ])("fails for %s whose handle starts with the pinned handle", (_case, pinned, viewed) => {
+    expect(browse(viewed, pinned)).toBe("fail");
+  });
+
+  it("does not throw into the page when a view field throws on read", () => {
+    const hostile = new Event(PRODUCT_VIEW_EVENT_NAME);
+    Object.defineProperty(hostile, "product", {
+      get() {
+        throw new Error("getter");
+      },
+    });
+
+    expect(target.dispatchEvent(hostile)).toBe(true);
     expect(messages).toEqual([]);
   });
 });
