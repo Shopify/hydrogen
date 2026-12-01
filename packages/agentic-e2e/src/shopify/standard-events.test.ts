@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ADD_EVENT_NAME,
-  AddEventLog,
-  MAX_LINES,
+  CART_LINES_UPDATE_EVENT_NAME,
+  StandardEventLog,
+  MAX_ARRAY_ITEMS,
   MAX_STRING,
-  parseAddEventMessage,
-  recordAddEvents,
-} from "./add-events.ts";
+  parseStandardEventMessage,
+  recordStandardEvents,
+} from "./standard-events.ts";
 
 const VARIANT = "gid://shopify/ProductVariant/1";
 const LINE = "gid://shopify/CartLine/1?cart=secret-token";
 const BINDING = "__testBinding";
 
 const input = {
-  name: ADD_EVENT_NAME,
+  name: CART_LINES_UPDATE_EVENT_NAME,
   phase: "input",
   id: "abc-1",
   action: "add",
@@ -22,7 +22,7 @@ const input = {
   hasPromise: true,
 };
 const settled = {
-  name: ADD_EVENT_NAME,
+  name: CART_LINES_UPDATE_EVENT_NAME,
   phase: "settled",
   id: "abc-1",
   isObject: true,
@@ -32,16 +32,22 @@ const settled = {
   lines: [{ id: LINE, quantity: 1 }],
 };
 
-describe("parseAddEventMessage", () => {
+describe("parseStandardEventMessage", () => {
   it("parses input, settled, and failed messages with the receive order", () => {
-    expect(parseAddEventMessage(JSON.stringify(input), 3)).toEqual({ ...input, order: 3 });
-    expect(parseAddEventMessage(JSON.stringify(settled), 4)).toEqual({ ...settled, order: 4 });
+    expect(parseStandardEventMessage(JSON.stringify(input), 3)).toEqual({ ...input, order: 3 });
+    expect(parseStandardEventMessage(JSON.stringify(settled), 4)).toEqual({ ...settled, order: 4 });
     expect(
-      parseAddEventMessage(JSON.stringify({ ...settled, userErrors: null, warningCodes: null }), 6),
+      parseStandardEventMessage(
+        JSON.stringify({ ...settled, userErrors: null, warningCodes: null }),
+        6,
+      ),
     ).toEqual({ ...settled, userErrors: null, warningCodes: null, order: 6 });
     expect(
-      parseAddEventMessage(JSON.stringify({ name: ADD_EVENT_NAME, phase: "failed", id: "x" }), 5),
-    ).toEqual({ name: ADD_EVENT_NAME, phase: "failed", id: "x", order: 5 });
+      parseStandardEventMessage(
+        JSON.stringify({ name: CART_LINES_UPDATE_EVENT_NAME, phase: "failed", id: "x" }),
+        5,
+      ),
+    ).toEqual({ name: CART_LINES_UPDATE_EVENT_NAME, phase: "failed", id: "x", order: 5 });
   });
 
   it.each([
@@ -57,13 +63,13 @@ describe("parseAddEventMessage", () => {
     ["no cart flag", { ...settled, hasCart: undefined }],
     [
       "too many warning codes",
-      { ...settled, warningCodes: Array.from({ length: MAX_LINES + 1 }, () => "X") },
+      { ...settled, warningCodes: Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => "X") },
     ],
     ["a settled message without lines", { ...settled, lines: undefined }],
     ["a settled line with a string quantity", { ...settled, lines: [{ id: LINE, quantity: "1" }] }],
     [
       "too many settled lines",
-      { ...settled, lines: Array.from({ length: MAX_LINES + 1 }, () => settled.lines[0]) },
+      { ...settled, lines: Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => settled.lines[0]) },
     ],
     [
       "a too long settled line ID",
@@ -79,31 +85,33 @@ describe("parseAddEventMessage", () => {
     ["a too long warning code", { ...settled, warningCodes: ["x".repeat(MAX_STRING + 1)] }],
     [
       "too many lines",
-      { ...input, lines: Array.from({ length: MAX_LINES + 1 }, () => input.lines[0]) },
+      { ...input, lines: Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => input.lines[0]) },
     ],
     [
       "a too long merchandise ID",
       { ...input, lines: [{ id: null, merchandiseId: "x".repeat(MAX_STRING + 1), quantity: 1 }] },
     ],
   ])("drops a message with %s", (_case, message) => {
-    expect(parseAddEventMessage(JSON.stringify(message), 0)).toBeUndefined();
+    expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeUndefined();
   });
 
   it("drops an oversized message, invalid JSON, and a non-string message", () => {
     const padded = JSON.stringify({ ...input, padding: "x".repeat(40_000) });
-    expect(parseAddEventMessage(padded, 0)).toBeUndefined();
-    expect(parseAddEventMessage("{", 0)).toBeUndefined();
-    expect(parseAddEventMessage(input, 0)).toBeUndefined();
+    expect(parseStandardEventMessage(padded, 0)).toBeUndefined();
+    expect(parseStandardEventMessage("{", 0)).toBeUndefined();
+    expect(parseStandardEventMessage(input, 0)).toBeUndefined();
   });
 });
 
-describe("AddEventLog", () => {
+describe("StandardEventLog", () => {
   it("keeps valid messages in receive order and drops invalid ones", () => {
-    const log = new AddEventLog();
+    const log = new StandardEventLog();
 
     log.receive("not json");
     log.receive(JSON.stringify(input));
-    log.receive(JSON.stringify({ name: ADD_EVENT_NAME, phase: "failed", id: "abc-1" }));
+    log.receive(
+      JSON.stringify({ name: CART_LINES_UPDATE_EVENT_NAME, phase: "failed", id: "abc-1" }),
+    );
 
     expect(log.events.map((event) => [event.order, event.phase])).toEqual([
       [0, "input"],
@@ -112,7 +120,7 @@ describe("AddEventLog", () => {
   });
 
   it("calls onFirstAdd once, for the first add input at or after the given order", () => {
-    const log = new AddEventLog();
+    const log = new StandardEventLog();
     log.receive(JSON.stringify(input));
     const calls: number[] = [];
     log.onFirstAdd(1, () => calls.push(log.events.length));
@@ -128,7 +136,7 @@ describe("AddEventLog", () => {
   });
 
   it("calls onFirstAdd at once when the add is already in the log", () => {
-    const log = new AddEventLog();
+    const log = new StandardEventLog();
     log.receive(JSON.stringify(input));
     const calls: number[] = [];
 
@@ -138,7 +146,7 @@ describe("AddEventLog", () => {
   });
 
   it("resolves waitFor when a new message makes the condition true", async () => {
-    const log = new AddEventLog();
+    const log = new StandardEventLog();
     const waiting = log.waitFor(() => log.events.length > 0, 60_000, new AbortController().signal);
 
     log.receive(JSON.stringify(input));
@@ -147,7 +155,7 @@ describe("AddEventLog", () => {
   });
 
   it("resolves waitFor when the signal aborts", async () => {
-    const log = new AddEventLog();
+    const log = new StandardEventLog();
     const interrupt = new AbortController();
     const waiting = log.waitFor(() => false, 60_000, interrupt.signal);
 
@@ -160,15 +168,15 @@ describe("AddEventLog", () => {
     const interrupt = new AbortController();
     interrupt.abort();
 
-    await expect(new AddEventLog().waitFor(() => false, 60_000, interrupt.signal)).resolves.toBe(
-      undefined,
-    );
+    await expect(
+      new StandardEventLog().waitFor(() => false, 60_000, interrupt.signal),
+    ).resolves.toBe(undefined);
   });
 
   it("resolves waitFor after the time limit", async () => {
     vi.useFakeTimers();
     try {
-      const log = new AddEventLog();
+      const log = new StandardEventLog();
       let done = false;
       const waiting = log
         .waitFor(() => false, 5_000, new AbortController().signal)
@@ -192,7 +200,7 @@ async function flush(): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve));
 }
 
-describe("recordAddEvents", () => {
+describe("recordStandardEvents", () => {
   let messages: unknown[];
   let target: EventTarget;
 
@@ -203,14 +211,18 @@ describe("recordAddEvents", () => {
     vi.stubGlobal(BINDING, (message: string) => {
       messages.push(JSON.parse(message));
     });
-    recordAddEvents({ binding: BINDING, maxLines: MAX_LINES, maxString: MAX_STRING });
+    recordStandardEvents({
+      binding: BINDING,
+      maxArrayItems: MAX_ARRAY_ITEMS,
+      maxString: MAX_STRING,
+    });
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  function dispatch(fields: Record<string, unknown>, name = ADD_EVENT_NAME): void {
+  function dispatch(fields: Record<string, unknown>, name = CART_LINES_UPDATE_EVENT_NAME): void {
     target.dispatchEvent(Object.assign(new Event(name), fields));
   }
 
@@ -231,7 +243,7 @@ describe("recordAddEvents", () => {
     // The result's cart has no `lines` array: `lines` is null.
     expect(messages).toEqual([
       {
-        name: ADD_EVENT_NAME,
+        name: CART_LINES_UPDATE_EVENT_NAME,
         phase: "input",
         id: expect.any(String),
         action: "add",
@@ -239,7 +251,7 @@ describe("recordAddEvents", () => {
         hasPromise: true,
       },
       {
-        name: ADD_EVENT_NAME,
+        name: CART_LINES_UPDATE_EVENT_NAME,
         phase: "settled",
         id: expect.any(String),
         isObject: true,
@@ -280,26 +292,26 @@ describe("recordAddEvents", () => {
     await flush();
 
     expect(messages[1]).toEqual({
-      name: ADD_EVENT_NAME,
+      name: CART_LINES_UPDATE_EVENT_NAME,
       phase: "settled",
       id: expect.any(String),
       lines: null,
       ...fields,
     });
-    expect(parseAddEventMessage(JSON.stringify(messages[1]), 0)).toBeDefined();
+    expect(parseStandardEventMessage(JSON.stringify(messages[1]), 0)).toBeDefined();
   });
 
   it("bounds the warning count and code length, and the message parses", async () => {
-    const warnings = Array.from({ length: MAX_LINES + 10 }, () => ({
+    const warnings = Array.from({ length: MAX_ARRAY_ITEMS + 10 }, () => ({
       code: "c".repeat(MAX_STRING + 50),
     }));
     dispatch({ action: "add", lines: [], promise: Promise.resolve({ cart: {}, warnings }) });
     await flush();
 
     const [, message] = messages as Array<{ warningCodes: string[] }>;
-    expect(message?.warningCodes).toHaveLength(MAX_LINES);
+    expect(message?.warningCodes).toHaveLength(MAX_ARRAY_ITEMS);
     expect(message?.warningCodes[0]).toBe("c".repeat(MAX_STRING));
-    expect(parseAddEventMessage(JSON.stringify(message), 0)).toBeDefined();
+    expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeDefined();
   });
 
   it("sends no settled message when reading the resolved value throws", async () => {
@@ -336,7 +348,7 @@ describe("recordAddEvents", () => {
         lines: [{ id: LINE, merchandiseId: null, quantity: 2 }],
       }),
       {
-        name: ADD_EVENT_NAME,
+        name: CART_LINES_UPDATE_EVENT_NAME,
         phase: "settled",
         id: expect.any(String),
         isObject: true,
@@ -418,14 +430,17 @@ describe("recordAddEvents", () => {
     const longLine = "l".repeat(MAX_STRING + 50);
     dispatch({
       action: "a".repeat(MAX_STRING + 50),
-      lines: Array.from({ length: MAX_LINES + 10 }, () => ({
+      lines: Array.from({ length: MAX_ARRAY_ITEMS + 10 }, () => ({
         id: longLine,
         merchandiseId: "m".repeat(MAX_STRING + 50),
         quantity: Number.NaN,
       })),
       promise: Promise.resolve({
         cart: {
-          lines: Array.from({ length: MAX_LINES + 10 }, () => ({ id: longLine, quantity: "2" })),
+          lines: Array.from({ length: MAX_ARRAY_ITEMS + 10 }, () => ({
+            id: longLine,
+            quantity: "2",
+          })),
         },
       }),
     });
@@ -436,23 +451,23 @@ describe("recordAddEvents", () => {
       lines: Array<{ id: string }>;
     }>;
     expect(message?.action).toHaveLength(MAX_STRING);
-    expect(message?.lines).toHaveLength(MAX_LINES);
+    expect(message?.lines).toHaveLength(MAX_ARRAY_ITEMS);
     expect(message?.lines[0]).toEqual({
       id: "l".repeat(MAX_STRING),
       merchandiseId: "m".repeat(MAX_STRING),
       quantity: null,
     });
-    expect(result?.lines).toHaveLength(MAX_LINES);
+    expect(result?.lines).toHaveLength(MAX_ARRAY_ITEMS);
     expect(result?.lines[0]).toEqual({ id: "l".repeat(MAX_STRING), quantity: null });
     // The same truncation on both sides: the IDs compare equal.
     expect(result?.lines[0]?.id).toBe(message?.lines[0]?.id);
-    expect(parseAddEventMessage(JSON.stringify(message), 0)).toBeDefined();
-    expect(parseAddEventMessage(JSON.stringify(result), 1)).toBeDefined();
+    expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeDefined();
+    expect(parseStandardEventMessage(JSON.stringify(result), 1)).toBeDefined();
   });
 
   it("ignores other event names and never throws into the page", async () => {
     dispatch({ action: "add" }, "shopify:cart:view");
-    const hostile = new Event(ADD_EVENT_NAME);
+    const hostile = new Event(CART_LINES_UPDATE_EVENT_NAME);
     Object.defineProperty(hostile, "lines", {
       get() {
         throw new Error("getter");

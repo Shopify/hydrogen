@@ -16,7 +16,7 @@ const NO_PERSONAL_DATA = "Do not enter personal, shipping, or payment informatio
  * injection through product content. The language is given by its own name, such as "Français",
  * not by its code. The task ends at the add.
  */
-export function buildObjective({ pinned, context }: ObjectiveInput): string {
+export function buildAddToCartObjective({ pinned, context }: ObjectiveInput): string {
   return [
     ...productSentences({ pinned, context }),
     ADD_ONE_UNIT,
@@ -27,10 +27,10 @@ export function buildObjective({ pinned, context }: ObjectiveInput): string {
 
 /**
  * The agent task of `change-quantity-and-remove`: the same product sentences as
- * {@link buildObjective}, then add 1 unit, change its quantity to 2 and back to 1 in the cart, and
- * remove it with the cart's remove control. The task ends when the cart is empty.
+ * {@link buildAddToCartObjective}, then add 1 unit, change its quantity to 2 and back to 1 in the
+ * cart, and remove it with the cart's remove control. The task ends when the cart is empty.
  */
-export function buildChangeQuantityObjective({ pinned, context }: ObjectiveInput): string {
+export function buildChangeQuantityAndRemoveObjective({ pinned, context }: ObjectiveInput): string {
   return [
     ...productSentences({ pinned, context }),
     ADD_ONE_UNIT,
