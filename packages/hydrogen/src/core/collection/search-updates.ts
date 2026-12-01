@@ -1,5 +1,6 @@
 import type * as StandardEvents from "../../../vendor/standard-events";
 import type { CollectionStore } from "./collection";
+import { connectSearchSubmit } from "./search-submit";
 import { connectUpdateEvents, type UpdateEventsSpec } from "./update-events";
 
 /** The search term and the total number of results that the search page shows. */
@@ -57,6 +58,9 @@ type EventPayload = Omit<StandardEvents.SearchUpdatePayload, "promise">;
  * the search term changes, when the filters or sort change without `notify()`, such as on back and
  * forward navigation, and on `disconnect()`.
  *
+ * The connection also settles the event of a search that `submitSearch` sent, when the page shows
+ * the results for that term with no filters and the default sort.
+ *
  * The function loads Shopify's Standard Events module. Events wait for the module and keep their
  * order. When the module can't load, the function sends no events.
  *
@@ -82,7 +86,15 @@ export function connectSearchUpdates(
   store: CollectionStore,
   options: ConnectSearchUpdatesOptions,
 ): SearchUpdatesConnection {
-  return connectUpdateEvents(store, options, searchUpdatesSpec);
+  const updates = connectUpdateEvents(store, options, searchUpdatesSpec);
+  const stopSubmit = connectSearchSubmit(store, options);
+  return {
+    notify: updates.notify,
+    disconnect() {
+      stopSubmit();
+      updates.disconnect();
+    },
+  };
 }
 
 const searchUpdatesSpec: UpdateEventsSpec<

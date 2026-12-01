@@ -5,6 +5,7 @@ import {
   getFilterRemovalUrl,
   getSortByValue,
   serializeCollectionParams,
+  submitSearch,
   type ProductFilter,
 } from "@shopify/hydrogen";
 import {
@@ -274,7 +275,15 @@ function SearchPage(props: SearchPageProps) {
       <h1 className="type-display mb-6">{content.search.title}</h1>
 
       {/* Search header form — real GET /search so it works without JS (F4). */}
-      <form action="/search" method="get" role="search" className="mb-8 flex items-center gap-2">
+      <form
+        action="/search"
+        method="get"
+        role="search"
+        className="mb-8 flex items-center gap-2"
+        onSubmit={(event) =>
+          submitSearch(event, (query) => router.push(`/search?q=${encodeURIComponent(query)}`))
+        }
+      >
         <label htmlFor="search-q" className="sr-only">
           {content.search.label}
         </label>

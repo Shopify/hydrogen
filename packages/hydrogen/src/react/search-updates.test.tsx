@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CollectionActions } from "../core/collection";
+import { submitSearch } from "../core/collection/search-submit";
 import { assert } from "../core/test-utils";
 import { CollectionProvider, useCollectionActions } from "./collection";
 import { SearchUpdates } from "./search-updates";
@@ -29,13 +30,13 @@ function getActions() {
   return actions;
 }
 
-function page(urlSearch: string, dataSearch: string, totalCount: number) {
+function page(urlSearch: string, dataSearch: string, totalCount: number, query = "shirt") {
   return createElement(
     CollectionProvider,
     { data: { handle: "search:shirt", dataSearch }, urlSearch, onChange: () => {} },
     createElement(
       SearchUpdates,
-      { query: "shirt", totalCount, className: "results" },
+      { query, totalCount, className: "results" },
       createElement(Controls),
     ),
   );
@@ -96,5 +97,23 @@ describe("SearchUpdates", () => {
     const [event] = events;
     assert(event, "expected a search update event");
     await expect(event.promise).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("settles a submitted search when the query changes without a new store", async () => {
+    document.addEventListener("shopify:search:update", record);
+    const { rerender } = render(page("q=shirt", "q=shirt", 12));
+    await flush();
+    const form = document.createElement("form");
+    form.innerHTML = '<input name="q" value="hat">';
+    document.body.append(form);
+
+    submitSearch({ currentTarget: form, preventDefault: () => {} }, () => {});
+    await flush();
+    rerender(page("q=shirt", "q=shirt", 3, "hat"));
+
+    const [event] = events;
+    assert(event, "expected a search update event");
+    await expect(event.promise).resolves.toEqual({ totalCount: 3 });
+    form.remove();
   });
 });
