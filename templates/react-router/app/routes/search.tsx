@@ -14,6 +14,7 @@ import {
   FilterDrawer,
   LoadMore,
   SEARCH_SORT_OPTIONS,
+  takePushNextChange,
   Toolbar,
   useLoadMore,
 } from "~/components/CollectionBrowse";
@@ -269,6 +270,8 @@ export default function SearchRoute({ loaderData }: Route.ComponentProps) {
       data={{ handle: `search:${loaderData.searchTerm}`, dataSearch: loaderData.dataSearch }}
       urlSearch={searchParams.toString()}
       onChange={(search) => {
+        // A filter chip or "Clear all" click pushes, like the link it replaces.
+        const push = takePushNextChange();
         const nextParams = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
         if (loaderData.searchTerm && !nextParams.has("q"))
           nextParams.set("q", loaderData.searchTerm);
@@ -277,7 +280,7 @@ export default function SearchRoute({ loaderData }: Route.ComponentProps) {
         void navigate(
           { search: nextSearch ? `?${nextSearch}` : "" },
           {
-            replace: searchParams.size > 0,
+            replace: !push && searchParams.size > 0,
             preventScrollReset: true,
           },
         );

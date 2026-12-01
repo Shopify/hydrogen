@@ -5,6 +5,7 @@ import { normalizeCollectionSearch } from "@shopify/hydrogen";
 import type { ProductCardData } from "~/components/ProductCard.vue";
 import { CollectionProvider } from "~/storefront/collection";
 import { collectionRouteSearch } from "~/utils/collection-route-search";
+import { takePushNextChange } from "~/utils/plain-click";
 
 const props = defineProps<{
   title: string;
@@ -33,6 +34,8 @@ const collectionData = computed(() => ({
 }));
 
 async function handleChange(search: string) {
+  // A filter chip or "Clear all" click pushes, like the link it replaces. Read it before any await.
+  const push = takePushNextChange();
   // Use the kit's search string in the URL bar — not router { query } (dots nest in route.query).
   const normalizedSearch = normalizeCollectionSearch(search);
   // Overrides + suppress keep dataSearch/urlSearch aligned and avoid a second
@@ -40,7 +43,7 @@ async function handleChange(search: string) {
   props.setQueryWatchSuppressed(true);
   urlSearchOverride.value = normalizedSearch;
   try {
-    await navigateTo(`${route.path}${search}`, { replace: urlSearch.value.length > 0 });
+    await navigateTo(`${route.path}${search}`, { replace: !push && urlSearch.value.length > 0 });
     await props.refreshCollection(search);
   } finally {
     // A newer change or Back/Forward may own the override now.
