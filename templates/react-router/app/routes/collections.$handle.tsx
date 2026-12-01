@@ -10,6 +10,7 @@ import {
   FilterDrawer,
   LoadMore,
   onPlainClick,
+  takePushNextChange,
   Toolbar,
   useLoadMore,
 } from "~/components/CollectionBrowse";
@@ -256,13 +257,15 @@ export default function CollectionRoute({ loaderData }: Route.ComponentProps) {
       data={{ handle: loaderData.collection.handle, dataSearch: loaderData.dataSearch }}
       urlSearch={searchParams.toString()}
       onChange={(search) => {
+        // A filter chip or "Clear all" click pushes, like the link it replaces.
+        const push = takePushNextChange();
         const nextParams = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
         nextParams.delete("after");
         const nextSearch = nextParams.toString();
         void navigate(
           { search: nextSearch ? `?${nextSearch}` : "" },
           {
-            replace: searchParams.size > 0,
+            replace: !push && searchParams.size > 0,
             preventScrollReset: true,
           },
         );

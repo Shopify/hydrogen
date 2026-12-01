@@ -70,6 +70,9 @@
 	let viewElement = $state<HTMLElement>();
 	let updates: CollectionUpdatesConnection | undefined;
 	let priceTimer: ReturnType<typeof setTimeout> | undefined;
+	// True while `onPlainClick` runs its action. The store emits the change synchronously during the
+	// action, so the flag applies only to that change.
+	let pushNextChange = false;
 
 	function cancelPriceSubmit() {
 		clearTimeout(priceTimer);
@@ -137,13 +140,16 @@
 	});
 
 	async function handleBrowseChange(search: string) {
+		// A filter chip or "Clear all" click pushes, like the link it replaces. Read it before any await.
+		const push = pushNextChange;
+		pushNextChange = false;
 		// Send the update event before the navigation, with the products count before the change.
 		updates?.notify();
 		const normalizedSearch = normalizeCollectionSearch(search);
 		urlSearchOverride = normalizedSearch;
 		try {
 			await goto(`${collectionPath}${search}`, {
-				replaceState: normalizeCollectionSearch(urlSearch).length > 0,
+				replaceState: !push && normalizeCollectionSearch(urlSearch).length > 0,
 				noScroll: true,
 				keepFocus: true
 			});
@@ -236,6 +242,7 @@
 	 * Returns a link click handler that runs a collection action instead of following the link, so
 	 * the change counts as a customer change and sends an update event. The link still works without
 	 * JavaScript, and a click with a modifier key or another button goes to the link as usual.
+	 * The change pushes a history entry, like the link, so Back returns to the filtered results.
 	 */
 	function onPlainClick(action: () => void) {
 		return (event: MouseEvent) => {
@@ -243,7 +250,12 @@
 				return;
 			}
 			event.preventDefault();
-			action();
+			pushNextChange = true;
+			try {
+				action();
+			} finally {
+				pushNextChange = false;
+			}
 		};
 	}
 

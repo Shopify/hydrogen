@@ -758,10 +758,15 @@ export function ActiveFilterChips({
   );
 }
 
+// True while `onPlainClick` runs its action. The store emits the change synchronously during the
+// action, so the flag applies only to that change.
+let pushNextChange = false;
+
 /**
  * Returns a link click handler that runs a collection action instead of following the link, so the
  * change counts as a customer change and sends an update event. The link still works without
  * JavaScript, and a click with a modifier key or another button goes to the link as usual.
+ * The change pushes a history entry, like the link, so Back returns to the filtered results.
  */
 export function onPlainClick(action: () => void) {
   return (event: MouseEvent<HTMLAnchorElement>) => {
@@ -769,8 +774,24 @@ export function onPlainClick(action: () => void) {
       return;
     }
     event.preventDefault();
-    action();
+    pushNextChange = true;
+    try {
+      action();
+    } finally {
+      pushNextChange = false;
+    }
   };
+}
+
+/**
+ * Returns true when the current collection change comes from an `onPlainClick` link, and clears
+ * the flag. Call it once in the `CollectionProvider` `onChange` callback, and push instead of
+ * replace when it returns true.
+ */
+export function takePushNextChange(): boolean {
+  const push = pushNextChange;
+  pushNextChange = false;
+  return push;
 }
 
 export function useLoadMore<T>(
