@@ -2,21 +2,26 @@ import assert from "node:assert/strict";
 
 import { describe, expect, it, vi } from "vitest";
 
+import type { RecordedStandardEvent } from "../shopify/standard-events.ts";
 import {
-  CART_LINES_UPDATE_EVENT_NAME,
-  type RecordedStandardEvent,
-  COLLECTION_VIEW_EVENT_NAME,
-  PRODUCT_VIEW_EVENT_NAME,
-} from "./shopify/standard-events.ts";
+  add,
+  collectionView,
+  failed,
+  log,
+  productView,
+  settled,
+  VARIANT,
+  change as lineChange,
+  type Message,
+} from "../test-fixtures/standard-event-messages.ts";
 import {
+  addRecorded,
   cartLineChangesDecided,
   followCartLine,
   verifyAdd,
-  verifyBrowseFromCollection,
   verifyCartLineChanges,
-} from "./verdict.ts";
+} from "./cart.ts";
 
-const VARIANT = "gid://shopify/ProductVariant/1";
 const GIFT = "gid://shopify/ProductVariant/99";
 const PASS =
   "One add event held exactly 1 unit of the pinned variant and resolved with a cart, without cart user errors or stock or availability warnings.";
@@ -32,57 +37,10 @@ const NOT_OBJECT = "An add event promise resolved with a value that is not an ob
 const MALFORMED = "An add event resolved with userErrors or warnings that are not arrays.";
 const NO_CART = "An add event resolved without a cart.";
 const MORE_THAN_ONE = "More than one add event was recorded.";
-
-type Message = RecordedStandardEvent extends infer T
-  ? T extends RecordedStandardEvent
-    ? Omit<T, "order">
-    : never
-  : never;
-type Line = { id?: string | null; merchandiseId: string | null; quantity: number | null };
 type ResultLine = { id: string | null; quantity: number | null };
-
-function add(id: string, lines: Line[] = [{ merchandiseId: VARIANT, quantity: 1 }]): Message {
-  return {
-    name: CART_LINES_UPDATE_EVENT_NAME,
-    phase: "input",
-    id,
-    action: "add",
-    lines: lines.map((line) => ({ id: null, ...line })),
-    hasPromise: true,
-  };
-}
 
 function addWithoutPromise(id: string): Message {
   return { ...add(id), hasPromise: false } as Message;
-}
-
-type Settled = Extract<Message, { phase: "settled" }>;
-
-function settled(
-  id: string,
-  userErrors: number | null = 0,
-  fields: Partial<Pick<Settled, "isObject" | "hasCart" | "warningCodes" | "lines">> = {},
-): Message {
-  return {
-    name: CART_LINES_UPDATE_EVENT_NAME,
-    phase: "settled",
-    id,
-    isObject: true,
-    hasCart: true,
-    userErrors,
-    warningCodes: [],
-    lines: null,
-    ...fields,
-  };
-}
-
-function failed(id: string): Message {
-  return { name: CART_LINES_UPDATE_EVENT_NAME, phase: "failed", id };
-}
-
-/** A live event list, in receive order. */
-function log(...messages: Message[]): RecordedStandardEvent[] {
-  return messages.map((message, order) => ({ ...message, order }));
 }
 
 function push(events: RecordedStandardEvent[], message: Message): void {
@@ -314,14 +272,7 @@ const OTHER_LINE = "gid://shopify/CartLine/other?cart=secret-token";
 
 /** An `update` (or `remove` for 0) input that sets `line` to `quantity`. */
 function change(id: string, quantity: number, line = LINE): Message {
-  return {
-    name: CART_LINES_UPDATE_EVENT_NAME,
-    phase: "input",
-    id,
-    action: quantity === 0 ? "remove" : "update",
-    lines: [{ id: line, merchandiseId: null, quantity }],
-    hasPromise: true,
-  };
+  return lineChange(id, quantity, line);
 }
 
 /** A resolved result whose cart has `lines`. */
@@ -649,6 +600,23 @@ function stepsRun([first = 1, ...rest]: number[]): Message[] {
   return messages;
 }
 
+describe("addRecorded", () => {
+  it.each([
+    { case: "no event", messages: [], agentStart: 0, recorded: false },
+    { case: "an add before agentStart", messages: [add("old")], agentStart: 1, recorded: false },
+    { case: "an update", messages: [change("u1", 2)], agentStart: 0, recorded: false },
+    { case: "an add outcome", messages: [settled("a")], agentStart: 0, recorded: false },
+    {
+      case: "an add at agentStart",
+      messages: [add("old"), add("a")],
+      agentStart: 1,
+      recorded: true,
+    },
+  ])("is $recorded after $case", ({ messages, agentStart, recorded }) => {
+    expect(addRecorded(log(...messages), agentStart)).toBe(recorded);
+  });
+});
+
 describe("followCartLine and cartLineChangesDecided", () => {
   it.each([
     { case: "no event", messages: [], follow: { status: "waiting" }, decided: false },
@@ -748,127 +716,13 @@ describe("followCartLine and cartLineChangesDecided", () => {
   });
 });
 
-const COLLECTION = "frontpage";
-const PRODUCT = "board";
-const BROWSE_PASS =
-  "The collection page dispatched shopify:collection:view for the pinned collection, and then the pinned product's page dispatched shopify:product:view.";
-const NO_PAGE_VIEW =
-  'No shopify:product:view event with context "page" was recorded by the time Stagehand was disconnected.';
-const CLAIMED_PAGE_VIEW =
-  'The agent reports that it opened the product page, but no shopify:product:view event with context "page" was dispatched.';
-const WRONG_PRODUCT = "The product page that opened is not the pinned product.";
-const NO_COLLECTION_VIEW =
-  "No shopify:collection:view event for the pinned collection was dispatched before the product page opened.";
-
-function collectionView(handle: string | null = COLLECTION): Message {
-  return { name: COLLECTION_VIEW_EVENT_NAME, handle };
-}
-
-function productView(context: string | null, handle: string | null = PRODUCT): Message {
-  return { name: PRODUCT_VIEW_EVENT_NAME, context, handle };
-}
-
-/** The pinned collection and product. The agent started at `agentStart`, 0 by default. */
-function verifyBrowse(
-  events: RecordedStandardEvent[],
-  { agentStart = 0, agentCompleted = false } = {},
-) {
-  return verifyBrowseFromCollection({
-    events,
-    agentStart,
-    collectionHandle: COLLECTION,
-    productHandle: PRODUCT,
-    agentCompleted,
-  });
-}
-
-describe("verifyBrowseFromCollection", () => {
-  // Rule 2.
-  it("fails when the product page view has a null handle", () => {
-    expect(verifyBrowse(log(collectionView(), productView("page", null)))).toEqual({
-      status: "fail",
-      reason: WRONG_PRODUCT,
-    });
-  });
-
-  // Rule 2 before rule 3: a wrong product with no collection view is the wrong product.
-  it("checks the product before the collection view", () => {
-    expect(verifyBrowse(log(productView("page", "tee")))).toEqual({
-      status: "fail",
-      reason: WRONG_PRODUCT,
-    });
-  });
-
-  // Rule 1 before rule 2: the first page view decides, a later one for the pinned product does not.
-  it("uses only the first product page view", () => {
-    expect(
-      verifyBrowse(log(collectionView(), productView("page", "tee"), productView("page"))),
-    ).toEqual({ status: "fail", reason: WRONG_PRODUCT });
-  });
-
-  // Rule 3.
-  it.each([
-    { case: "no collection view", messages: [productView("page")] },
-    {
-      case: "a collection view for another collection",
-      messages: [collectionView("sale"), productView("page")],
-    },
-    {
-      case: "a collection view with a null handle",
-      messages: [collectionView(null), productView("page")],
-    },
-    {
-      case: "a collection view only after the product page view",
-      messages: [productView("page"), collectionView()],
-    },
-  ])("fails with $case", ({ messages }) => {
-    expect(verifyBrowse(log(...messages))).toEqual({ status: "fail", reason: NO_COLLECTION_VIEW });
-  });
-
-  it("counts a collection view recorded before the agent started", () => {
-    // The collection page load dispatches it before the agent starts at order 1.
-    expect(verifyBrowse(log(collectionView(), productView("page")), { agentStart: 1 })).toEqual({
-      status: "pass",
-      reason: BROWSE_PASS,
-    });
-  });
-
-  it.each(["collection", "recommendation", "dialog", "search", null])(
-    "does not count a product view with context %j for the pinned product, and does not fail for it",
-    (context) => {
-      expect(verifyBrowse(log(collectionView(), productView(context)))).toEqual({
-        status: "indeterminate",
-        reason: NO_PAGE_VIEW,
-      });
-      expect(
-        verifyBrowse(log(collectionView(), productView(context, "tee"), productView("page"))),
-      ).toEqual({ status: "pass", reason: BROWSE_PASS });
-    },
-  );
-
-  it("ignores a product page view recorded before the agent started", () => {
-    const events = log(collectionView(), productView("page"));
-
-    expect(verifyBrowse(events, { agentStart: 2 })).toEqual({
-      status: "indeterminate",
-      reason: NO_PAGE_VIEW,
-    });
-    expect(verifyBrowse(events, { agentStart: 2, agentCompleted: true })).toEqual({
-      status: "fail",
-      reason: CLAIMED_PAGE_VIEW,
-    });
-  });
-
-  it("ignores cart events", () => {
-    const events = log(collectionView(), add("a"), settled("a"), productView("page"));
-
-    expect(verifyBrowse(events)).toEqual({ status: "pass", reason: BROWSE_PASS });
-  });
-});
-
 describe("cart verdicts with view messages", () => {
   it("ignore collection and product views between cart events", async () => {
-    const views = [collectionView(), productView("page"), productView("collection")];
+    const views = [
+      collectionView("frontpage"),
+      productView("page", "board"),
+      productView("collection", "board"),
+    ];
     const [first, ...rest] = fullRun();
     assert(first, "fullRun has an add.");
     const events = log(...views, first, ...views, ...rest, ...views);
@@ -882,7 +736,7 @@ describe("cart verdicts with view messages", () => {
   });
 
   it("do not count views as add events", async () => {
-    const views = log(collectionView(), productView("page"));
+    const views = log(collectionView("frontpage"), productView("page", "board"));
 
     await expect(verify(views)).resolves.toEqual({ status: "indeterminate", reason: NO_ADD });
     await expect(verifyChanges(views)).resolves.toEqual({

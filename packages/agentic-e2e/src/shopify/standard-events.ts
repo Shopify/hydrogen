@@ -241,24 +241,6 @@ export class StandardEventLog {
     for (const listener of this.#listeners) listener();
   }
 
-  /**
-   * Calls `listener` once, as soon as an `input` with `action: "add"` at or after `from` (a receive
-   * order) is in the log.
-   */
-  onFirstAdd(from: number, listener: () => void): void {
-    this.onceWhen(
-      () =>
-        this.events.some(
-          (event) =>
-            event.order >= from &&
-            event.name === CART_LINES_UPDATE_EVENT_NAME &&
-            event.phase === "input" &&
-            event.action === "add",
-        ),
-      listener,
-    );
-  }
-
   /** Calls `listener` once, as soon as `condition` is true: now, or after a new message. */
   onceWhen(condition: () => boolean, listener: () => void): void {
     const check = (): void => {

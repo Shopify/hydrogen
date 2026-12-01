@@ -1,8 +1,9 @@
 import type { PinnedCollectionProduct, PinnedVariant } from "../shopify/catalog.ts";
 import type { StorefrontContext } from "../shopify/storefront.ts";
 
-export type ObjectiveInput = {
-  pinned: PinnedVariant;
+/** What a task names: the pinned store data `P`, and the run's market. */
+export type ObjectiveInput<P> = {
+  pinned: P;
   /** The run's market. The agent switches to it through the store's own UI when needed. */
   context: StorefrontContext;
 };
@@ -16,7 +17,10 @@ const NO_PERSONAL_DATA = "Do not enter personal, shipping, or payment informatio
  * injection through product content. The language is given by its own name, such as "Français",
  * not by its code. The task ends at the add.
  */
-export function buildAddToCartObjective({ pinned, context }: ObjectiveInput): string {
+export function buildAddToCartObjective({
+  pinned,
+  context,
+}: ObjectiveInput<PinnedVariant>): string {
   return [
     ...productSentences({ pinned, context }),
     ADD_ONE_UNIT,
@@ -30,7 +34,10 @@ export function buildAddToCartObjective({ pinned, context }: ObjectiveInput): st
  * {@link buildAddToCartObjective}, then add 1 unit, change its quantity to 2 and back to 1 in the
  * cart, and remove it with the cart's remove control. The task ends when the cart is empty.
  */
-export function buildChangeQuantityAndRemoveObjective({ pinned, context }: ObjectiveInput): string {
+export function buildChangeQuantityAndRemoveObjective({
+  pinned,
+  context,
+}: ObjectiveInput<PinnedVariant>): string {
   return [
     ...productSentences({ pinned, context }),
     ADD_ONE_UNIT,
@@ -44,18 +51,15 @@ export function buildChangeQuantityAndRemoveObjective({ pinned, context }: Objec
   ].join(" ");
 }
 
-export type BrowseObjectiveInput = {
-  pinned: PinnedCollectionProduct;
-  /** The run's market. The agent switches to it through the store's own UI when needed. */
-  context: StorefrontContext;
-};
-
 /**
  * The agent task of `browse-from-collection`: the collection page is already open, and the agent
  * opens the pinned product's page from it, with the page's own links, cards, and paging only. The
  * task ends when the product page is open.
  */
-export function buildBrowseObjective({ pinned, context }: BrowseObjectiveInput): string {
+export function buildBrowseObjective({
+  pinned,
+  context,
+}: ObjectiveInput<PinnedCollectionProduct>): string {
   return [
     DATA_SENTENCE,
     "You are on a collection page of the store.",
@@ -79,7 +83,7 @@ function marketSentence(context: StorefrontContext): string {
 }
 
 /** The data sentence, the product title, the market, and the options of the pinned variant. */
-function productSentences({ pinned, context }: ObjectiveInput): string[] {
+function productSentences({ pinned, context }: ObjectiveInput<PinnedVariant>): string[] {
   const options = pinned.selectedOptions.filter(
     (option) => !(option.name === "Title" && option.value === "Default Title"),
   );
