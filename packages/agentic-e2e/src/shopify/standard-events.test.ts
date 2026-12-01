@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { addRecorded, verifyBrowseFromCollection } from "../verdict.ts";
+import { verifyBrowseFromCollection } from "../verdict/browse.ts";
+import { addRecorded } from "../verdict/cart.ts";
 import {
   CART_LINES_UPDATE_EVENT_NAME,
   StandardEventLog,

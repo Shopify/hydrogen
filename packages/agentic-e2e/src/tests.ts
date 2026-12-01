@@ -19,14 +19,13 @@ import {
   type PinnedCollectionProduct,
   type PinnedVariant,
 } from "./shopify/catalog.ts";
+import { firstProductPageView, verifyBrowseFromCollection } from "./verdict/browse.ts";
 import {
   addRecorded,
   cartLineChangesDecided,
-  firstProductPageView,
   verifyAdd,
-  verifyBrowseFromCollection,
   verifyCartLineChanges,
-} from "./verdict.ts";
+} from "./verdict/cart.ts";
 
 export const TEST_NAMES = [
   "add-to-cart",

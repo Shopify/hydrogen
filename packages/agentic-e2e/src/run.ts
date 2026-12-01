@@ -10,7 +10,7 @@ import { errorMessage, untilAborted } from "./async.ts";
 import { createBrowserSession } from "./browser/session.ts";
 import { observeStandardEvents, type RecordedStandardEvent } from "./shopify/standard-events.ts";
 import type { StorefrontContext } from "./shopify/storefront.ts";
-import { EVENT_OUTCOME_WAIT_MS, type Verdict, type VerifyInput } from "./verdict.ts";
+import { EVENT_OUTCOME_WAIT_MS, type Verdict, type VerifyInput } from "./verdict/verdict.ts";
 
 const NAVIGATION_DEADLINE_MS = 30_000;
 const READY_TIMEOUT_MS = 15_000;

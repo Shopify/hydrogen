@@ -1,25 +1,14 @@
 import {
   CART_LINES_UPDATE_EVENT_NAME,
-  type RecordedStandardEvent,
-  COLLECTION_VIEW_EVENT_NAME,
   MAX_ARRAY_ITEMS,
-  PRODUCT_VIEW_EVENT_NAME,
-} from "./shopify/standard-events.ts";
-
-/** How long a verdict waits for the outcomes of the recorded events. */
-export const EVENT_OUTCOME_WAIT_MS = 5_000;
-
-export type Verdict =
-  | { status: "pass"; reason: string }
-  | { status: "fail"; reason: string }
-  | { status: "indeterminate"; reason: string };
+  type RecordedStandardEvent,
+} from "../shopify/standard-events.ts";
+import { EVENT_OUTCOME_WAIT_MS, fail, noEvent, type Verdict, type VerifyInput } from "./verdict.ts";
 
 type ResultLine = { id: string | null; quantity: number | null };
 
 /** A recorded `shopify:cart:lines-update` message, of any phase. */
 type CartMessage = Extract<RecordedStandardEvent, { name: typeof CART_LINES_UPDATE_EVENT_NAME }>;
-/** A recorded `shopify:product:view` message. */
-type ProductView = Extract<RecordedStandardEvent, { name: typeof PRODUCT_VIEW_EVENT_NAME }>;
 
 /** One recorded `shopify:cart:lines-update` event and its outcome so far. */
 type CartEvent = {
@@ -41,28 +30,11 @@ type Add = CartEvent & {
   pinnedUnits: number;
 };
 
+const NO_ADD = "No add Standard Event was recorded by the time Stagehand was disconnected.";
+
 /** Warning code prefixes for stock and availability problems of a line. */
 const BLOCKING_WARNING_PREFIXES = ["MERCHANDISE_", "PRODUCT_"];
-
-/** What every verdict reads. The pin of the test adds the rest. */
-export type VerifyInput = {
-  /** The live list of Standard Event messages. It can grow while the check runs. */
-  events: readonly RecordedStandardEvent[];
-  /** Receive order when the agent started. Earlier messages do not count. */
-  agentStart: number;
-  /**
-   * The agent confirmed that it completed the task (a `done` action with `taskCompleted: true`).
-   * Used only when the events cannot decide alone, such as when no add event was recorded.
-   */
-  agentCompleted: boolean;
-  /**
-   * Waits until `done()` is true, up to {@link EVENT_OUTCOME_WAIT_MS}, and ends on the
-   * interrupt.
-   */
-  waitForOutcomes: (done: () => boolean) => Promise<void>;
-};
-
-export type VerifyCartEventsInput = VerifyInput & {
+type VerifyCartEventsInput = VerifyInput & {
   /** The pinned variant. */
   variantId: string;
 };
@@ -110,15 +82,11 @@ export async function verifyAdd({
 }: VerifyCartEventsInput): Promise<Verdict> {
   const adds = (): Add[] => recordedAdds(events, agentStart, variantId);
   if (adds().length === 0) {
-    if (agentCompleted) {
-      return fail(
-        "The agent reports that it added the item, but no shopify:cart:lines-update event was dispatched.",
-      );
-    }
-    return {
-      status: "indeterminate",
-      reason: "No add Standard Event was recorded by the time Stagehand was disconnected.",
-    };
+    return noEvent(
+      agentCompleted,
+      "The agent reports that it added the item, but no shopify:cart:lines-update event was dispatched.",
+      NO_ADD,
+    );
   }
   await waitForOutcomes(
     () => addProblem(adds()) !== undefined || adds().every((add) => add.outcome !== undefined),
@@ -246,7 +214,7 @@ const EXPECTED_LINE_STEPS: readonly number[] = [1, 2, 1, 0];
  *   event that names the line, in input receive order (0 when the result no longer has the line).
  *   It ends before the first such event that has not resolved.
  */
-export type LineFollow =
+type LineFollow =
   | { status: "waiting" }
   | { status: "lost"; reason: string }
   | { status: "steps"; steps: number[] };
@@ -383,13 +351,11 @@ export async function verifyCartLineChanges({
   const others = (): CartEvent[] =>
     recordedCartEvents(events, agentStart).filter((event) => event.action !== "add");
   if (adds().length === 0) {
-    if (agentCompleted) {
-      return fail("The agent reports that it completed the task, but no add event was dispatched.");
-    }
-    return {
-      status: "indeterminate",
-      reason: "No add Standard Event was recorded by the time Stagehand was disconnected.",
-    };
+    return noEvent(
+      agentCompleted,
+      "The agent reports that it completed the task, but no add event was dispatched.",
+      NO_ADD,
+    );
   }
   const problem = (): string | undefined => addProblem(adds()) ?? changeProblem(others());
   await waitForOutcomes(
@@ -450,86 +416,4 @@ function changeProblem(changes: CartEvent[]): string | undefined {
     return "A cart change event resolved with cart user errors.";
   }
   return undefined;
-}
-
-/** No promise to wait for: `waitForOutcomes` is not read. */
-export type VerifyBrowseInput = Omit<VerifyInput, "waitForOutcomes"> & {
-  /** The pinned collection. */
-  collectionHandle: string;
-  /** The pinned product in it. */
-  productHandle: string;
-};
-
-/**
- * The first `shopify:product:view` with `context: "page"` at or after `agentStart`, or
- * `undefined`. Views with another context (cards, recommendations, dialogs) never count.
- */
-export function firstProductPageView(
-  events: readonly RecordedStandardEvent[],
-  agentStart: number,
-): ProductView | undefined {
-  return events.find(
-    (event): event is ProductView =>
-      event.order >= agentStart &&
-      event.name === PRODUCT_VIEW_EVENT_NAME &&
-      event.context === "page",
-  );
-}
-
-/**
- * Decides the result of `browse-from-collection` from the recorded collection and product views
- * and, only when no product page view was recorded, from whether the agent confirmed completion.
- * These events have no promise, so nothing is awaited. The caller stops the agent at the first
- * product page view (see {@link firstProductPageView}) and confirms the detach first. First match
- * decides:
- *
- * 1. No product page view: fail when the agent confirmed completion, else indeterminate.
- * 2. Its product handle is not the pinned product's: fail.
- * 3. No `shopify:collection:view` for the pinned collection was recorded before it (before or
- *    after the agent start): fail.
- * 4. Else pass.
- */
-export function verifyBrowseFromCollection({
-  events,
-  agentStart,
-  collectionHandle,
-  productHandle,
-  agentCompleted,
-}: VerifyBrowseInput): Verdict {
-  const opened = firstProductPageView(events, agentStart);
-  if (opened === undefined) {
-    if (agentCompleted) {
-      return fail(
-        'The agent reports that it opened the product page, but no shopify:product:view event with context "page" was dispatched.',
-      );
-    }
-    return {
-      status: "indeterminate",
-      reason:
-        'No shopify:product:view event with context "page" was recorded by the time Stagehand was disconnected.',
-    };
-  }
-  if (opened.handle !== productHandle) {
-    return fail("The product page that opened is not the pinned product.");
-  }
-  const collectionViewed = events.some(
-    (event) =>
-      event.order < opened.order &&
-      event.name === COLLECTION_VIEW_EVENT_NAME &&
-      event.handle === collectionHandle,
-  );
-  if (!collectionViewed) {
-    return fail(
-      "No shopify:collection:view event for the pinned collection was dispatched before the product page opened.",
-    );
-  }
-  return {
-    status: "pass",
-    reason:
-      "The collection page dispatched shopify:collection:view for the pinned collection, and then the pinned product's page dispatched shopify:product:view.",
-  };
-}
-
-function fail(reason: string): Verdict {
-  return { status: "fail", reason };
 }
