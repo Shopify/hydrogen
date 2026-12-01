@@ -9,8 +9,7 @@ import {
   FacetForm,
   FilterDrawer,
   LoadMore,
-  onPlainClick,
-  takePushNextChange,
+  isPlainClick,
   Toolbar,
   useLoadMore,
 } from "~/components/CollectionBrowse";
@@ -168,7 +167,11 @@ function EmptyState({ collectionPath }: { collectionPath: string }) {
       <Link
         to={collectionPath}
         preventScrollReset
-        onClick={onPlainClick(reset)}
+        onClick={(event) => {
+          if (!isPlainClick(event)) return;
+          event.preventDefault();
+          reset({ history: "push" });
+        }}
         className="rounded-button button-primary focus-visible:outline-accent mt-6 inline-flex h-11 items-center justify-center px-4 text-sm font-medium no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 motion-safe:transition-[color,background-color,border-color,transform] motion-safe:active:scale-[0.97]"
       >
         Clear all filters
@@ -256,16 +259,14 @@ export default function CollectionRoute({ loaderData }: Route.ComponentProps) {
     <CollectionProvider
       data={{ handle: loaderData.collection.handle, dataSearch: loaderData.dataSearch }}
       urlSearch={searchParams.toString()}
-      onChange={(search) => {
-        // A filter chip or "Clear all" click pushes, like the link it replaces.
-        const push = takePushNextChange();
+      onChange={(search, strategy) => {
         const nextParams = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
         nextParams.delete("after");
         const nextSearch = nextParams.toString();
         void navigate(
           { search: nextSearch ? `?${nextSearch}` : "" },
           {
-            replace: !push && searchParams.size > 0,
+            replace: strategy === "replace",
             preventScrollReset: true,
           },
         );

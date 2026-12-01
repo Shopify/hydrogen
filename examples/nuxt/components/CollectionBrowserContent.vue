@@ -11,7 +11,6 @@ import { CollectionView } from "@shopify/hydrogen/vue";
 
 import type { ProductCardData } from "~/components/ProductCard.vue";
 import { useCollection, useCollectionActions, useCollectionForm } from "~/storefront/collection";
-import { onPlainClick } from "~/utils/plain-click";
 
 const props = defineProps<{
   title: string;
@@ -121,14 +120,29 @@ onBeforeUnmount(() => {
   window.removeEventListener("popstate", restoreHistoryPrice);
 });
 
-function removeFilter(filter: ProductFilter) {
-  cancelPriceSubmit();
-  toggleFilter(filter);
+/**
+ * Returns true for a plain primary-button click on a filter link. On a plain click, the handlers
+ * below run the collection action with `{ history: "push" }` instead of following the link, so the
+ * change counts as a customer change and sends an update event, and Back returns to the filtered
+ * results. The link still works without JavaScript, and a click with a modifier key or another
+ * button goes to the link as usual.
+ */
+function isPlainClick(event: MouseEvent): boolean {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
-function clearAll() {
+function removeFilter(event: MouseEvent, filter: ProductFilter) {
+  if (!isPlainClick(event)) return;
+  event.preventDefault();
   cancelPriceSubmit();
-  reset();
+  toggleFilter(filter, { history: "push" });
+}
+
+function clearAll(event: MouseEvent) {
+  if (!isPlainClick(event)) return;
+  event.preventDefault();
+  cancelPriceSubmit();
+  reset({ history: "push" });
 }
 
 function onPriceInput(event: Event, bound: "min" | "max") {
@@ -315,7 +329,7 @@ function visibleFilters(filters: AvailableFilter[]) {
               <a
                 v-if="hasActiveFilters"
                 :href="collectionPath"
-                @click="onPlainClick($event, clearAll)"
+                @click="clearAll"
                 class="text-sm text-black/60 underline hover:text-black"
               >
                 Clear all
@@ -353,7 +367,7 @@ function visibleFilters(filters: AvailableFilter[]) {
               v-for="filter in state.filters"
               :key="JSON.stringify(filter)"
               :href="filterRemovalHref(filter)"
-              @click="onPlainClick($event, () => removeFilter(filter))"
+              @click="removeFilter($event, filter)"
               class="inline-flex items-center gap-1.5 rounded-full bg-black/5 px-3 py-1 text-sm hover:bg-black/10"
             >
               {{ describeFilter(filter) }}
@@ -380,7 +394,7 @@ function visibleFilters(filters: AvailableFilter[]) {
             <a
               v-if="hasActiveFilters"
               :href="collectionPath"
-              @click="onPlainClick($event, clearAll)"
+              @click="clearAll"
               class="mt-4 inline-block text-sm font-semibold underline"
             >
               Clear all filters

@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import type { AvailableFilter, CollectionUpdatesConnection, ProductFilter } from '@shopify/hydrogen';
+	import type {
+		AvailableFilter,
+		CollectionActionOptions,
+		CollectionHistoryStrategy,
+		CollectionUpdatesConnection,
+		ProductFilter
+	} from '@shopify/hydrogen';
 	import { onDestroy, untrack } from 'svelte';
 	import {
 		getCollectionViewAttributes,
@@ -70,9 +76,6 @@
 	let viewElement = $state<HTMLElement>();
 	let updates: CollectionUpdatesConnection | undefined;
 	let priceTimer: ReturnType<typeof setTimeout> | undefined;
-	// True while `onPlainClick` runs its action. The store emits the change synchronously during the
-	// action, so the flag applies only to that change.
-	let pushNextChange = false;
 
 	function cancelPriceSubmit() {
 		clearTimeout(priceTimer);
@@ -139,17 +142,17 @@
 		}
 	});
 
-	async function handleBrowseChange(search: string) {
-		// A filter chip or "Clear all" click pushes, like the link it replaces. Read it before any await.
-		const push = pushNextChange;
-		pushNextChange = false;
+	async function handleBrowseChange(search: string, options: CollectionActionOptions) {
+		// Without a `history` option, replace when the URL has search params, and push when it has none.
+		const strategy: CollectionHistoryStrategy =
+			options.history ?? (normalizeCollectionSearch(urlSearch) ? 'replace' : 'push');
 		// Send the update event before the navigation, with the products count before the change.
 		updates?.notify();
 		const normalizedSearch = normalizeCollectionSearch(search);
 		urlSearchOverride = normalizedSearch;
 		try {
 			await goto(`${collectionPath}${search}`, {
-				replaceState: !push && normalizeCollectionSearch(urlSearch).length > 0,
+				replaceState: strategy === 'replace',
 				noScroll: true,
 				keepFocus: true
 			});
@@ -239,34 +242,30 @@
 	}
 
 	/**
-	 * Returns a link click handler that runs a collection action instead of following the link, so
-	 * the change counts as a customer change and sends an update event. The link still works without
-	 * JavaScript, and a click with a modifier key or another button goes to the link as usual.
-	 * The change pushes a history entry, like the link, so Back returns to the filtered results.
+	 * Returns true for a plain primary-button click on a filter link. On a plain click, the handlers
+	 * below run the collection action with `{ history: "push" }` instead of following the link, so
+	 * the change counts as a customer change and sends an update event, and Back returns to the
+	 * filtered results. The link still works without JavaScript, and a click with a modifier key or
+	 * another button goes to the link as usual.
 	 */
-	function onPlainClick(action: () => void) {
-		return (event: MouseEvent) => {
-			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-				return;
-			}
-			event.preventDefault();
-			pushNextChange = true;
-			try {
-				action();
-			} finally {
-				pushNextChange = false;
-			}
-		};
+	function isPlainClick(event: MouseEvent): boolean {
+		return (
+			event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+		);
 	}
 
-	function removeFilter(filter: ProductFilter) {
+	function removeFilter(event: MouseEvent, filter: ProductFilter) {
+		if (!isPlainClick(event)) return;
+		event.preventDefault();
 		cancelPriceSubmit();
-		controller.store.toggleFilter(filter);
+		controller.store.toggleFilter(filter, { history: 'push' });
 	}
 
-	function clearAll() {
+	function clearAll(event: MouseEvent) {
+		if (!isPlainClick(event)) return;
+		event.preventDefault();
 		cancelPriceSubmit();
-		controller.store.reset();
+		controller.store.reset({ history: 'push' });
 	}
 
 	function filterRemovalHref(filter: ProductFilter): string {
@@ -394,7 +393,7 @@
 							<a
 								href={collectionPath}
 								class="text-sm text-black/60 underline hover:text-black"
-								onclick={onPlainClick(clearAll)}
+								onclick={clearAll}
 							>
 								Clear all
 							</a>
@@ -426,7 +425,7 @@
 						{#each $browseState.filters as filter (JSON.stringify(filter))}
 							<a
 								href={filterRemovalHref(filter)}
-								onclick={onPlainClick(() => removeFilter(filter))}
+								onclick={(event) => removeFilter(event, filter)}
 								class="inline-flex items-center gap-1.5 rounded-full bg-black/5 px-3 py-1 text-sm hover:bg-black/10"
 							>
 								{describeFilter(filter)}
@@ -453,7 +452,7 @@
 							<a
 								href={collectionPath}
 								class="mt-4 inline-block text-sm font-semibold underline"
-								onclick={onPlainClick(clearAll)}
+								onclick={clearAll}
 							>
 								Clear all filters
 							</a>

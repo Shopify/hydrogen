@@ -8,7 +8,9 @@ import {
   isFilterInputActive,
   normalizeCollectionSearch,
   serializeCollectionParams,
+  type CollectionActionOptions,
   type CollectionData,
+  type CollectionHistoryStrategy,
   type CollectionState,
   type CollectionStore,
   type CollectionUpdatesConnection,
@@ -59,36 +61,15 @@ function uncheckSiblings(checkbox: HTMLInputElement) {
   }
 }
 
-// True while `onPlainClick` runs its action. The store emits the change synchronously during the
-// action, so the flag applies only to that change.
-let pushNextChange = false;
-
 /**
- * Returns a link click handler that runs a collection action instead of following the link, so the
- * change counts as a customer change and sends an update event. The link still works without
- * JavaScript, and a click with a modifier key or another button goes to the link as usual.
- * The change pushes a history entry, like the link, so Back returns to the filtered results.
+ * Returns true for a plain primary-button click on a filter link. On a plain click, run the
+ * collection action with `{ history: "push" }` instead of following the link, so the change counts
+ * as a customer change and sends an update event, and Back returns to the filtered results. The
+ * link still works without JavaScript, and a click with a modifier key or another button goes to
+ * the link as usual.
  */
-function onPlainClick(action: () => void) {
-  return (event: MouseEvent) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-      return;
-    }
-    event.preventDefault();
-    pushNextChange = true;
-    try {
-      action();
-    } finally {
-      pushNextChange = false;
-    }
-  };
-}
-
-/** Returns true when the current collection change comes from `onPlainClick`, and clears the flag. */
-function takePushNextChange(): boolean {
-  const push = pushNextChange;
-  pushNextChange = false;
-  return push;
+function isPlainClick(event: MouseEvent): boolean {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
 function describeFilter(filter: ProductFilter): string {
@@ -181,10 +162,10 @@ export function CollectionBrowser(props: {
     readUrlSearch(),
   );
 
-  function onBrowseChange() {
+  function onBrowseChange(options: CollectionActionOptions) {
     // Send the update event before the navigation, with the products count before the change.
     updates?.notify();
-    reconciler.handleBrowseChange();
+    reconciler.handleBrowseChange(options);
   }
 
   store().setOnBrowseChange(onBrowseChange);
@@ -247,9 +228,7 @@ export function CollectionBrowser(props: {
     reconciler.reconcile(readUrlSearch(), props.dataSearch);
   });
 
-  function handleBrowseChange(search: string) {
-    // A filter chip or "Clear all" click pushes, like the link it replaces.
-    const push = takePushNextChange();
+  function handleBrowseChange(search: string, strategy: CollectionHistoryStrategy) {
     batch(() => {
       const destination = `${location.pathname}${search}`;
       const returnsToCurrentUrl =
@@ -258,7 +237,7 @@ export function CollectionBrowser(props: {
       isBrowseNavigation = true;
       try {
         navigate(destination, {
-          replace: !push && readUrlSearch().length > 0,
+          replace: strategy === "replace",
           scroll: false,
           // A fresh state makes this supersede an in-flight request instead of a router no-op.
           ...(returnsToCurrentUrl ? { state: { ...location.state } } : {}),
@@ -283,14 +262,18 @@ export function CollectionBrowser(props: {
     };
   }
 
-  function removeFilter(filter: ProductFilter) {
+  function removeFilter(event: MouseEvent, filter: ProductFilter) {
+    if (!isPlainClick(event)) return;
+    event.preventDefault();
     cancelPriceSubmit();
-    store().toggleFilter(filter);
+    store().toggleFilter(filter, { history: "push" });
   }
 
-  function clearAll() {
+  function clearAll(event: MouseEvent) {
+    if (!isPlainClick(event)) return;
+    event.preventDefault();
     cancelPriceSubmit();
-    store().reset();
+    store().reset({ history: "push" });
   }
 
   function onFilterChange(event: Event, filter: AvailableFilter) {
@@ -488,7 +471,7 @@ export function CollectionBrowser(props: {
                   <A
                     href={collectionPath()}
                     class="text-sm text-black/60 underline hover:text-black"
-                    onClick={onPlainClick(clearAll)}
+                    onClick={clearAll}
                   >
                     Clear all
                   </A>
@@ -526,7 +509,7 @@ export function CollectionBrowser(props: {
                   {(filter) => (
                     <A
                       href={filterRemovalHref(filter)}
-                      onClick={onPlainClick(() => removeFilter(filter))}
+                      onClick={(event) => removeFilter(event, filter)}
                       class="inline-flex items-center gap-1.5 rounded-full bg-black/5 px-3 py-1 text-sm hover:bg-black/10"
                     >
                       {describeFilter(filter)}
@@ -556,7 +539,7 @@ export function CollectionBrowser(props: {
                   <A
                     href={collectionPath()}
                     class="mt-4 inline-block text-sm font-semibold underline"
-                    onClick={onPlainClick(clearAll)}
+                    onClick={clearAll}
                   >
                     Clear all filters
                   </A>

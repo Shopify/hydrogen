@@ -1,6 +1,7 @@
 import {
   connectCollectionUpdates,
   createCollectionStore,
+  type CollectionActionOptions,
   type CollectionData,
   type CollectionState,
   type CollectionStore,
@@ -9,20 +10,22 @@ import {
 } from "@shopify/hydrogen";
 import { readable, type Readable } from "svelte/store";
 
+type CollectionChangeHandler = (searchString: string, options: CollectionActionOptions) => void;
+
 type CollectionStoreController = {
   store: CollectionStore;
   subscribe: (listener: (store: CollectionStore) => void) => () => void;
   reset: (options: {
     data: CollectionData;
     urlSearch: string;
-    onChange: (searchString: string) => void;
+    onChange: CollectionChangeHandler;
   }) => void;
 };
 
 export function createCollectionStoreController(options: {
   data: CollectionData;
   urlSearch: string;
-  onChange: (searchString: string) => void;
+  onChange: CollectionChangeHandler;
 }): CollectionStoreController {
   let listeners: Array<(store: CollectionStore) => void> = [];
   let onChange = options.onChange;
@@ -30,10 +33,10 @@ export function createCollectionStoreController(options: {
 
   function createStore(data: CollectionData, urlSearch: string) {
     const nextStore = createCollectionStore({ data, urlSearch });
-    nextStore.setOnBrowseChange(() => {
+    nextStore.setOnBrowseChange((changeOptions) => {
       const params = nextStore.serializeToParams();
       const search = params.toString();
-      onChange(search ? `?${search}` : "");
+      onChange(search ? `?${search}` : "", changeOptions);
     });
     return nextStore;
   }
