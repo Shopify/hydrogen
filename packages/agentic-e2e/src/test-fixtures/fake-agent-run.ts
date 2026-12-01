@@ -1,0 +1,204 @@
+// Test only. A fake browser session, Stagehand agent, and Standard Event log for agent runs. The
+// test file must mock `createBrowserSession`, `attachStagehand`, and `observeStandardEvents` with
+// `vi.mock`. Each agent run plays the next script of `fakeAgentRun`, as the page would.
+import { vi, type Mock } from "vitest";
+
+import {
+  attachStagehand,
+  type AgentOutcome,
+  type AgentRunInput,
+} from "../agent/stagehand-agent.ts";
+import { createBrowserSession } from "../browser/session.ts";
+import { observeStandardEvents, StandardEventLog } from "../shopify/standard-events.ts";
+import {
+  add,
+  change,
+  collectionView,
+  failed,
+  productView,
+  settled,
+  VARIANT,
+  type Message,
+} from "./standard-event-messages.ts";
+
+/** A Hydrogen-shaped cart line ID: it holds the cart token. */
+export const CART_LINE_ID = "gid://shopify/CartLine/1?cart=secret-cart-token";
+
+/** Calls in order, to check the order of work. Cleared by {@link resetFakeAgentRun}. */
+export const calls: string[] = [];
+/** The arguments of each call of the log's wait. Cleared by {@link resetFakeAgentRun}. */
+export const waits: Array<{ ms: number; signal: AbortSignal }> = [];
+let current = new StandardEventLog();
+
+/** What one agent run does in the page, in order. It can wait, and it can reject. */
+export type Script = (input: AgentRunInput) => void | Promise<void>;
+
+/** A collection view of a handle, or a product view with a context and a product handle. */
+export type View = { collection: string } | { context: string; product: string };
+
+export function resetFakeAgentRun(): void {
+  calls.length = 0;
+  waits.length = 0;
+  current = new StandardEventLog();
+}
+
+/** The Standard Event log of the current run. */
+export function currentLog(): StandardEventLog {
+  return current;
+}
+
+/** Starts a new Standard Event log, as `observeStandardEvents` does, and returns it. */
+export function newLog(): StandardEventLog {
+  current = new StandardEventLog();
+  return current;
+}
+
+/**
+ * Fake browser session and agent. Each agent run plays the next script of `scripts`; the
+ * command's stop then ends the run with the stop reason of the run input, like the real agent
+ * module. Else the run returns `outcome`. `onWait` runs when the verdict starts to wait.
+ */
+export function fakeAgentRun({
+  page: pageOverrides = {},
+  outcome = { completed: true, summary: "Added." },
+  scripts = [],
+  onWait,
+}: {
+  page?: Record<string, ((...args: never[]) => unknown) | undefined>;
+  outcome?: AgentOutcome;
+  scripts?: Script[];
+  onWait?: () => void;
+} = {}) {
+  let runs = 0;
+  const track =
+    <T>(name: string, value: T) =>
+    async () => {
+      calls.push(name);
+      return value;
+    };
+  const page: Record<string, Mock> = {
+    goto: vi.fn(track("goto", { status: () => 200 })),
+    waitForFunction: vi.fn(track("ready", undefined)),
+  };
+  for (const [name, implementation] of Object.entries(pageOverrides)) {
+    if (implementation !== undefined) page[name] = vi.fn(implementation);
+  }
+  const session = {
+    page,
+    cdpUrl: "ws://browser",
+    close: vi.fn(track("close", undefined)),
+  };
+  vi.mocked(observeStandardEvents).mockImplementation(async () => {
+    calls.push("observe");
+    const log = newLog();
+    const waitFor = log.waitFor.bind(log);
+    log.waitFor = async (done, ms, signal) => {
+      calls.push("wait");
+      waits.push({ ms, signal });
+      onWait?.();
+      return waitFor(done, ms, signal);
+    };
+    return log;
+  });
+  const agent = {
+    run: vi.fn<(input: AgentRunInput) => Promise<AgentOutcome>>(async (input) => {
+      calls.push("run");
+      input.stop.addEventListener("abort", () => calls.push("stop"), { once: true });
+      const script = scripts[runs];
+      runs += 1;
+      if (script === undefined) throw new Error(`No script for agent run ${runs}.`);
+      await script(input);
+      return input.stop.aborted ? { completed: false, reason: input.stopReason } : outcome;
+    }),
+    detach: vi.fn(track("detach", undefined)),
+  };
+  vi.mocked(createBrowserSession).mockResolvedValue(
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- a fake with only the fields that the run reads.
+    session as unknown as Awaited<ReturnType<typeof createBrowserSession>>,
+  );
+  vi.mocked(attachStagehand).mockImplementation(async () => {
+    calls.push("attach");
+    return agent;
+  });
+  return { session, agent };
+}
+
+/** Records nothing. */
+export const nothing: Script = () => undefined;
+
+/** Records the 1-unit add of `variantId`, then its resolved outcome. */
+export function addAndSettle(variantId = VARIANT): Script {
+  return () => {
+    recordAdd(variantId);
+    recordOutcome("settled");
+  };
+}
+
+/** Records the 1-unit add of the pinned variant, then its rejected outcome. */
+export function addAndReject(): Script {
+  return () => {
+    recordAdd();
+    recordOutcome("failed");
+  };
+}
+
+/** Records only the 1-unit add of the pinned variant: no outcome. */
+export function addOnly(): Script {
+  return () => recordAdd();
+}
+
+/**
+ * Records the 1-unit add of `variantId`, which resolves with one cart line, then one resolved
+ * change of that line to each quantity in `quantities` (0 removes it).
+ */
+export function cartChanges(quantities = [2, 1, 0], variantId = VARIANT): Script {
+  return () => {
+    recordAdd(variantId);
+    recordOutcome("settled", [{ id: CART_LINE_ID, quantity: 1 }]);
+    for (const [index, quantity] of quantities.entries()) recordChange(`c-${index}`, quantity);
+  };
+}
+
+/** Records each view in order. */
+export function views(...list: View[]): Script {
+  return () => {
+    for (const view of list) recordView(view);
+  };
+}
+
+/** Records one collection or product view in the current log, as the page would. */
+export function recordView(view: View): void {
+  if ("collection" in view) {
+    calls.push(`collection view ${view.collection}`);
+    receive(collectionView(view.collection));
+    return;
+  }
+  calls.push(`product view ${view.context} ${view.product}`);
+  receive(productView(view.context, view.product));
+}
+
+/** Records one 1-unit add input of `variantId` in the current log, as the page would. */
+export function recordAdd(variantId = VARIANT): void {
+  calls.push("add");
+  receive(add("a-1", [{ merchandiseId: variantId, quantity: 1 }]));
+}
+
+/** Records the outcome of the add. A resolved outcome has a cart with `lines`. */
+export function recordOutcome(
+  phase: "settled" | "failed",
+  lines: Array<{ id: string; quantity: number }> | null = null,
+): void {
+  calls.push(phase);
+  receive(phase === "settled" ? settled("a-1", 0, { lines }) : failed("a-1"));
+}
+
+/** Records one change of `CART_LINE_ID` to `quantity` (0 removes it), and its resolved result. */
+function recordChange(id: string, quantity: number): void {
+  calls.push(`change ${quantity}`);
+  receive(change(id, quantity, CART_LINE_ID));
+  receive(settled(id, 0, { lines: quantity === 0 ? [] : [{ id: CART_LINE_ID, quantity }] }));
+}
+
+function receive(message: Message): void {
+  current.receive(JSON.stringify(message));
+}
