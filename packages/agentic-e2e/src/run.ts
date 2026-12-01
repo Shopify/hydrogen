@@ -54,6 +54,8 @@ export type RunResult<P> =
  * the same for every test.
  */
 export type TestDefinition<P> = {
+  /** The text of the test in the `Tests:` section of the help. */
+  help: string;
   /** Pins the store data of the test in the active context. */
   pin: (url: URL, context: StorefrontContext, signal: AbortSignal) => Promise<Pin<P>>;
   /** The progress line of the pin, without the test name. */

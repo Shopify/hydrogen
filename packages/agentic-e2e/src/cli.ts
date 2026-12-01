@@ -18,6 +18,18 @@ const TEST_OPTION = `  --test <name>  ${wrap(
   " ".repeat(17),
 )}`;
 
+/** The width of the test name column in the `Tests:` section of the help. */
+const TEST_LIST_NAME_WIDTH = Math.max(...TEST_NAMES.map((name) => name.length)) + 2;
+/** The `Tests:` section of the help, with the `help` text of each test. */
+const TEST_LIST = TEST_NAMES.map(
+  (test) =>
+    `  ${test.padEnd(TEST_LIST_NAME_WIDTH)}${wrap(
+      testDefinition(test).help,
+      68,
+      " ".repeat(TEST_LIST_NAME_WIDTH + 2),
+    )}`,
+).join("\n");
+
 export const USAGE = `Usage: pnpm agentic-e2e <url> [--test <name>] [--json]
 
 Runs every test in the list below, in order, one at a time. With --test, runs only that test.
@@ -48,21 +60,7 @@ data, and the agent outcome), and the progress lines on stderr.
 as /en-ca is not supported.
 
 Tests:
-  add-to-cart                 Pins the API default variant, selectedOrFirstAvailableVariant.
-  choose-a-variant            Pins an available variant that is not the API default. The command
-                              does not check which variant the page selects first, so a pass does
-                              not prove that the agent changed the selection.
-  change-quantity-and-remove  Pins the API default variant, selectedOrFirstAvailableVariant, when
-                              a tokenless cartCreate accepts 2 units of it (at most 5 variants are
-                              checked, and each check leaves one unused cart on the shop). The
-                              agent adds 1 unit, changes the quantity to 2 and back to 1 in the
-                              cart, and removes the item.
-  browse-from-collection      Pins, among the first 20 collections, the first one that has a
-                              product available for sale whose title is unique among its first 50
-                              products, and that product. Opens /collections/<handle>. The agent
-                              opens the product's page from the collection page. Passes when the
-                              page dispatched shopify:collection:view for the collection, and then
-                              shopify:product:view with context "page" for the product.
+${TEST_LIST}
 
 Options:
 ${TEST_OPTION}

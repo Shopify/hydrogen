@@ -42,6 +42,7 @@ function defineTest<P>(definition: TestDefinition<P>): TestDefinition<P> {
 /** Each test, defined in one entry. */
 const TESTS = {
   "add-to-cart": defineTest({
+    help: "Pins the API default variant, selectedOrFirstAvailableVariant.",
     pin: pinVariant,
     pinnedLine: variantLine,
     startUrl: productPage,
@@ -51,6 +52,11 @@ const TESTS = {
     verify: (input, pinned) => verifyAdd({ ...input, variantId: pinned.variantId }),
   }),
   "choose-a-variant": defineTest({
+    help: [
+      "Pins an available variant that is not the API default.",
+      "The command does not check which variant the page selects first,",
+      "so a pass does not prove that the agent changed the selection.",
+    ].join(" "),
     pin: pinNonDefaultVariant,
     pinnedLine: variantLine,
     startUrl: productPage,
@@ -60,6 +66,12 @@ const TESTS = {
     verify: (input, pinned) => verifyAdd({ ...input, variantId: pinned.variantId }),
   }),
   "change-quantity-and-remove": defineTest({
+    help: [
+      "Pins the API default variant, selectedOrFirstAvailableVariant,",
+      "when a tokenless cartCreate accepts 2 units of it",
+      "(at most 5 variants are checked, and each check leaves one unused cart on the shop).",
+      "The agent adds 1 unit, changes the quantity to 2 and back to 1 in the cart, and removes the item.",
+    ].join(" "),
     pin: pinVariantWithTwoUnits,
     pinnedLine: variantLine,
     startUrl: productPage,
@@ -69,6 +81,13 @@ const TESTS = {
     verify: (input, pinned) => verifyCartLineChanges({ ...input, variantId: pinned.variantId }),
   }),
   "browse-from-collection": defineTest({
+    help: [
+      "Pins, among the first 20 collections, the first one that has a product available for sale",
+      "whose title is unique among its first 50 products, and that product.",
+      "Opens /collections/<handle>. The agent opens the product's page from the collection page.",
+      "Passes when the page dispatched shopify:collection:view for the collection,",
+      'and then shopify:product:view with context "page" for the product.',
+    ].join(" "),
     pin: pinCollectionProduct,
     pinnedLine: (pinned) =>
       `Pinned product ${pinned.productHandle} in collection ${pinned.collectionHandle}`,

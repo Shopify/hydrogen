@@ -105,6 +105,7 @@ function pinOf<P>(pinned: P) {
 /** A test definition that is not a cart or browse test. Its stop rule is the first event. */
 function fakeDefinition(overrides: Partial<TestDefinition<FakePin>> = {}): TestDefinition<FakePin> {
   return {
+    help: "A fake test.",
     pin: pinOf(FAKE_PINNED),
     pinnedLine: (pinned) => `Pinned ${pinned.handle}`,
     startUrl: (storefrontUrl, pinned) => new URL(`/things/${pinned.handle}`, storefrontUrl.origin),
