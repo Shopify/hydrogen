@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { verifyBrowseFromCollection } from "../verdict/browse.ts";
-import { addRecorded } from "../verdict/cart.ts";
 import {
   CART_LINES_UPDATE_EVENT_NAME,
   StandardEventLog,
@@ -175,32 +174,30 @@ describe("StandardEventLog", () => {
     ]);
   });
 
-  it("calls onceWhen once, for the first add input at or after the given order", () => {
+  it("calls onceWhen once, at the first message that makes the condition true", () => {
     const log = new StandardEventLog();
     log.receive(JSON.stringify(input));
     const calls: number[] = [];
     log.onceWhen(
-      () => addRecorded(log.events, 1),
+      () => log.events.length >= 3,
       () => calls.push(log.events.length),
     );
 
-    // Before `from`, an update, and an outcome do not count.
-    log.receive(JSON.stringify({ ...input, id: "u", action: "update" }));
-    log.receive(JSON.stringify({ ...settled, userErrors: 0 }));
-    expect(calls).toEqual([]);
     log.receive(JSON.stringify({ ...input, id: "b" }));
+    expect(calls).toEqual([]);
     log.receive(JSON.stringify({ ...input, id: "c" }));
+    log.receive(JSON.stringify({ ...input, id: "d" }));
 
-    expect(calls).toEqual([4]);
+    expect(calls).toEqual([3]);
   });
 
-  it("calls onceWhen at once when the add is already in the log", () => {
+  it("calls onceWhen at once when the condition is already true", () => {
     const log = new StandardEventLog();
     log.receive(JSON.stringify(input));
     const calls: number[] = [];
 
     log.onceWhen(
-      () => addRecorded(log.events, 0),
+      () => log.events.length > 0,
       () => calls.push(1),
     );
 

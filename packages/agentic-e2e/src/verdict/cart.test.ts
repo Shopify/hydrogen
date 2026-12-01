@@ -15,6 +15,7 @@ import {
   type Message,
 } from "../test-fixtures/standard-event-messages.ts";
 import {
+  addRecorded,
   cartLineChangesDecided,
   followCartLine,
   verifyAdd,
@@ -598,6 +599,23 @@ function stepsRun([first = 1, ...rest]: number[]): Message[] {
   });
   return messages;
 }
+
+describe("addRecorded", () => {
+  it.each([
+    { case: "no event", messages: [], agentStart: 0, recorded: false },
+    { case: "an add before agentStart", messages: [add("old")], agentStart: 1, recorded: false },
+    { case: "an update", messages: [change("u1", 2)], agentStart: 0, recorded: false },
+    { case: "an add outcome", messages: [settled("a")], agentStart: 0, recorded: false },
+    {
+      case: "an add at agentStart",
+      messages: [add("old"), add("a")],
+      agentStart: 1,
+      recorded: true,
+    },
+  ])("is $recorded after $case", ({ messages, agentStart, recorded }) => {
+    expect(addRecorded(log(...messages), agentStart)).toBe(recorded);
+  });
+});
 
 describe("followCartLine and cartLineChangesDecided", () => {
   it.each([
