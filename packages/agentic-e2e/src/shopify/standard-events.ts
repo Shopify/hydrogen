@@ -75,77 +75,65 @@ export function recordStandardEvents({
   // oxlint-disable-next-line unicorn/consistent-function-scoping -- addInitScript sends only this function to the page.
   const number = (value: unknown): number | null =>
     typeof value === "number" && Number.isFinite(value) ? value : null;
-  /**
-   * Sends one `input` message with `inputFields()` and whether `event.promise` is thenable. When it
-   * is, sends one `settled` message with `settledFields` of the resolved value, or one `failed`
-   * message. The messages share one correlation ID. `event.promise` is read before `inputFields()`
-   * runs, in the same order as the reads before this helper existed.
-   */
-  const recordPromiseEvent = (
-    event: Event,
-    inputFields: () => Record<string, unknown>,
-    settledFields: (result: unknown) => Record<string, unknown>,
-  ): void => {
+  const recordCartLinesUpdate = (event: Event): void => {
     const id = `${prefix}-${++counter}`;
+    const lines = field(event, "lines");
     const promise = field(event, "promise");
     const thenable = typeof field(promise, "then") === "function";
-    post({ name: event.type, phase: "input", id, ...inputFields(), hasPromise: thenable });
+    post({
+      name: event.type,
+      phase: "input",
+      id,
+      action: text(field(event, "action")),
+      lines: isArray(lines)
+        ? lines.slice(0, maxArrayItems).map((line: unknown) => ({
+            id: text(field(line, "id")),
+            merchandiseId: text(field(line, "merchandiseId")),
+            quantity: number(field(line, "quantity")),
+          }))
+        : [],
+      hasPromise: thenable,
+    });
     if (!thenable) return;
     toPromise(promise).then(
       (result) => {
         try {
-          post({ name: event.type, phase: "settled", id, ...settledFields(result) });
+          const errors = field(result, "userErrors");
+          const warnings = field(result, "warnings");
+          const cart = field(result, "cart");
+          const cartLines = field(cart, "lines");
+          // Absent lists count as empty: Standard Actions add them only when there are any.
+          let userErrors: number | null = null;
+          if (errors === undefined) userErrors = 0;
+          else if (isArray(errors)) userErrors = errors.length;
+          let warningCodes: Array<string | null> | null = null;
+          if (warnings === undefined) warningCodes = [];
+          else if (isArray(warnings)) {
+            warningCodes = warnings
+              .slice(0, maxArrayItems)
+              .map((warning: unknown) => text(field(warning, "code")));
+          }
+          post({
+            name: event.type,
+            phase: "settled",
+            id,
+            isObject: typeof result === "object" && result !== null,
+            hasCart: typeof cart === "object" && cart !== null,
+            userErrors,
+            warningCodes,
+            // The same `text` bound as the input lines, so a line ID compares equal in both.
+            lines: isArray(cartLines)
+              ? cartLines.slice(0, maxArrayItems).map((line: unknown) => ({
+                  id: text(field(line, "id")),
+                  quantity: number(field(line, "quantity")),
+                }))
+              : null,
+          });
         } catch {
           // Never throw into the page.
         }
       },
       () => post({ name: event.type, phase: "failed", id }),
-    );
-  };
-  const recordCartLinesUpdate = (event: Event): void => {
-    const lines = field(event, "lines");
-    recordPromiseEvent(
-      event,
-      () => ({
-        action: text(field(event, "action")),
-        lines: isArray(lines)
-          ? lines.slice(0, maxArrayItems).map((line: unknown) => ({
-              id: text(field(line, "id")),
-              merchandiseId: text(field(line, "merchandiseId")),
-              quantity: number(field(line, "quantity")),
-            }))
-          : [],
-      }),
-      (result) => {
-        const errors = field(result, "userErrors");
-        const warnings = field(result, "warnings");
-        const cart = field(result, "cart");
-        const cartLines = field(cart, "lines");
-        // Absent lists count as empty: Standard Actions add them only when there are any.
-        let userErrors: number | null = null;
-        if (errors === undefined) userErrors = 0;
-        else if (isArray(errors)) userErrors = errors.length;
-        let warningCodes: Array<string | null> | null = null;
-        if (warnings === undefined) warningCodes = [];
-        else if (isArray(warnings)) {
-          warningCodes = warnings
-            .slice(0, maxArrayItems)
-            .map((warning: unknown) => text(field(warning, "code")));
-        }
-        return {
-          isObject: typeof result === "object" && result !== null,
-          hasCart: typeof cart === "object" && cart !== null,
-          userErrors,
-          warningCodes,
-          // The same `text` bound as the input lines, so a line ID compares equal in both.
-          lines: isArray(cartLines)
-            ? cartLines.slice(0, maxArrayItems).map((line: unknown) => ({
-                id: text(field(line, "id")),
-                quantity: number(field(line, "quantity")),
-              }))
-            : null,
-        };
-      },
     );
   };
   const recordCollectionView = (event: Event): void => {
@@ -178,41 +166,24 @@ export function recordStandardEvents({
 }
 
 const id = z.string().min(1).max(64);
+const name = z.literal(CART_LINES_UPDATE_EVENT_NAME);
 const text = z.string().max(MAX_STRING).nullable();
 const handle = z.string().max(MAX_HANDLE_LENGTH).nullable();
-
-/**
- * The messages of one event with a promise: an `input` message with `inputShape` and
- * `hasPromise`, then at most one `settled` message with `settledShape`, or one `failed` message.
- */
-function promiseEventSchema<
-  Name extends string,
-  Input extends z.ZodRawShape,
-  Settled extends z.ZodRawShape,
->(name: Name, inputShape: Input, settledShape: Settled) {
-  const eventName = z.literal(name);
-  return z.discriminatedUnion("phase", [
-    z.object({
-      name: eventName,
-      phase: z.literal("input"),
-      id,
-      ...inputShape,
-      hasPromise: z.boolean(),
-    }),
-    z.object({ name: eventName, phase: z.literal("settled"), id, ...settledShape }),
-    z.object({ name: eventName, phase: z.literal("failed"), id }),
-  ]);
-}
-
-const cartMessageSchema = promiseEventSchema(
-  CART_LINES_UPDATE_EVENT_NAME,
-  {
+const cartMessageSchema = z.discriminatedUnion("phase", [
+  z.object({
+    name,
+    phase: z.literal("input"),
+    id,
     action: text,
     lines: z
       .array(z.object({ id: text, merchandiseId: text, quantity: z.number().nullable() }))
       .max(MAX_ARRAY_ITEMS),
-  },
-  {
+    hasPromise: z.boolean(),
+  }),
+  z.object({
+    name,
+    phase: z.literal("settled"),
+    id,
     isObject: z.boolean(),
     hasCart: z.boolean(),
     userErrors: z.int().min(0).nullable(),
@@ -221,8 +192,9 @@ const cartMessageSchema = promiseEventSchema(
       .array(z.object({ id: text, quantity: z.number().nullable() }))
       .max(MAX_ARRAY_ITEMS)
       .nullable(),
-  },
-);
+  }),
+  z.object({ name, phase: z.literal("failed"), id }),
+]);
 const messageSchema = z.discriminatedUnion("name", [
   cartMessageSchema,
   z.object({ name: z.literal(COLLECTION_VIEW_EVENT_NAME), handle }),
@@ -237,53 +209,6 @@ const messageSchema = z.discriminatedUnion("name", [
  * progress line.
  */
 export type RecordedStandardEvent = z.infer<typeof messageSchema> & { order: number };
-
-/** A message of an event with a promise: it has a `phase`. */
-type PromiseMessage = Extract<RecordedStandardEvent, { phase: string }>;
-/** The fields of a message, without the fields that only match it to its event. */
-type Fields<Message> = Omit<Message, "name" | "phase" | "id" | "order">;
-
-/** One recorded event with a promise, and its outcome so far. */
-export type PromiseEvent = {
-  /** Receive order of the `input` message. */
-  order: number;
-  input: Fields<Extract<PromiseMessage, { phase: "input" }>>;
-  outcome: "resolved" | "rejected" | undefined;
-  /** What the promise resolved with, when it resolved. */
-  result: Fields<Extract<PromiseMessage, { phase: "settled" }>> | undefined;
-};
-
-/**
- * The `name` events whose `input` message is at or after `from` (a receive order), in receive
- * order, each with the first outcome at or after `from` that has its correlation ID.
- */
-export function promiseEvents(
-  events: readonly RecordedStandardEvent[],
-  name: PromiseMessage["name"],
-  from: number,
-): PromiseEvent[] {
-  const recent = events.filter(
-    (event): event is PromiseMessage => event.order >= from && event.name === name,
-  );
-  const inputs = new Map<string, PromiseEvent>();
-  for (const event of recent) {
-    if (event.phase !== "input") continue;
-    const { name: _name, phase: _phase, id: eventId, order, ...input } = event;
-    inputs.set(eventId, { order, input, outcome: undefined, result: undefined });
-  }
-  for (const event of recent) {
-    const recorded = inputs.get(event.id);
-    if (event.phase === "input" || recorded === undefined || recorded.outcome !== undefined) {
-      continue;
-    }
-    recorded.outcome = event.phase === "settled" ? "resolved" : "rejected";
-    if (event.phase === "settled") {
-      const { name: _name, phase: _phase, id: _id, order: _order, ...result } = event;
-      recorded.result = result;
-    }
-  }
-  return [...inputs.values()];
-}
 
 /** Parses one page message. Returns `undefined` for an oversized or invalid message. */
 export function parseStandardEventMessage(

@@ -1,13 +1,14 @@
 import {
   CART_LINES_UPDATE_EVENT_NAME,
   MAX_ARRAY_ITEMS,
-  promiseEvents,
-  type PromiseEvent,
   type RecordedStandardEvent,
 } from "../shopify/standard-events.ts";
 import { EVENT_OUTCOME_WAIT_MS, fail, noEvent, type Verdict, type VerifyInput } from "./verdict.ts";
 
 type ResultLine = { id: string | null; quantity: number | null };
+
+/** A recorded `shopify:cart:lines-update` message, of any phase. */
+type CartMessage = Extract<RecordedStandardEvent, { name: typeof CART_LINES_UPDATE_EVENT_NAME }>;
 
 /** One recorded `shopify:cart:lines-update` event and its outcome so far. */
 type CartEvent = {
@@ -18,7 +19,7 @@ type CartEvent = {
   hasPromise: boolean;
   outcome: "resolved" | "rejected" | undefined;
   /** What the promise resolved with, when it resolved. */
-  settled: PromiseEvent["result"];
+  settled: Extract<RecordedStandardEvent, { phase: "settled" }> | undefined;
   /** The `cart.lines` of the resolved result. `null` when it had none, or before it resolved. */
   resultLines: ResultLine[] | null;
 };
@@ -110,17 +111,33 @@ function recordedCartEvents(
   events: readonly RecordedStandardEvent[],
   agentStart: number,
 ): CartEvent[] {
-  return promiseEvents(events, CART_LINES_UPDATE_EVENT_NAME, agentStart).map(
-    ({ order, input, outcome, result }) => ({
-      order,
-      action: input.action,
-      lines: input.lines,
-      hasPromise: input.hasPromise,
-      outcome,
-      settled: result,
-      resultLines: result?.lines ?? null,
-    }),
+  const recent = events.filter(
+    (event): event is CartMessage =>
+      event.order >= agentStart && event.name === CART_LINES_UPDATE_EVENT_NAME,
   );
+  const inputs = new Map<string, CartEvent>();
+  for (const event of recent) {
+    if (event.phase !== "input") continue;
+    inputs.set(event.id, {
+      order: event.order,
+      action: event.action,
+      lines: event.lines,
+      hasPromise: event.hasPromise,
+      outcome: undefined,
+      settled: undefined,
+      resultLines: null,
+    });
+  }
+  for (const event of recent) {
+    const input = inputs.get(event.id);
+    if (event.phase === "input" || input === undefined || input.outcome !== undefined) continue;
+    input.outcome = event.phase === "settled" ? "resolved" : "rejected";
+    if (event.phase === "settled") {
+      input.settled = event;
+      input.resultLines = event.lines;
+    }
+  }
+  return [...inputs.values()];
 }
 
 /**
