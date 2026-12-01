@@ -19,7 +19,7 @@ type CartEvent = {
   hasPromise: boolean;
   outcome: "resolved" | "rejected" | undefined;
   /** What the promise resolved with, when it resolved. */
-  settled: Extract<RecordedStandardEvent, { phase: "settled" }> | undefined;
+  settled: Extract<CartMessage, { phase: "settled" }> | undefined;
   /** The `cart.lines` of the resolved result. `null` when it had none, or before it resolved. */
   resultLines: ResultLine[] | null;
 };

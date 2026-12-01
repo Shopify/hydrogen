@@ -74,3 +74,30 @@ Not every Hydrogen storefront serves the manifest today. Seen: `skeleton.hydroge
 ### Done when
 
 The start URLs come from the manifest when it exists, with the standard routes as the fallback.
+
+## Filter result count
+
+### Decision
+
+`filter-collection` checks an upper bound on the result count: `1 <= productsCount <= count`. `productsCount` is the value that the `shopify:collection:update` promise resolves with. `count` is the `count` of the pinned filter value in the Storefront API. We want a stronger check in the end: the exact number of products that match the filter.
+
+### Current behavior
+
+- The `promise` of `shopify:collection:update` resolves with `{ productsCount }`: the number of **loaded** products after the change, not the total. On a storefront with paging, this is at most one page. The React Router template loads 9 products for each page. The other examples load 24.
+- The Storefront API `ProductConnection` has no total count. Only `FilterValue.count` tells how many products of the collection match a filter value.
+- Exact equality (`productsCount === count`) would give a false `fail` for a correct storefront each time that more products match than one page holds.
+- The upper bound catches a filter that was not applied when the unfiltered page loads more products than `count`. It is weak when `count` is equal to or larger than the page size: then a page without the filter can also load `count` products or fewer. [`catalog.ts`](./src/shopify/catalog.ts) decreases this risk: it pins the value with the smallest `count` that removes products from the collection.
+- That `FilterValue.count` equals the number of products that the filtered query returns was seen on a store, but it is not documented. The pin therefore checks each candidate with `products(first: count + 1, filters: [input])` before it uses it.
+- `taxonomyMetafield` filter values are not pinned: Hydrogen sends another filter shape for them than the Storefront API `input` (Shopify/hydrogen#4242).
+- The mock.shop stores have no filters, so the test is `skipped` there.
+
+### Open issues
+
+1. **No total in the event.** Possible approaches:
+   - Standard Events and Hydrogen expose a real total in the result of `shopify:collection:update`. This is a product and contract change. It is not done only for a test.
+   - Pin only values with `count` equal to or less than the page size of the storefront, if the command can know the page size (for example from the Hydrogen manifest). Then the check can be exact.
+   - Compare with the set of products that the page renders or loads.
+
+### Done when
+
+The check asserts the exact number of products that match the pinned filter value.

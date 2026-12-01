@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   collectionUrl,
+  FILTER_CHECK_LIMIT,
   PAGE_LIMIT,
+  pinCollectionFilter,
   pinCollectionProduct,
   pinNonDefaultVariant,
   pinVariant,
@@ -11,6 +13,7 @@ import {
   STOCK_CHECK_LIMIT,
 } from "./catalog.ts";
 import { fakeFetch, type FakeResponse } from "./fake-fetch.ts";
+import { MAX_STRING } from "./standard-events.ts";
 import type { StorefrontLocale } from "./storefront.ts";
 
 // Every test runs the real Hydrogen public client. Only `fetch` is fake.
@@ -734,6 +737,248 @@ describe("pinCollectionProduct", () => {
     await expect(pinCollectionProduct(STOREFRONT_URL, CA_FR, signal)).rejects.toThrow(
       "Invalid response data: collections.nodes.0.products.nodes.0.availableForSale: ",
     );
+  });
+});
+
+type FilterValue = { label: string; count: number; input: string };
+type Filter = { label: string; type: string; values: FilterValue[] };
+
+function filterValue(label: string, count: number, input: unknown = { tag: label }): FilterValue {
+  return { label, count, input: typeof input === "string" ? input : JSON.stringify(input) };
+}
+
+function listFilter(label: string, values: FilterValue[], type = "LIST"): Filter {
+  return { label, type, values };
+}
+
+/** A collection with `products` product IDs and `filters`. */
+function filteredCollection(handle: string, products: number, filters: Filter[]) {
+  return {
+    handle,
+    products: {
+      nodes: Array.from({ length: products }, (_, index) => ({
+        id: `gid://shopify/Product/${index}`,
+      })),
+      filters,
+    },
+  };
+}
+
+/** The answer of the filtered product check: `nodes` products, and a next page or not. */
+function checkAnswer(nodes: number, hasNextPage = false) {
+  return {
+    body: {
+      data: {
+        collection: {
+          products: {
+            pageInfo: { hasNextPage },
+            nodes: Array.from({ length: nodes }, (_, index) => ({
+              id: `gid://shopify/Product/${index}`,
+            })),
+          },
+        },
+      },
+    },
+  };
+}
+
+describe("pinCollectionFilter", () => {
+  it("reads the collection filters, then checks the candidate with a filtered product query, in the discovered context", async () => {
+    const input = { variantOption: { name: "color", value: "Blue" } };
+    const requests = stubFetch([
+      collectionsAnswer([
+        filteredCollection("frontpage", 5, [listFilter("Color", [filterValue("Blue", 2, input)])]),
+      ]),
+      checkAnswer(2),
+    ]);
+
+    await expect(pinCollectionFilter(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "pinned",
+      pinned: {
+        collectionHandle: "frontpage",
+        filterLabel: "Color",
+        valueLabel: "Blue",
+        productFilter: input,
+        count: 2,
+      },
+    });
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request.query).toContain(
+        "@inContext(country: $storefrontCountry, language: $storefrontLanguage)",
+      );
+    }
+    expect(requests[0]?.variables).toEqual({
+      collections: 20,
+      products: 50,
+      storefrontCountry: "CA",
+      storefrontLanguage: "FR",
+    });
+    expect(requests[1]?.query).toContain("products(first: $first, filters: $filters)");
+    expect(requests[1]?.variables).toEqual({
+      handle: "frontpage",
+      first: 3,
+      filters: [input],
+      storefrontCountry: "CA",
+      storefrontLanguage: "FR",
+    });
+  });
+
+  // Each row adds one value with count 1 that is not eligible next to an eligible value with
+  // count 2: the pin is the eligible value.
+  it.each([
+    [
+      "availability",
+      [listFilter("Availability", [filterValue("In stock", 1, { available: true })])],
+    ],
+    [
+      "a BOOLEAN filter",
+      [
+        listFilter(
+          "No tax",
+          [
+            filterValue("Yes", 1, {
+              variantMetafield: { namespace: "f", key: "no_tax", value: "true" },
+            }),
+          ],
+          "BOOLEAN",
+        ),
+      ],
+    ],
+    [
+      "a taxonomy metafield",
+      [
+        listFilter("Fabric", [
+          filterValue("Cotton", 1, {
+            taxonomyMetafield: { namespace: "shopify", key: "fabric", value: "gid://x" },
+          }),
+        ]),
+      ],
+    ],
+    ["an input that is not JSON", [listFilter("Broken", [filterValue("Value", 1, "{")])]],
+    [
+      "a filter string longer than the recorder keeps",
+      [listFilter("Long", [filterValue("Value", 1, { tag: "x".repeat(MAX_STRING + 1) })])],
+    ],
+    ["a count of 0", [listFilter("Empty", [filterValue("None", 0)])]],
+    [
+      "a duplicate value label",
+      [listFilter("Twice", [filterValue("Same", 1), filterValue("Same", 1)])],
+    ],
+    ["an empty value label", [listFilter("Blank", [filterValue(" ", 1)])]],
+    [
+      "a duplicate filter label",
+      [listFilter("Shared", [filterValue("A", 1)]), listFilter("Shared", [filterValue("B", 1)])],
+    ],
+    ["an empty filter label", [listFilter("", [filterValue("A", 1)])]],
+  ])("does not pin %s", async (_case, filters) => {
+    const requests = stubFetch([
+      collectionsAnswer([
+        filteredCollection("frontpage", 5, [
+          ...filters,
+          listFilter("Tag", [filterValue("Sale", 2)]),
+        ]),
+      ]),
+      checkAnswer(2),
+    ]);
+
+    const pin = await pinCollectionFilter(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "pinned" && pin.pinned.valueLabel).toBe("Sale");
+    expect(requests).toHaveLength(2);
+  });
+
+  it("pins the smallest count among all collections, the first in API order for the same count", async () => {
+    stubFetch([
+      collectionsAnswer([
+        filteredCollection("first", 5, [listFilter("Tag", [filterValue("Two", 2)])]),
+        filteredCollection("second", 5, [
+          listFilter("Vendor", [filterValue("One", 1, { productVendor: "One" })]),
+          listFilter("Type", [filterValue("Also one", 1, { productType: "Also one" })]),
+        ]),
+      ]),
+      checkAnswer(1),
+    ]);
+
+    const pin = await pinCollectionFilter(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin).toMatchObject({
+      status: "pinned",
+      pinned: { collectionHandle: "second", valueLabel: "One", count: 1 },
+    });
+  });
+
+  it.each([
+    { case: "fewer products than the count", answer: checkAnswer(1) },
+    { case: "more products than the count", answer: checkAnswer(3) },
+    { case: "a next page", answer: checkAnswer(2, true) },
+    { case: "no collection", answer: { body: { data: { collection: null } } } },
+  ])("checks the next candidate when the check returns $case", async ({ answer }) => {
+    const requests = stubFetch([
+      collectionsAnswer([
+        filteredCollection("frontpage", 5, [
+          listFilter("Tag", [filterValue("First", 2), filterValue("Second", 3)]),
+        ]),
+      ]),
+      answer,
+      checkAnswer(3),
+    ]);
+
+    const pin = await pinCollectionFilter(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "pinned" && pin.pinned.valueLabel).toBe("Second");
+    expect(requests[2]?.variables).toMatchObject({ first: 4, filters: [{ tag: "Second" }] });
+  });
+
+  it("skips after the check limit when no checked value has its count", async () => {
+    const values = Array.from({ length: FILTER_CHECK_LIMIT + 1 }, (_, index) =>
+      filterValue(`Value ${index}`, 1),
+    );
+    const requests = stubFetch([
+      collectionsAnswer([filteredCollection("frontpage", 5, [listFilter("Tag", values)])]),
+      ...values.map(() => checkAnswer(0)),
+    ]);
+
+    await expect(pinCollectionFilter(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "skipped",
+      reason:
+        "No filter value returned exactly its count of products in a filtered product query (5 values checked): the 5-value check limit was reached.",
+    });
+    expect(requests).toHaveLength(1 + FILTER_CHECK_LIMIT);
+  });
+
+  it("skips with the number of searched collections when no value is eligible, with no check", async () => {
+    const requests = stubFetch([
+      collectionsAnswer([
+        // mock.shop collections have no filters.
+        filteredCollection("frontpage", 5, []),
+        // The value matches every product read: it removes none.
+        filteredCollection("all", 5, [listFilter("Tag", [filterValue("Every", 5)])]),
+      ]),
+    ]);
+
+    await expect(pinCollectionFilter(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "skipped",
+      reason:
+        "No collection has a LIST filter value that removes some of its first 50 products and has unique labels (2 collections searched).",
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("throws on GraphQL errors of the check, and checks no other candidate", async () => {
+    const requests = stubFetch([
+      collectionsAnswer([
+        filteredCollection("frontpage", 5, [
+          listFilter("Tag", [filterValue("First", 1), filterValue("Second", 2)]),
+        ]),
+      ]),
+      { body: { data: null, errors: [{ message: "Throttled" }] } },
+    ]);
+
+    await expect(pinCollectionFilter(STOREFRONT_URL, CA_FR, signal)).rejects.toThrow(
+      "GraphQL errors: Throttled",
+    );
+    expect(requests).toHaveLength(2);
   });
 });
 

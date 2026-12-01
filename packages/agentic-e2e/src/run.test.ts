@@ -4,7 +4,11 @@ import type { ModelConfig } from "./agent/model-config.ts";
 import { attachStagehand, type AgentOutcome } from "./agent/stagehand-agent.ts";
 import { createBrowserSession } from "./browser/session.ts";
 import { runTest, type TestDefinition } from "./run.ts";
-import type { PinnedCollectionProduct, PinnedVariant } from "./shopify/catalog.ts";
+import type {
+  PinnedCollectionFilter,
+  PinnedCollectionProduct,
+  PinnedVariant,
+} from "./shopify/catalog.ts";
 import { observeStandardEvents } from "./shopify/standard-events.ts";
 import type { StorefrontContext } from "./shopify/storefront.ts";
 import {
@@ -13,11 +17,13 @@ import {
   addOnly,
   calls,
   cartChanges,
+  collectionUpdateOnly,
   currentLog,
   fakeAgentRun,
   newLog,
   nothing,
   recordAdd,
+  recordCollectionUpdateOutcome,
   recordOutcome,
   recordView,
   resetFakeAgentRun,
@@ -757,4 +763,68 @@ describe("runTest with browse-from-collection", () => {
       expect(calls).not.toContain("stop");
     },
   );
+});
+
+describe("runTest with filter-collection", () => {
+  const FILTER = { variantOption: { name: "color", value: "Blue" } };
+  const FILTER_PINNED: PinnedCollectionFilter = {
+    collectionHandle: "shoes",
+    filterLabel: "Color",
+    valueLabel: "Blue",
+    productFilter: FILTER,
+    count: 3,
+  };
+  /** The pass reason of a filter-collection run whose update resolved with 2 loaded products. */
+  const FILTER_PASS_REASON =
+    "The first collection update had only the pinned filter value and no sort key. Its promise resolved with 2 loaded products, from 1 to 3, the count of the filter value. This is an upper bound, not an exact count.";
+
+  it("opens the collection page, stops at the first collection update, waits for its outcome, and passes", async () => {
+    const { session, agent } = fakeAgentRun({
+      scripts: [collectionUpdateOnly(FILTER_PINNED.collectionHandle, FILTER)],
+      onWait: () => recordCollectionUpdateOutcome(2),
+    });
+    const pin = pinOf(FILTER_PINNED);
+    const interrupt = new AbortController().signal;
+
+    await expect(
+      run(
+        { ...testDefinition("filter-collection"), pin },
+        { test: "filter-collection", interrupt },
+      ),
+    ).resolves.toEqual({
+      status: "pass",
+      reason: FILTER_PASS_REASON,
+      context: CONTEXT,
+      pinned: FILTER_PINNED,
+      agent: { completed: false, reason: "Stopped by the command after the collection update." },
+    });
+    expect(calls).toEqual([
+      "context",
+      "pin",
+      "observe",
+      "attach",
+      "goto",
+      "ready",
+      "run",
+      "collection update",
+      "stop",
+      "detach",
+      "wait",
+      "update settled",
+      "detach",
+      "close",
+    ]);
+    expect(pin).toHaveBeenCalledWith(STOREFRONT_URL, CONTEXT, interrupt);
+    expect(session.page.goto).toHaveBeenCalledWith(
+      "https://shop.example/collections/shoes",
+      expect.anything(),
+    );
+    expect(agent.run.mock.calls[0]?.[0].task).toContain(
+      'Apply the value "Blue" of the filter "Color"',
+    );
+    expect(waits).toEqual([{ ms: 5_000, signal: interrupt }]);
+    expect(progress).toContain(
+      'Pinned filter value "Blue" of "Color" (count 3) in collection shoes for filter-collection',
+    );
+  });
 });

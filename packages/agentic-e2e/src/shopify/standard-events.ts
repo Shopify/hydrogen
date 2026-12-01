@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const CART_LINES_UPDATE_EVENT_NAME = "shopify:cart:lines-update";
 export const COLLECTION_VIEW_EVENT_NAME = "shopify:collection:view";
+export const COLLECTION_UPDATE_EVENT_NAME = "shopify:collection:update";
 export const PRODUCT_VIEW_EVENT_NAME = "shopify:product:view";
 const STANDARD_EVENT_BINDING = "__agenticE2eStandardEvent";
 export const MAX_ARRAY_ITEMS = 50;
@@ -42,6 +43,17 @@ export type ScriptLimits = {
  * have no promise. For each it sends one message: `collection.handle`, or `product.handle` and a
  * bounded copy of `context`. A handle is never cut: it is sent whole, or as `null` when it is
  * longer than `maxHandle`.
+ *
+ * It also listens, the same way, for `shopify:collection:update`. For each event it sends one
+ * `input` message with `collection.handle` (never cut, as above), `collection.productsCount`,
+ * a bounded copy of `productFilters` (`null` when it is not an array), whether a `sortKey` is
+ * present, and whether `event.promise` is thenable. When it is, it sends one `settled` message
+ * with the `productsCount` of the resolved value, or one `failed` message with the `name` of the
+ * rejection reason (for example `AbortError`). The `input` and its outcome have the same
+ * correlation `id`, as for the cart event. In the copy of each filter, a string is never cut: it
+ * is sent whole, or as `null` when it is longer than `maxString`, because the verdict compares
+ * whole filters. A filter, and an object in it, is a plain object of at most `maxArrayItems`
+ * keys; other values (arrays, deeper objects, keys longer than `maxString`) are sent as `null`.
  */
 export function recordStandardEvents({
   binding,
@@ -55,6 +67,8 @@ export function recordStandardEvents({
   const stringify = JSON.stringify;
   const toPromise = Promise.resolve.bind(Promise);
   const isArray = Array.isArray;
+  const objectEntries = Object.entries;
+  const fromEntries = Object.fromEntries;
   const prefix = Math.random().toString(36).slice(2, 10);
   let counter = 0;
   const post = (message: Record<string, unknown>): void => {
@@ -136,6 +150,64 @@ export function recordStandardEvents({
       () => post({ name: event.type, phase: "failed", id }),
     );
   };
+  // A whole string or `null`, never cut: a cut filter value can equal another value.
+  const filterScalar = (value: unknown): string | number | boolean | null => {
+    if (typeof value === "string") return value.length <= maxString ? value : null;
+    if (typeof value === "boolean") return value;
+    return number(value);
+  };
+  const plainObject = (
+    value: unknown,
+    copyValue: (item: unknown) => unknown,
+  ): Record<string, unknown> | null => {
+    if (typeof value !== "object" || value === null || isArray(value)) return null;
+    const entries = objectEntries(value).slice(0, maxArrayItems);
+    if (entries.some(([key]) => key.length > maxString)) return null;
+    return fromEntries(entries.map(([key, item]) => [key, copyValue(item)]));
+  };
+  // A filter is an object whose values are scalars or objects of scalars, such as
+  // `{ variantOption: { name, value } }`.
+  const productFilter = (value: unknown): Record<string, unknown> | null =>
+    plainObject(value, (item) =>
+      typeof item === "object" && item !== null
+        ? plainObject(item, filterScalar)
+        : filterScalar(item),
+    );
+  const recordCollectionUpdate = (event: Event): void => {
+    const id = `${prefix}-${++counter}`;
+    const collection = field(event, "collection");
+    const filters = field(event, "productFilters");
+    const promise = field(event, "promise");
+    const thenable = typeof field(promise, "then") === "function";
+    post({
+      name: event.type,
+      phase: "input",
+      id,
+      handle: handle(field(collection, "handle")),
+      productsCount: number(field(collection, "productsCount")),
+      productFilters: isArray(filters) ? filters.slice(0, maxArrayItems).map(productFilter) : null,
+      hasSortKey: field(event, "sortKey") !== undefined,
+      hasPromise: thenable,
+    });
+    if (!thenable) return;
+    toPromise(promise).then(
+      (result) => {
+        try {
+          const productsCount = number(field(result, "productsCount"));
+          post({ name: event.type, phase: "settled", id, productsCount });
+        } catch {
+          // Never throw into the page.
+        }
+      },
+      (reason) => {
+        try {
+          post({ name: event.type, phase: "failed", id, error: text(field(reason, "name")) });
+        } catch {
+          // Never throw into the page.
+        }
+      },
+    );
+  };
   const recordCollectionView = (event: Event): void => {
     post({ name: event.type, handle: handle(field(field(event, "collection"), "handle")) });
   };
@@ -162,6 +234,7 @@ export function recordStandardEvents({
   };
   listen("shopify:cart:lines-update", recordCartLinesUpdate);
   listen("shopify:collection:view", recordCollectionView);
+  listen("shopify:collection:update", recordCollectionUpdate);
   listen("shopify:product:view", recordProductView);
 }
 
@@ -195,16 +268,45 @@ const cartMessageSchema = z.discriminatedUnion("phase", [
   }),
   z.object({ name, phase: z.literal("failed"), id }),
 ]);
+const updateName = z.literal(COLLECTION_UPDATE_EVENT_NAME);
+const filterKey = z.string().max(MAX_STRING);
+const filterScalar = z.union([z.string().max(MAX_STRING), z.number(), z.boolean(), z.null()]);
+const filterObject = <T extends z.ZodType>(value: T) =>
+  z
+    .record(filterKey, value)
+    .refine((object) => Object.keys(object).length <= MAX_ARRAY_ITEMS)
+    .nullable();
+const productFilter = filterObject(z.union([filterScalar, filterObject(filterScalar)]));
+const collectionUpdateMessageSchema = z.discriminatedUnion("phase", [
+  z.object({
+    name: updateName,
+    phase: z.literal("input"),
+    id,
+    handle,
+    productsCount: z.number().nullable(),
+    productFilters: z.array(productFilter).max(MAX_ARRAY_ITEMS).nullable(),
+    hasSortKey: z.boolean(),
+    hasPromise: z.boolean(),
+  }),
+  z.object({
+    name: updateName,
+    phase: z.literal("settled"),
+    id,
+    productsCount: z.number().nullable(),
+  }),
+  z.object({ name: updateName, phase: z.literal("failed"), id, error: text }),
+]);
 const messageSchema = z.discriminatedUnion("name", [
   cartMessageSchema,
+  collectionUpdateMessageSchema,
   z.object({ name: z.literal(COLLECTION_VIEW_EVENT_NAME), handle }),
   // `context` is any bounded string, also one that the Standard Events contract does not list.
   z.object({ name: z.literal(PRODUCT_VIEW_EVENT_NAME), context: text, handle }),
 ]);
 
 /**
- * One recorded message: a cart message (`shopify:cart:lines-update`, with a `phase`), or a
- * collection or product view. `order` is its receive order in Node, from 0, shared by every kind.
+ * One recorded message: a cart message (`shopify:cart:lines-update`, with a `phase`), a collection
+ * update message (`shopify:collection:update`, with a `phase`), or a collection or product view. `order` is its receive order in Node, from 0, shared by every kind.
  * A line `id` can hold the cart token: keep it in memory only, never in a result, a reason, or a
  * progress line.
  */
@@ -227,8 +329,8 @@ export function parseStandardEventMessage(
 }
 
 /**
- * The in-memory list of recorded Standard Event messages from the main page (cart messages and
- * collection and product views), in receive order.
+ * The in-memory list of recorded Standard Event messages from the main page (cart messages,
+ * collection update messages, and collection and product views), in receive order.
  */
 export class StandardEventLog {
   readonly events: RecordedStandardEvent[] = [];
