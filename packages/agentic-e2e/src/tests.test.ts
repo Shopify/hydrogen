@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildAddToCartObjective,
+  buildBrowseObjective,
+  buildChangeQuantityAndRemoveObjective,
+} from "./agent/objective.ts";
+import {
   pinCollectionProduct,
   pinNonDefaultVariant,
   pinVariant,
@@ -8,7 +13,6 @@ import {
   type PinnedCollectionProduct,
   type PinnedVariant,
 } from "./shopify/catalog.ts";
-import type { StorefrontContext } from "./shopify/storefront.ts";
 import {
   add,
   change,
@@ -20,13 +24,6 @@ import {
 } from "./test-fixtures/standard-event-messages.ts";
 import { TEST_NAMES, testDefinition, type TestName } from "./tests.ts";
 
-const CONTEXT: StorefrontContext = {
-  country: "CA",
-  language: "FR",
-  languageName: "Français",
-  countryName: "Canada",
-  currency: "CAD",
-};
 const PINNED: PinnedVariant = {
   productHandle: "board",
   productTitle: "Board",
@@ -52,8 +49,10 @@ const WIRING: Record<
     pinned: PinnedVariant | PinnedCollectionProduct;
     pinnedLine: string;
     startUrl: string;
-    task: string;
+    task: unknown;
     stopReason: string;
+    /** The index of the event that must make the test stop. */
+    stopAt: number;
     messages: Message[];
     pass: string;
   }
@@ -63,8 +62,9 @@ const WIRING: Record<
     pinned: PINNED,
     pinnedLine: `Pinned variant ${PINNED.variantId} of board`,
     startUrl: "https://shop.example/products/board",
-    task: "Add exactly 1 unit of that variant to the cart.",
+    task: buildAddToCartObjective,
     stopReason: "Stopped by the command after the add event.",
+    stopAt: 0,
     messages: ADDED,
     pass: ADD_PASS,
   },
@@ -73,9 +73,9 @@ const WIRING: Record<
     pinned: PINNED,
     pinnedLine: `Pinned variant ${PINNED.variantId} of board`,
     startUrl: "https://shop.example/products/board",
-    // The same add task as add-to-cart, with the pinned variant's options.
-    task: `Select the variant with these options (JSON data): ${JSON.stringify(PINNED.selectedOptions)}.`,
+    task: buildAddToCartObjective,
     stopReason: "Stopped by the command after the add event.",
+    stopAt: 0,
     messages: ADDED,
     pass: ADD_PASS,
   },
@@ -84,8 +84,9 @@ const WIRING: Record<
     pinned: PINNED,
     pinnedLine: `Pinned variant ${PINNED.variantId} of board`,
     startUrl: "https://shop.example/products/board",
-    task: "Then remove the item with the cart's remove control, not by decreasing the quantity.",
+    task: buildChangeQuantityAndRemoveObjective,
     stopReason: "Stopped by the command after the cart changes.",
+    stopAt: 7,
     messages: [
       add("a"),
       settled("a", 0, { lines: [{ id: LINE, quantity: 1 }] }),
@@ -103,8 +104,9 @@ const WIRING: Record<
     pinned: BROWSE_PINNED,
     pinnedLine: "Pinned product lamp in collection frontpage",
     startUrl: "https://shop.example/collections/frontpage",
-    task: 'Open the product page of the product titled "Lamp" by using a link or card on this page.',
+    task: buildBrowseObjective,
     stopReason: "Stopped by the command after the product page opened.",
+    stopAt: 1,
     messages: [collectionView("frontpage"), productView("page", "lamp")],
     pass: "The collection page dispatched shopify:collection:view for the pinned collection, and then the pinned product's page dispatched shopify:product:view.",
   },
@@ -123,9 +125,10 @@ describe("testDefinition", () => {
       expect(definition.startUrl(new URL("https://shop.example/?x=1"), row.pinned).href).toBe(
         row.startUrl,
       );
-      expect(definition.task({ pinned: row.pinned, context: CONTEXT })).toContain(row.task);
+      expect(definition.task).toBe(row.task);
       expect(definition.stopReason).toBe(row.stopReason);
-      expect(definition.stopWhen(events, 0)).toBe(true);
+      expect(definition.stopWhen(events.slice(0, row.stopAt), 0)).toBe(false);
+      expect(definition.stopWhen(events.slice(0, row.stopAt + 1), 0)).toBe(true);
       await expect(
         definition.verify(
           { events, agentStart: 0, agentCompleted: false, waitForOutcomes: async () => undefined },
