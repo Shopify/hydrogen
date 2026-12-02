@@ -3,6 +3,8 @@ import {
   COLLECTION_UPDATE_EVENT_NAME,
   COLLECTION_VIEW_EVENT_NAME,
   PRODUCT_VIEW_EVENT_NAME,
+  promiseEvents,
+  type PromiseEvent,
   type RecordedStandardEvent,
 } from "../shopify/standard-events.ts";
 import { EVENT_OUTCOME_WAIT_MS, fail, noEvent, type Verdict, type VerifyInput } from "./verdict.ts";
@@ -83,12 +85,8 @@ export function verifyBrowseFromCollection({
   };
 }
 
-/** A recorded `shopify:collection:update` message, of any phase. */
-type CollectionUpdateMessage = Extract<
-  RecordedStandardEvent,
-  { name: typeof COLLECTION_UPDATE_EVENT_NAME }
->;
-type CollectionUpdate = Extract<CollectionUpdateMessage, { phase: "input" }>;
+/** One recorded `shopify:collection:update` event and its outcome so far. */
+type CollectionUpdate = PromiseEvent<typeof COLLECTION_UPDATE_EVENT_NAME>;
 
 type VerifyFilterInput = VerifyInput & {
   /** The pinned collection. */
@@ -99,17 +97,16 @@ type VerifyFilterInput = VerifyInput & {
   count: number;
 };
 
-/** The first `shopify:collection:update` input at or after `agentStart`, or `undefined`. */
+/**
+ * The first `shopify:collection:update` event at or after `agentStart`, with its outcome so far, or
+ * `undefined`.
+ */
 export function firstCollectionUpdate(
   events: readonly RecordedStandardEvent[],
   agentStart: number,
 ): CollectionUpdate | undefined {
-  return events.find(
-    (event): event is CollectionUpdate =>
-      event.order >= agentStart &&
-      event.name === COLLECTION_UPDATE_EVENT_NAME &&
-      event.phase === "input",
-  );
+  const [first] = promiseEvents(events, COLLECTION_UPDATE_EVENT_NAME, agentStart);
+  return first;
 }
 
 /**
@@ -150,14 +147,9 @@ export async function verifyFilterCollection({
   }
   const problem = updateProblem(update, collectionHandle, productFilter);
   if (problem !== undefined) return fail(problem);
-  const outcome = (): CollectionUpdateMessage | undefined =>
-    events.find(
-      (event): event is CollectionUpdateMessage =>
-        event.name === COLLECTION_UPDATE_EVENT_NAME &&
-        event.phase !== "input" &&
-        event.id === update.id,
-    );
-  await waitForOutcomes(() => outcome() !== undefined);
+  // The same first update, with its outcome so far: the list only grows.
+  const outcome = (): CollectionUpdate | undefined => firstCollectionUpdate(events, agentStart);
+  await waitForOutcomes(() => outcome()?.outcome !== undefined);
   return outcomeVerdict(outcome(), count);
 }
 
@@ -167,30 +159,32 @@ function updateProblem(
   collectionHandle: string,
   productFilter: ProductFilter,
 ): string | undefined {
-  if (update.handle !== collectionHandle) {
+  const { input } = update;
+  if (input.handle !== collectionHandle) {
     return "The first collection update is not for the pinned collection.";
   }
-  const [only, ...others] = update.productFilters ?? [];
+  const [only, ...others] = input.productFilters ?? [];
   if (only === undefined || others.length > 0 || !sameJson(only, productFilter)) {
     return "The product filters of the first collection update are not exactly the pinned filter value.";
   }
-  if (update.hasSortKey) return "The first collection update has a sort key.";
-  if (!update.hasPromise) {
+  if (input.hasSortKey) return "The first collection update has a sort key.";
+  if (!input.hasPromise) {
     return "The first collection update had no promise, so its outcome is unknown.";
   }
   return undefined;
 }
 
 /** Rules 6 to 9 of {@link verifyFilterCollection}, from the outcome of the first update. */
-function outcomeVerdict(result: CollectionUpdateMessage | undefined, count: number): Verdict {
-  if (result?.phase === "failed") {
-    const name = result.error === null ? "" : ` with ${result.error}`;
+function outcomeVerdict(update: CollectionUpdate | undefined, count: number): Verdict {
+  if (update?.rejection !== undefined) {
+    const { error } = update.rejection;
+    const name = error === null ? "" : ` with ${error}`;
     return fail(`The first collection update promise was rejected${name}.`);
   }
-  if (result?.phase !== "settled") {
+  if (update?.result === undefined) {
     return fail(`The first collection update had no outcome within ${EVENT_OUTCOME_WAIT_MS} ms.`);
   }
-  const loaded = result.productsCount;
+  const loaded = update.result.productsCount;
   if (loaded === null || !Number.isInteger(loaded) || loaded < 1 || loaded > count) {
     return fail(
       `The first collection update promise resolved with ${loaded ?? "no"} loaded products. Expected from 1 to ${count}, the count of the filter value.`,
