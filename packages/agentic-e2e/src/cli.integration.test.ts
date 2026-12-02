@@ -1488,27 +1488,50 @@ function onApiRequest(request: IncomingMessage, response: ServerResponse) {
       response.writeHead(catalog.status, { "content-type": "text/plain" }).end("down");
       return;
     }
-    const data = body.query.includes("localization")
-      ? {
-          localization: {
-            language: { isoCode: "FR", endonymName: "Français" },
-            country: { isoCode: "CA", name: "Canada", currency: { isoCode: "CAD" } },
-          },
-        }
-      : body.query.includes("cartCreate")
-        ? stockCheckAnswer(body.variables)
-        : body.query.includes("collections(")
-          ? { collections: { nodes: collections } }
-          : body.query.includes("collection(handle")
-            ? filterCheckAnswer(body.variables)
-            : {
-                products: {
-                  pageInfo: { hasNextPage: false, endCursor: null },
-                  nodes: catalog.products,
-                },
-              };
+    const operation = operationName(body.query);
+    const data = apiAnswer(operation, body.variables, catalog.products);
+    if (data === undefined) {
+      response
+        .writeHead(500, { "content-type": "text/plain" })
+        .end(`Unknown operation ${operation}`);
+      return;
+    }
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data }));
   });
+}
+
+/** The name of the operation in a GraphQL document, such as `AgenticE2ECatalog`. */
+function operationName(query: string): string | undefined {
+  return /^(?:query|mutation) (\w+)/.exec(query)?.[1];
+}
+
+/** The `data` of the fake Storefront API for the operation `operation`, or `undefined`. */
+function apiAnswer(
+  operation: string | undefined,
+  variables: Record<string, unknown>,
+  products: unknown[],
+): unknown {
+  switch (operation) {
+    case "AgenticE2ELocalization":
+      return {
+        localization: {
+          language: { isoCode: "FR", endonymName: "Français" },
+          country: { isoCode: "CA", name: "Canada", currency: { isoCode: "CAD" } },
+        },
+      };
+    case "AgenticE2EStockCheck":
+      return stockCheckAnswer(variables);
+    case "AgenticE2ECollectionProduct":
+    case "AgenticE2ECollectionFilters":
+      return { collections: { nodes: collections } };
+    case "AgenticE2ECollectionFilterCheck":
+      return filterCheckAnswer(variables);
+    case "AgenticE2ECatalog":
+    case "AgenticE2EVariantChoice":
+      return { products: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: products } };
+    default:
+      return undefined;
+  }
 }
 
 /**
