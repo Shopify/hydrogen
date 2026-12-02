@@ -2,6 +2,7 @@ import {
   buildBrowseObjective,
   buildChangeQuantityAndRemoveObjective,
   buildAddToCartObjective,
+  buildHandOffToCheckoutObjective,
 } from "./agent/objective.ts";
 import type { TestDefinition } from "./run.ts";
 import {
@@ -20,12 +21,14 @@ import {
   verifyAdd,
   verifyCartLineChanges,
 } from "./verdict/cart.ts";
+import { verifyHandOffToCheckout } from "./verdict/checkout.ts";
 
 export const TEST_NAMES = [
   "add-to-cart",
   "choose-a-variant",
   "change-quantity-and-remove",
   "browse-from-collection",
+  "hand-off-to-checkout",
 ] as const;
 export type TestName = (typeof TEST_NAMES)[number];
 
@@ -102,6 +105,23 @@ const TESTS = {
         collectionHandle: pinned.collectionHandle,
         productHandle: pinned.productHandle,
       }),
+  }),
+  "hand-off-to-checkout": defineTest({
+    help: [
+      "Pins the API default variant, selectedOrFirstAvailableVariant.",
+      "The agent adds 1 unit and clicks the store's Checkout button.",
+      "Passes when the browser navigates to /checkouts/cn/<token>",
+      "and the Storefront API cart of that token holds the variant.",
+      "The Shop Pay button is not tested.",
+    ].join(" "),
+    pin: pinVariant,
+    pinnedLine: variantLine,
+    startUrl: productPage,
+    task: buildHandOffToCheckoutObjective,
+    stopReason: "Stopped by the command after the browser navigated to checkout.",
+    stopWhen: (_events, _agentStart, checkout) => checkout !== undefined,
+    verify: async (input, pinned) =>
+      verifyHandOffToCheckout({ ...input, variantId: pinned.variantId }),
   }),
 } satisfies Record<TestName, unknown>;
 

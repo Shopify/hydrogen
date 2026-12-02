@@ -3,7 +3,13 @@ import {
   MAX_ARRAY_ITEMS,
   type RecordedStandardEvent,
 } from "../shopify/standard-events.ts";
-import { EVENT_OUTCOME_WAIT_MS, fail, noEvent, type Verdict, type VerifyInput } from "./verdict.ts";
+import {
+  EVENT_OUTCOME_WAIT_MS,
+  fail,
+  noEvent,
+  type Verdict,
+  type VerifyEventsInput,
+} from "./verdict.ts";
 
 type ResultLine = { id: string | null; quantity: number | null };
 
@@ -34,7 +40,7 @@ const NO_ADD = "No add Standard Event was recorded by the time Stagehand was dis
 
 /** Warning code prefixes for stock and availability problems of a line. */
 const BLOCKING_WARNING_PREFIXES = ["MERCHANDISE_", "PRODUCT_"];
-type VerifyCartEventsInput = VerifyInput & {
+type VerifyCartEventsInput = VerifyEventsInput & {
   /** The pinned variant. */
   variantId: string;
 };
