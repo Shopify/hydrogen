@@ -4,18 +4,23 @@ import {
   buildAddToCartObjective,
   buildBrowseObjective,
   buildChangeQuantityAndRemoveObjective,
+  buildFilterCollectionObjective,
 } from "./agent/objective.ts";
 import {
+  pinCollectionFilter,
   pinCollectionProduct,
   pinNonDefaultVariant,
   pinVariant,
   pinVariantWithTwoUnits,
+  type PinnedCollectionFilter,
   type PinnedCollectionProduct,
   type PinnedVariant,
 } from "./shopify/catalog.ts";
 import {
   add,
   change,
+  collectionUpdate,
+  collectionUpdateSettled,
   collectionView,
   log,
   productView,
@@ -35,6 +40,14 @@ const BROWSE_PINNED: PinnedCollectionProduct = {
   productHandle: "lamp",
   productTitle: "Lamp",
 };
+const FILTER = { variantOption: { name: "color", value: "Blue" } };
+const FILTER_PINNED: PinnedCollectionFilter = {
+  collectionHandle: "shoes",
+  filterLabel: "Color",
+  valueLabel: "Blue",
+  productFilter: FILTER,
+  count: 3,
+};
 const LINE = "gid://shopify/CartLine/1?cart=secret-cart-token";
 const ADD_PASS =
   "One add event held exactly 1 unit of the pinned variant and resolved with a cart, without cart user errors or stock or availability warnings.";
@@ -46,7 +59,7 @@ const WIRING: Record<
   TestName,
   {
     pin: unknown;
-    pinned: PinnedVariant | PinnedCollectionProduct;
+    pinned: PinnedVariant | PinnedCollectionProduct | PinnedCollectionFilter;
     pinnedLine: string;
     startUrl: string;
     task: unknown;
@@ -109,6 +122,17 @@ const WIRING: Record<
     stopAt: 1,
     messages: [collectionView("frontpage"), productView("page", "lamp")],
     pass: "The collection page dispatched shopify:collection:view for the pinned collection, and then the pinned product's page dispatched shopify:product:view.",
+  },
+  "filter-collection": {
+    pin: pinCollectionFilter,
+    pinned: FILTER_PINNED,
+    pinnedLine: 'Pinned filter value "Blue" of "Color" (count 3) in collection shoes',
+    startUrl: "https://shop.example/collections/shoes",
+    task: buildFilterCollectionObjective,
+    stopReason: "Stopped by the command after the collection update.",
+    stopAt: 0,
+    messages: [collectionUpdate("u", "shoes", [FILTER]), collectionUpdateSettled("u", 2)],
+    pass: "The first collection update had only the pinned filter value and no sort key. Its promise resolved with 2 loaded products, from 1 to 3, the count of the filter value. This is an upper bound, not an exact count.",
   },
 };
 

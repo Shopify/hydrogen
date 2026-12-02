@@ -13,12 +13,15 @@ import { observeStandardEvents, StandardEventLog } from "../shopify/standard-eve
 import {
   add,
   change,
+  collectionUpdate,
+  collectionUpdateSettled,
   collectionView,
   failed,
   productView,
   settled,
   VARIANT,
   type Message,
+  type RecordedFilter,
 } from "./standard-event-messages.ts";
 
 /** A Hydrogen-shaped cart line ID: it holds the cart token. */
@@ -164,6 +167,38 @@ export function views(...list: View[]): Script {
   return () => {
     for (const view of list) recordView(view);
   };
+}
+
+/**
+ * Records one collection update of `handle` with only `productFilter`, then its promise resolved
+ * with `productsCount` loaded products.
+ */
+export function collectionUpdateAndSettle(
+  handle: string,
+  productFilter: RecordedFilter,
+  productsCount: number,
+): Script {
+  return () => {
+    recordCollectionUpdate(handle, productFilter);
+    recordCollectionUpdateOutcome(productsCount);
+  };
+}
+
+/** Records only one collection update of `handle` with `productFilter`: no outcome. */
+export function collectionUpdateOnly(handle: string, productFilter: RecordedFilter): Script {
+  return () => recordCollectionUpdate(handle, productFilter);
+}
+
+/** Records one collection update input of `handle` with only `productFilter`, as the page would. */
+export function recordCollectionUpdate(handle: string, productFilter: RecordedFilter): void {
+  calls.push("collection update");
+  receive(collectionUpdate("u-1", handle, [productFilter]));
+}
+
+/** Records that the collection update promise resolved with `productsCount` loaded products. */
+export function recordCollectionUpdateOutcome(productsCount: number): void {
+  calls.push("update settled");
+  receive(collectionUpdateSettled("u-1", productsCount));
 }
 
 /** Records one collection or product view in the current log, as the page would. */

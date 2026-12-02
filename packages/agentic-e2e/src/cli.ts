@@ -40,8 +40,9 @@ ends. The cart tests pin one eligible variant, open its product page, and ask th
 exactly 1 unit of that variant to the cart (and, in change-quantity-and-remove, to change its
 quantity and remove it). They check the cart events and do not read the cart.
 browse-from-collection pins a collection and a product in it, opens the collection page, and asks
-the agent to open that product's page. Each test is one agent run (one paid model run), so a run
-without --test makes ${TEST_NAMES.length} agent runs.
+the agent to open that product's page. filter-collection pins a filter value of a collection,
+opens the collection page, and asks the agent to apply that filter value. Each test is one agent
+run (one paid model run), so a run without --test makes ${TEST_NAMES.length} agent runs.
 Requires SHOPIFY_PROXY_KEY.
 
 Output: one table line for each test, with the status, the test name, and the reason when the

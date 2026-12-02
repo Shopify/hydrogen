@@ -2,10 +2,12 @@ import {
   buildBrowseObjective,
   buildChangeQuantityAndRemoveObjective,
   buildAddToCartObjective,
+  buildFilterCollectionObjective,
 } from "./agent/objective.ts";
 import type { TestDefinition } from "./run.ts";
 import {
   collectionUrl,
+  pinCollectionFilter,
   pinCollectionProduct,
   pinNonDefaultVariant,
   pinVariant,
@@ -13,7 +15,12 @@ import {
   productUrl,
   type PinnedVariant,
 } from "./shopify/catalog.ts";
-import { firstProductPageView, verifyBrowseFromCollection } from "./verdict/browse.ts";
+import {
+  firstCollectionUpdate,
+  firstProductPageView,
+  verifyBrowseFromCollection,
+  verifyFilterCollection,
+} from "./verdict/browse.ts";
 import {
   addRecorded,
   cartLineChangesDecided,
@@ -26,6 +33,7 @@ export const TEST_NAMES = [
   "choose-a-variant",
   "change-quantity-and-remove",
   "browse-from-collection",
+  "filter-collection",
 ] as const;
 export type TestName = (typeof TEST_NAMES)[number];
 
@@ -101,6 +109,31 @@ const TESTS = {
         ...input,
         collectionHandle: pinned.collectionHandle,
         productHandle: pinned.productHandle,
+      }),
+  }),
+  "filter-collection": defineTest({
+    help: [
+      "Pins, among the first 20 collections, a LIST filter value with unique labels",
+      "whose count is from 1 to less than the number of the collection's first 50 products",
+      "(smallest count first, checked with a filtered product query).",
+      "Opens /collections/<handle>. The agent applies that one filter value with the page's own controls.",
+      "Passes when the first shopify:collection:update is for the collection,",
+      "has only that filter and no sort key, and its promise resolves with from 1 to count loaded products",
+      "(an upper bound, not an exact count).",
+    ].join(" "),
+    pin: pinCollectionFilter,
+    pinnedLine: (pinned) =>
+      `Pinned filter value ${JSON.stringify(pinned.valueLabel)} of ${JSON.stringify(pinned.filterLabel)} (count ${pinned.count}) in collection ${pinned.collectionHandle}`,
+    startUrl: (storefrontUrl, pinned) => collectionUrl(storefrontUrl, pinned.collectionHandle),
+    task: buildFilterCollectionObjective,
+    stopReason: "Stopped by the command after the collection update.",
+    stopWhen: (events, agentStart) => firstCollectionUpdate(events, agentStart) !== undefined,
+    verify: async (input, pinned) =>
+      verifyFilterCollection({
+        ...input,
+        collectionHandle: pinned.collectionHandle,
+        productFilter: pinned.productFilter,
+        count: pinned.count,
       }),
   }),
 } satisfies Record<TestName, unknown>;

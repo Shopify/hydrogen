@@ -1,6 +1,7 @@
 // Test only. Builds Standard Event messages in the shape that the page script sends.
 import {
   CART_LINES_UPDATE_EVENT_NAME,
+  COLLECTION_UPDATE_EVENT_NAME,
   COLLECTION_VIEW_EVENT_NAME,
   PRODUCT_VIEW_EVENT_NAME,
   type RecordedStandardEvent,
@@ -12,7 +13,10 @@ export type Message = RecordedStandardEvent extends infer T
     ? Omit<T, "order">
     : never
   : never;
-type Settled = Extract<Message, { phase: "settled" }>;
+type Settled = Extract<Message, { name: typeof CART_LINES_UPDATE_EVENT_NAME; phase: "settled" }>;
+type UpdateInput = Extract<Message, { name: typeof COLLECTION_UPDATE_EVENT_NAME; phase: "input" }>;
+/** One product filter as the page script copies it. */
+export type RecordedFilter = NonNullable<NonNullable<UpdateInput["productFilters"]>[number]>;
 type Line = { id?: string | null; merchandiseId: string | null; quantity: number | null };
 
 /** The variant that the cart messages add by default. */
@@ -75,6 +79,39 @@ export function collectionView(handle: string | null): Message {
 
 export function productView(context: string | null, handle: string | null): Message {
   return { name: PRODUCT_VIEW_EVENT_NAME, context, handle };
+}
+
+/**
+ * A collection update input of `handle` with `productFilters`, 9 products, no sort key, and a
+ * promise, unless `fields` says otherwise.
+ */
+export function collectionUpdate(
+  id: string,
+  handle: string | null,
+  productFilters: UpdateInput["productFilters"],
+  fields: Partial<Pick<UpdateInput, "productsCount" | "hasSortKey" | "hasPromise">> = {},
+): Message {
+  return {
+    name: COLLECTION_UPDATE_EVENT_NAME,
+    phase: "input",
+    id,
+    handle,
+    productsCount: 9,
+    productFilters,
+    hasSortKey: false,
+    hasPromise: true,
+    ...fields,
+  };
+}
+
+/** A collection update promise that resolved with `productsCount` loaded products. */
+export function collectionUpdateSettled(id: string, productsCount: number | null): Message {
+  return { name: COLLECTION_UPDATE_EVENT_NAME, phase: "settled", id, productsCount };
+}
+
+/** A collection update promise that was rejected with an error named `error`. */
+export function collectionUpdateFailed(id: string, error: string | null): Message {
+  return { name: COLLECTION_UPDATE_EVENT_NAME, phase: "failed", id, error };
 }
 
 /** A live event list, in receive order. */

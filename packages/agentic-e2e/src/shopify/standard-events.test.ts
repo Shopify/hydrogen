@@ -4,6 +4,7 @@ import { verifyBrowseFromCollection } from "../verdict/browse.ts";
 import {
   CART_LINES_UPDATE_EVENT_NAME,
   StandardEventLog,
+  COLLECTION_UPDATE_EVENT_NAME,
   COLLECTION_VIEW_EVENT_NAME,
   MAX_HANDLE_LENGTH,
   MAX_ARRAY_ITEMS,
@@ -69,6 +70,40 @@ describe("parseStandardEventMessage for view messages", () => {
     ["a numeric product context", { ...productView, context: 1 }],
     ["an unknown view event name", { ...collectionView, name: "shopify:page:view" }],
   ])("drops a view message with %s", (_case, message) => {
+    expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeUndefined();
+  });
+});
+
+const update = {
+  name: COLLECTION_UPDATE_EVENT_NAME,
+  phase: "input",
+  id: "abc-1",
+  handle: "frontpage",
+  productsCount: 9,
+  productFilters: [{ variantOption: { name: "color", value: "Blue" } }],
+  hasSortKey: false,
+  hasPromise: true,
+};
+
+describe("parseStandardEventMessage for collection update messages", () => {
+  it.each([
+    [
+      "a too long filter string",
+      { ...update, productFilters: [{ tag: "x".repeat(MAX_STRING + 1) }] },
+    ],
+    [
+      "too many filters",
+      {
+        ...update,
+        productFilters: Array.from({ length: MAX_ARRAY_ITEMS + 1 }, () => ({ tag: "x" })),
+      },
+    ],
+    [
+      "a filter nested deeper than two objects",
+      { ...update, productFilters: [{ a: { b: { c: 1 } } }] },
+    ],
+    ["an array in a filter", { ...update, productFilters: [{ tag: ["x"] }] }],
+  ])("drops a collection update input with %s", (_case, message) => {
     expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeUndefined();
   });
 });
@@ -631,6 +666,98 @@ describe("recordStandardEvents", () => {
     ["an over-limit collection", pin4096, { ...pin4096, collection: `${pin4096.collection}-2` }],
   ])("fails for %s whose handle starts with the pinned handle", (_case, pinned, viewed) => {
     expect(browse(viewed, pinned)).toBe("fail");
+  });
+
+  it("sends a collection update input and a settled message with the loaded count, under one ID", async () => {
+    dispatch(
+      {
+        collection: { id: "gid://shopify/Collection/1", handle: "frontpage", productsCount: 9 },
+        productFilters: [{ variantOption: { name: "color", value: "Blue" } }, { available: true }],
+        promise: Promise.resolve({ productsCount: 2 }),
+      },
+      COLLECTION_UPDATE_EVENT_NAME,
+    );
+    await flush();
+
+    expect(messages).toEqual([
+      {
+        name: COLLECTION_UPDATE_EVENT_NAME,
+        phase: "input",
+        id: expect.any(String),
+        handle: "frontpage",
+        productsCount: 9,
+        productFilters: [{ variantOption: { name: "color", value: "Blue" } }, { available: true }],
+        hasSortKey: false,
+        hasPromise: true,
+      },
+      {
+        name: COLLECTION_UPDATE_EVENT_NAME,
+        phase: "settled",
+        id: expect.any(String),
+        productsCount: 2,
+      },
+    ]);
+    const [first, second] = messages as Array<{ id: string }>;
+    expect(second?.id).toBe(first?.id);
+    for (const message of sent) expect(parseStandardEventMessage(message, 0)).toBeDefined();
+  });
+
+  it("records a sort key, missing filters, and a failed message with the rejection name", async () => {
+    dispatch(
+      {
+        collection: { handle: "frontpage" },
+        sortKey: "PRICE",
+        promise: Promise.reject(new DOMException("Navigation changed.", "AbortError")),
+      },
+      COLLECTION_UPDATE_EVENT_NAME,
+    );
+    await flush();
+
+    expect(messages).toEqual([
+      expect.objectContaining({ productFilters: null, hasSortKey: true, productsCount: null }),
+      {
+        name: COLLECTION_UPDATE_EVENT_NAME,
+        phase: "failed",
+        id: expect.any(String),
+        error: "AbortError",
+      },
+    ]);
+    for (const message of sent) expect(parseStandardEventMessage(message, 0)).toBeDefined();
+  });
+
+  it("keeps a long handle whole, sends long filter strings and unsupported values as null, and bounds the filter count", async () => {
+    const long = "x".repeat(MAX_STRING + 1);
+    dispatch(
+      {
+        collection: { handle: "h".repeat(MAX_HANDLE_LENGTH) },
+        productFilters: [
+          { tag: long },
+          { [long]: "x" },
+          { variantOption: { name: "color", value: { deep: true } } },
+          { tag: ["x"] },
+          "tag",
+          ...Array.from({ length: MAX_ARRAY_ITEMS }, () => ({ tag: "x" })),
+        ],
+        promise: {},
+      },
+      COLLECTION_UPDATE_EVENT_NAME,
+    );
+    await flush();
+
+    const [message] = messages as Array<{ handle: string; productFilters: unknown[] }>;
+    expect(messages).toHaveLength(1);
+    expect(message?.handle).toBe("h".repeat(MAX_HANDLE_LENGTH));
+    expect(message?.productFilters).toHaveLength(MAX_ARRAY_ITEMS);
+    expect(message?.productFilters.slice(0, 6)).toEqual([
+      { tag: null },
+      null,
+      { variantOption: { name: "color", value: null } },
+      { tag: null },
+      null,
+      { tag: "x" },
+    ]);
+    expect(message).toMatchObject({ hasPromise: false });
+    expect(parseStandardEventMessage(sent[0], 0)).toBeDefined();
   });
 
   it("does not throw into the page when a view field throws on read", () => {

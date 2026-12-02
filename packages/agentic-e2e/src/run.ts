@@ -135,10 +135,11 @@ async function pinFromStorefront<P>(
 
 /**
  * Starts the browser, records Standard Events and attaches Stagehand before the first navigation,
- * opens the start page of the test (the product page, or, for `browse-from-collection`, the
- * collection page), and runs the task of the test. The stop rule of the test stops the agent run:
- * the first add event, for `change-quantity-and-remove` the cart line changes, or, for
- * `browse-from-collection`, the first product page view. Then it confirms the Stagehand detach:
+ * opens the start page of the test (the product page, or, for `browse-from-collection` and
+ * `filter-collection`, the collection page), and runs the task of the test. The stop rule of the
+ * test stops the agent run: the first add event, for `change-quantity-and-remove` the cart line
+ * changes, for `browse-from-collection` the first product page view, or, for `filter-collection`,
+ * the first collection update. Then it confirms the Stagehand detach:
  * after that the agent cannot act, but a tool call already in progress at the stop can finish
  * before it. Then code decides the verdict from the recorded events, and, when they cannot decide
  * alone, from whether the agent confirmed completion. Always detaches Stagehand and closes the

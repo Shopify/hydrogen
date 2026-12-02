@@ -106,9 +106,34 @@ const STOPPED_AT_PRODUCT = {
 };
 const BROWSE_PASS =
   "The collection page dispatched shopify:collection:view for the pinned collection, and then the pinned product's page dispatched shopify:product:view.";
+/** The Color filter of the fixture collection: Blue matches the board, Red matches the tee. */
+const COLOR_FILTER = {
+  label: "Color",
+  type: "LIST",
+  values: [
+    { label: "Blue", count: 1, input: '{"variantOption":{"name":"color","value":"Blue"}}' },
+    { label: "Red", count: 1, input: '{"variantOption":{"name":"color","value":"Red"}}' },
+  ],
+};
+/** What filter-collection pins: Blue, the first of the values with the smallest count. */
+const FILTER_PINNED = {
+  collectionHandle: BROWSE_PINNED.collectionHandle,
+  filterLabel: "Color",
+  valueLabel: "Blue",
+  productFilter: { variantOption: { name: "color", value: "Blue" } },
+  count: 1,
+};
+/** The `agent` field of a filter-collection run that the collection update stopped. */
+const STOPPED_AT_UPDATE = {
+  completed: false,
+  reason: "Stopped by the command after the collection update.",
+};
+const FILTER_PASS =
+  "The first collection update had only the pinned filter value and no sort key. Its promise resolved with 1 loaded product, from 1 to 1, the count of the filter value. This is an upper bound, not an exact count.";
 
 type ApiRequest = { query: string; variables: Record<string, unknown> };
-type CollectionProduct = { handle: string; title: string; availableForSale: boolean };
+type CollectionProduct = { id: string; handle: string; title: string; availableForSale: boolean };
+type CollectionFilter = typeof COLOR_FILTER;
 /** The products that the catalog query returns, or an HTTP status for every API request. */
 type Catalog = { products: unknown[] } | { status: number };
 
@@ -155,7 +180,10 @@ let reply: Reply;
 let held: ServerResponse[];
 let catalog: Catalog;
 /** The collections that the collections query returns, and that have a collection page. */
-let collections: Array<{ handle: string; products: { nodes: CollectionProduct[] } }>;
+let collections: Array<{
+  handle: string;
+  products: { nodes: CollectionProduct[]; filters: CollectionFilter[] };
+}>;
 let apiRequests: ApiRequest[];
 let mode: StoreMode;
 /** Store events in order: adds, releases, and cart line changes. */
@@ -913,6 +941,7 @@ describe("main with every test", () => {
       click("button: Large", "button: Add to cart"),
       clickThenHold("button: Add to cart", ...CART_CONTROLS),
       clickThenHold(`link: ${PINNED.productTitle}`),
+      clickThenHold("button: Blue"),
     );
 
     await expect(main([origin, "--json"])).resolves.toBe(0);
@@ -950,15 +979,25 @@ describe("main with every test", () => {
         pinned: BROWSE_PINNED,
         agent: STOPPED_AT_PRODUCT,
       },
+      {
+        test: "filter-collection",
+        status: "pass",
+        reason: FILTER_PASS,
+        context: CONTEXT,
+        pinned: FILTER_PINNED,
+        agent: STOPPED_AT_UPDATE,
+      },
     ]);
     expect(stderr.filter((line) => line.startsWith("Running test "))).toEqual([
       "Running test add-to-cart\n",
       "Running test choose-a-variant\n",
       "Running test change-quantity-and-remove\n",
       "Running test browse-from-collection\n",
+      "Running test filter-collection\n",
     ]);
     // One context read, then the pin requests of each test: the third test reads the catalog,
-    // then checks the stock of its candidate. The fourth reads the collections.
+    // then checks the stock of its candidate. The fourth reads the collections. The fifth reads
+    // the collection filters, then checks its candidate.
     expect(apiRequests.map(({ query }) => /^(?:query|mutation) (\w+)/.exec(query)?.[1])).toEqual([
       "AgenticE2ELocalization",
       "AgenticE2ECatalog",
@@ -966,6 +1005,8 @@ describe("main with every test", () => {
       "AgenticE2ECatalog",
       "AgenticE2EStockCheck",
       "AgenticE2ECollectionProduct",
+      "AgenticE2ECollectionFilters",
+      "AgenticE2ECollectionFilterCheck",
     ]);
     expect(addedVariants).toEqual([PINNED.variantId, TEE_PINNED.variantId, PINNED.variantId]);
     // Each test starts from an empty session: its product page request has no cookie, and its add
@@ -980,11 +1021,15 @@ describe("main with every test", () => {
       { path: "/cart/add", cookie: "fixture-session=3" },
       { path: "/products/fixture-board", cookie: undefined },
     ]);
-    expect(collectionPageRequests).toEqual(["/collections/fixture-collection"]);
-    expect(createBrowserSession).toHaveBeenCalledTimes(4);
+    expect(collectionPageRequests).toEqual([
+      "/collections/fixture-collection",
+      "/collections/fixture-collection",
+    ]);
+    expect(createBrowserSession).toHaveBeenCalledTimes(5);
     // Each test attached Stagehand once and detached it before its browser closed.
-    expect(Stagehand.prototype.init).toHaveBeenCalledTimes(4);
+    expect(Stagehand.prototype.init).toHaveBeenCalledTimes(5);
     expect(stagehandCloses).toEqual([
+      { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
@@ -998,11 +1043,13 @@ describe("main with every test", () => {
     // choose-a-variant: the agent adds the default variant without a selection.
     // change-quantity-and-remove: the agent ends after the plus without a confirmed done.
     // browse-from-collection: the agent opens the other product's page.
+    // filter-collection: the agent applies the other value of the filter.
     reply = perRun(
       clickAdd(),
       clickAdd(),
       clickThen(["button: Add to cart", "button: Increase quantity"], () => done(false)),
       clickThenHold(`link: ${TEE_PINNED.productTitle}`),
+      clickThenHold("button: Red"),
     );
 
     await expect(main([origin])).resolves.toBe(1);
@@ -1013,13 +1060,15 @@ describe("main with every test", () => {
         "  fail           choose-a-variant             An add event did not hold exactly 1 unit of the pinned variant.",
         "  indeterminate  change-quantity-and-remove   The cart line went 1, 2 by the time Stagehand was disconnected. Expected 1, 2, 1, removed.",
         "  fail           browse-from-collection       The product page that opened is not the pinned product.",
+        "  fail           filter-collection            The product filters of the first collection update are not exactly the pinned filter value.",
         "",
       ].join("\n"),
     );
     expect(stderr).toEqual([]);
     expect(addedVariants).toEqual([PINNED.variantId, TEE_DEFAULT.id, PINNED.variantId]);
-    expect(createBrowserSession).toHaveBeenCalledTimes(4);
+    expect(createBrowserSession).toHaveBeenCalledTimes(5);
     expect(stagehandCloses).toEqual([
+      { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
@@ -1049,9 +1098,16 @@ describe("main with every test", () => {
           "No collection has a product that is available for sale and has a unique title among its first 50 products (0 collections searched).",
         context: CONTEXT,
       },
+      {
+        test: "filter-collection",
+        status: "skipped",
+        reason:
+          "No collection has a LIST filter value that removes some of its first 50 products and has unique labels (0 collections searched).",
+        context: CONTEXT,
+      },
     ]);
-    // No candidate: no stock check.
-    expect(apiRequests).toHaveLength(5);
+    // No candidate: no stock check and no filter check.
+    expect(apiRequests).toHaveLength(6);
     expectNoBrowser();
   });
 });
@@ -1261,7 +1317,10 @@ function onChangeRequest(request: IncomingMessage, response: ServerResponse) {
 /**
  * The page of the collection at `path`, or `undefined` when there is no such collection: a link
  * to each of its products. By default it dispatches `shopify:collection:view` on its heading when
- * it loads, so the event bubbles to the document, like a Hydrogen storefront.
+ * it loads, so the event bubbles to the document, like a Hydrogen storefront. Each filter value
+ * is a button. A click dispatches `shopify:collection:update` on the collection element, with the
+ * value's parsed `input` as the only product filter and a promise that resolves with the value's
+ * count as the loaded count.
  */
 function collectionPage(path: string): string | undefined {
   const handle = decodeURIComponent(path.slice("/collections/".length));
@@ -1278,10 +1337,34 @@ function collectionPage(path: string): string | undefined {
   const links = collection.products.nodes
     .map((product) => `<li><a href="/products/${product.handle}">${product.title}</a></li>`)
     .join("");
+  const values = collection.products.filters.flatMap((filter) => filter.values);
+  const filters = collection.products.filters
+    .map(
+      (filter) =>
+        `<fieldset><legend>${filter.label}</legend>${filter.values
+          .map(
+            (value) =>
+              `<button type="button" data-value="${values.indexOf(value)}">${value.label}</button>`,
+          )
+          .join("")}</fieldset>`,
+    )
+    .join("");
   return `<!doctype html><title>Fixture Collection</title>
 <h1>Fixture Collection</h1>
-<ul>${links}</ul>
-<script>${dispatch}</script>`;
+<section id="collection-view">${filters}<ul>${links}</ul><p id="status"></p></section>
+<script>${dispatch}
+const values = ${JSON.stringify(values)};
+for (const button of document.querySelectorAll("[data-value]")) {
+  button.addEventListener("click", () => {
+    const value = values[Number(button.dataset.value)];
+    const promise = new Promise((resolve) => setTimeout(() => resolve({ productsCount: value.count }), 50));
+    document.getElementById("collection-view").dispatchEvent(Object.assign(new Event("shopify:collection:update", { bubbles: true }), { collection: ${JSON.stringify(view)}, productFilters: [JSON.parse(value.input)], promise }));
+    promise.then(() => {
+      document.getElementById("status").textContent = value.count + " products";
+    });
+  });
+}
+</script>`;
 }
 
 /**
@@ -1405,25 +1488,50 @@ function onApiRequest(request: IncomingMessage, response: ServerResponse) {
       response.writeHead(catalog.status, { "content-type": "text/plain" }).end("down");
       return;
     }
-    const data = body.query.includes("localization")
-      ? {
-          localization: {
-            language: { isoCode: "FR", endonymName: "Français" },
-            country: { isoCode: "CA", name: "Canada", currency: { isoCode: "CAD" } },
-          },
-        }
-      : body.query.includes("cartCreate")
-        ? stockCheckAnswer(body.variables)
-        : body.query.includes("collections(")
-          ? { collections: { nodes: collections } }
-          : {
-              products: {
-                pageInfo: { hasNextPage: false, endCursor: null },
-                nodes: catalog.products,
-              },
-            };
+    const operation = operationName(body.query);
+    const data = apiAnswer(operation, body.variables, catalog.products);
+    if (data === undefined) {
+      response
+        .writeHead(500, { "content-type": "text/plain" })
+        .end(`Unknown operation ${operation}`);
+      return;
+    }
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data }));
   });
+}
+
+/** The name of the operation in a GraphQL document, such as `AgenticE2ECatalog`. */
+function operationName(query: string): string | undefined {
+  return /^(?:query|mutation) (\w+)/.exec(query)?.[1];
+}
+
+/** The `data` of the fake Storefront API for the operation `operation`, or `undefined`. */
+function apiAnswer(
+  operation: string | undefined,
+  variables: Record<string, unknown>,
+  products: unknown[],
+): unknown {
+  switch (operation) {
+    case "AgenticE2ELocalization":
+      return {
+        localization: {
+          language: { isoCode: "FR", endonymName: "Français" },
+          country: { isoCode: "CA", name: "Canada", currency: { isoCode: "CAD" } },
+        },
+      };
+    case "AgenticE2EStockCheck":
+      return stockCheckAnswer(variables);
+    case "AgenticE2ECollectionProduct":
+    case "AgenticE2ECollectionFilters":
+      return { collections: { nodes: collections } };
+    case "AgenticE2ECollectionFilterCheck":
+      return filterCheckAnswer(variables);
+    case "AgenticE2ECatalog":
+    case "AgenticE2EVariantChoice":
+      return { products: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: products } };
+    default:
+      return undefined;
+  }
 }
 
 /**
@@ -1442,21 +1550,46 @@ function stockCheckAnswer(variables: Record<string, unknown>) {
   };
 }
 
-/** The fixture collection: the board (the browse pin), then the tee. Both are available. */
+/**
+ * The fixture collection: the board (the browse pin), then the tee. Both are available. Its
+ * Color filter has one value for each.
+ */
 function fixtureCollection() {
   return {
     handle: BROWSE_PINNED.collectionHandle,
     products: {
       nodes: [
-        { handle: PINNED.productHandle, title: PINNED.productTitle, availableForSale: true },
         {
+          id: "gid://shopify/Product/1",
+          handle: PINNED.productHandle,
+          title: PINNED.productTitle,
+          availableForSale: true,
+        },
+        {
+          id: "gid://shopify/Product/2",
           handle: TEE_PINNED.productHandle,
           title: TEE_PINNED.productTitle,
           availableForSale: true,
         },
       ],
+      filters: [COLOR_FILTER],
     },
   };
+}
+
+/**
+ * The answer of the filtered product check: the collection's products that the filter value
+ * matches, as many as its count.
+ */
+function filterCheckAnswer(variables: Record<string, unknown>) {
+  const collection = collections.find((candidate) => candidate.handle === variables.handle);
+  const [filter] = variables.filters as unknown[];
+  const value = collection?.products.filters
+    .flatMap((candidate) => candidate.values)
+    .find((candidate) => candidate.input === JSON.stringify(filter));
+  if (collection === undefined || value === undefined) return { collection: null };
+  const nodes = collection.products.nodes.slice(0, value.count).map(({ id }) => ({ id }));
+  return { collection: { products: { pageInfo: { hasNextPage: false }, nodes } } };
 }
 
 /**
