@@ -3,13 +3,13 @@ import {
   PRODUCT_VIEW_EVENT_NAME,
   type RecordedStandardEvent,
 } from "../shopify/standard-events.ts";
-import { fail, noEvent, type Verdict, type VerifyInput } from "./verdict.ts";
+import { fail, noEvent, type Verdict, type VerifyEventsInput } from "./verdict.ts";
 
 /** A recorded `shopify:product:view` message. */
 type ProductView = Extract<RecordedStandardEvent, { name: typeof PRODUCT_VIEW_EVENT_NAME }>;
 
 /** No promise to wait for: `waitForOutcomes` is not read. */
-type VerifyBrowseInput = Omit<VerifyInput, "waitForOutcomes"> & {
+type VerifyBrowseInput = Omit<VerifyEventsInput, "waitForOutcomes"> & {
   /** The pinned collection. */
   collectionHandle: string;
   /** The pinned product in it. */

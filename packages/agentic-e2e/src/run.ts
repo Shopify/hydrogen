@@ -8,6 +8,10 @@ import {
   type StagehandAgent,
 } from "./agent/stagehand-agent.ts";
 import { errorMessage, untilAborted } from "./async.ts";
+import {
+  observeCheckoutNavigation,
+  type CheckoutNavigation,
+} from "./browser/checkout-navigation.ts";
 import { createBrowserSession } from "./browser/session.ts";
 import type { Pin } from "./shopify/catalog.ts";
 import { observeStandardEvents, type RecordedStandardEvent } from "./shopify/standard-events.ts";
@@ -67,11 +71,16 @@ export type TestDefinition<P> = {
   /** The `reason` of the agent outcome when the command stops the agent run. */
   stopReason: string;
   /**
-   * True when the events at or after `agentStart` decide the test. The command then stops the
-   * agent run, once.
+   * True when the events at or after `agentStart`, or the first checkout navigation of the main
+   * frame (`undefined` before one), decide the test. It is checked on each new event and when the
+   * checkout navigation is recorded. The command then stops the agent run, once.
    */
-  stopWhen: (events: readonly RecordedStandardEvent[], agentStart: number) => boolean;
-  /** Decides the verdict from the recorded events. */
+  stopWhen: (
+    events: readonly RecordedStandardEvent[],
+    agentStart: number,
+    checkout: CheckoutNavigation | undefined,
+  ) => boolean;
+  /** Decides the verdict from the recorded events (and, for the checkout test, the checkout). */
   verify: (input: VerifyInput, pinned: P) => Promise<Verdict>;
 };
 
@@ -134,14 +143,16 @@ async function pinFromStorefront<P>(
 }
 
 /**
- * Starts the browser, records Standard Events and attaches Stagehand before the first navigation,
- * opens the start page of the test (the product page, or, for `browse-from-collection`, the
- * collection page), and runs the task of the test. The stop rule of the test stops the agent run:
- * the first add event, for `change-quantity-and-remove` the cart line changes, or, for
- * `browse-from-collection`, the first product page view. Then it confirms the Stagehand detach:
+ * Starts the browser, records Standard Events and checkout navigations and attaches Stagehand
+ * before the first navigation, opens the start page of the test (the product page, or, for
+ * `browse-from-collection`, the collection page), and runs the task of the test. The stop rule of
+ * the test stops the agent run: the first add event, for `change-quantity-and-remove` the cart line
+ * changes, for `browse-from-collection` the first product page view, or, for
+ * `hand-off-to-checkout`, the first checkout navigation. Then it confirms the Stagehand detach:
  * after that the agent cannot act, but a tool call already in progress at the stop can finish
- * before it. Then code decides the verdict from the recorded events, and, when they cannot decide
- * alone, from whether the agent confirmed completion. Always detaches Stagehand and closes the
+ * before it. Then code decides the verdict from the recorded events (for `hand-off-to-checkout`,
+ * from the checkout navigation and the Storefront API cart of its token), and, when they cannot
+ * decide alone, from whether the agent confirmed completion. Always detaches Stagehand and closes the
  * browser before it returns.
  */
 async function runAgent<P>(
@@ -162,6 +173,7 @@ async function runAgent<P>(
   try {
     const session = await starting;
     const log = await untilAborted(observeStandardEvents(session.page), interrupt);
+    const checkout = observeCheckoutNavigation(session.page);
     attaching = attachStagehand(session.cdpUrl);
     const agent = await untilAborted(attaching, interrupt);
     await openPage(session.page, url, interrupt);
@@ -170,10 +182,11 @@ async function runAgent<P>(
     const agentStart = log.events.length;
     // The stop rule of the test stops the agent. This is separate from the interrupt.
     const stop = new AbortController();
-    log.onceWhen(
-      () => definition.stopWhen(log.events, agentStart),
-      () => stop.abort(),
-    );
+    const decided = (): boolean => definition.stopWhen(log.events, agentStart, checkout.first);
+    log.onceWhen(decided, () => stop.abort());
+    checkout.onRecorded(() => {
+      if (!stop.signal.aborted && decided()) stop.abort();
+    });
     // An early end (step limit, deadline, error) still goes to the verdict. An interrupt throws.
     agentOutcome = await agent.run({
       page: session.page,
@@ -198,6 +211,9 @@ async function runAgent<P>(
           agentCompleted: agentOutcome.completed,
           // The 5-second limit starts here, after the confirmed detach.
           waitForOutcomes: async (done) => log.waitFor(done, EVENT_OUTCOME_WAIT_MS, interrupt),
+          checkout: checkout.first,
+          storefrontUrl,
+          interrupt,
         },
         pinned,
       ),

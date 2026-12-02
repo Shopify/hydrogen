@@ -5,16 +5,20 @@ import { attachStagehand, type AgentOutcome } from "./agent/stagehand-agent.ts";
 import { createBrowserSession } from "./browser/session.ts";
 import { runTest, type TestDefinition } from "./run.ts";
 import type { PinnedCollectionProduct, PinnedVariant } from "./shopify/catalog.ts";
+import { fakeFetch, type FakeResponse } from "./shopify/fake-fetch.ts";
 import { observeStandardEvents } from "./shopify/standard-events.ts";
 import type { StorefrontContext } from "./shopify/storefront.ts";
 import {
   addAndReject,
   addAndSettle,
   addOnly,
+  addThenNavigate,
   calls,
   cartChanges,
+  CHECKOUT_URL,
   currentLog,
   fakeAgentRun,
+  navigate,
   newLog,
   nothing,
   recordAdd,
@@ -89,6 +93,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.mocked(createBrowserSession).mockReset();
   vi.mocked(attachStagehand).mockReset();
   vi.mocked(observeStandardEvents).mockReset();
@@ -757,4 +762,216 @@ describe("runTest with browse-from-collection", () => {
       expect(calls).not.toContain("stop");
     },
   );
+});
+
+/** A Storefront API cart answer with one line of `variantId`. */
+function cartWith(variantId = PINNED.variantId): FakeResponse {
+  return {
+    body: {
+      data: { cart: { lines: { nodes: [{ quantity: 1, merchandise: { id: variantId } }] } } },
+    },
+  };
+}
+
+describe("runTest with hand-off-to-checkout", () => {
+  const CHECKOUT_PASS_REASON =
+    "The browser navigated to checkout, and the Storefront API cart of that checkout holds the pinned variant.";
+  /** The `agent` field of a hand-off-to-checkout run that the checkout navigation stopped. */
+  const STOPPED_AT_CHECKOUT: AgentOutcome = {
+    completed: false,
+    reason: "Stopped by the command after the browser navigated to checkout.",
+  };
+  const NO_CHECKOUT =
+    "The browser did not navigate to a /checkouts/cn/ page by the time Stagehand was disconnected.";
+  const CLAIMED_CHECKOUT =
+    "The agent reports that it went to checkout, but the browser did not navigate to a /checkouts/cn/ page.";
+  const checkout = (pin = pinOf(PINNED)): TestDefinition<PinnedVariant> => ({
+    ...testDefinition("hand-off-to-checkout"),
+    pin,
+  });
+  /** Answers the Storefront API cart reads with `responses`, and returns the requests. */
+  const stubCartReads = (...responses: FakeResponse[]) => {
+    const fake = fakeFetch(responses);
+    vi.stubGlobal("fetch", fake.fetch);
+    return fake.requests;
+  };
+  const runCheckout = async (interrupt = new AbortController().signal) =>
+    run(checkout(), { test: "hand-off-to-checkout", interrupt });
+
+  it("stops at the checkout navigation, not at the add, reads the cart by its token, and passes", async () => {
+    const { session, agent } = fakeAgentRun({ scripts: [addThenNavigate()] });
+    const requests = stubCartReads(cartWith());
+    const interrupt = new AbortController().signal;
+
+    const result = await runCheckout(interrupt);
+
+    expect(result).toEqual({
+      status: "pass",
+      reason: CHECKOUT_PASS_REASON,
+      context: CONTEXT,
+      pinned: PINNED,
+      agent: STOPPED_AT_CHECKOUT,
+    });
+    // The add does not stop this test: the checkout navigation does. No wait for the add outcome.
+    expect(calls).toEqual([
+      "context",
+      "pin",
+      "observe",
+      "attach",
+      "goto",
+      "ready",
+      "run",
+      "add",
+      "settled",
+      "main frame navigation",
+      "stop",
+      "detach",
+      "detach",
+      "close",
+    ]);
+    expect(waits).toEqual([]);
+    expect(session.page.goto).toHaveBeenCalledWith(
+      "https://shop.example/products/board",
+      expect.anything(),
+    );
+    expect(agent.run).toHaveBeenCalledWith({
+      page: session.page,
+      task: expect.stringContaining(
+        "Then open the cart if it is not open, and go to checkout with the store's Checkout button.",
+      ),
+      model: MODEL,
+      interrupt,
+      stop: expect.any(AbortSignal),
+      stopReason: "Stopped by the command after the browser navigated to checkout.",
+    });
+    // One tokenless cart read at the storefront origin, by the cart token only.
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toMatch(/^https:\/\/shop\.example\/api\/[^/]+\/graphql\.json$/);
+    expect(requests[0]?.query).toMatch(/^query AgenticE2ECheckoutCart\(/);
+    expect(requests[0]?.variables).toEqual({
+      cartId: "gid://shopify/Cart/secret-cart-token",
+      lines: 100,
+    });
+    expect(requests[0]?.headers.has("X-Shopify-Storefront-Access-Token")).toBe(false);
+    // The cart token is never in a result, a progress line, or a warning.
+    expect(JSON.stringify(result) + progress.join("") + warnings.join("")).not.toContain(
+      "secret-cart-token",
+    );
+    expect(progress.join("")).not.toContain(CHECKOUT_URL);
+  });
+
+  it("keeps only the first checkout navigation", async () => {
+    fakeAgentRun({
+      scripts: [
+        addThenNavigate([
+          "https://shop.example/checkouts/cn/first-token/en-us",
+          "https://shop.example/checkouts/cn/second-token/en-us",
+        ]),
+      ],
+    });
+    const requests = stubCartReads(cartWith());
+
+    await expect(runCheckout()).resolves.toEqual(
+      expect.objectContaining({ status: "pass", agent: STOPPED_AT_CHECKOUT }),
+    );
+    expect(requests.map((request) => request.variables.cartId)).toEqual([
+      "gid://shopify/Cart/first-token",
+    ]);
+    expect(calls.filter((call) => call === "stop")).toEqual(["stop"]);
+  });
+
+  it("stops once when a Standard Event comes after the checkout navigation", async () => {
+    const { agent } = fakeAgentRun({
+      scripts: [
+        () => {
+          navigate(CHECKOUT_URL);
+          recordAdd();
+          recordOutcome("settled");
+        },
+      ],
+    });
+    stubCartReads(cartWith());
+
+    await expect(runCheckout()).resolves.toEqual(
+      expect.objectContaining({ status: "pass", agent: STOPPED_AT_CHECKOUT }),
+    );
+    expect(calls.filter((call) => call === "stop")).toEqual(["stop"]);
+    expect(agent.run.mock.calls[0]?.[0].stop.aborted).toBe(true);
+  });
+
+  it("does not stop at an iframe navigation to checkout or at another page", async () => {
+    const outcome: AgentOutcome = { completed: true, summary: "Went to checkout." };
+    fakeAgentRun({
+      outcome,
+      scripts: [
+        () => {
+          navigate("https://shop.example/cart");
+          navigate("https://shop.example/cart/c/secret-cart-token?key=k");
+          navigate(CHECKOUT_URL, { iframe: true });
+        },
+      ],
+    });
+    const requests = stubCartReads();
+
+    await expect(runCheckout()).resolves.toEqual({
+      status: "fail",
+      reason: CLAIMED_CHECKOUT,
+      context: CONTEXT,
+      pinned: PINNED,
+      agent: outcome,
+    });
+    expect(calls).not.toContain("stop");
+    expect(requests).toEqual([]);
+  });
+
+  it("is indeterminate without a checkout navigation when the agent does not confirm completion", async () => {
+    const outcome: AgentOutcome = {
+      completed: false,
+      reason: "The agent reached the 20-step limit.",
+      message: "I could not find the Checkout button.",
+    };
+    fakeAgentRun({ outcome, scripts: [addAndSettle()] });
+    stubCartReads();
+
+    await expect(runCheckout()).resolves.toEqual({
+      status: "indeterminate",
+      reason: NO_CHECKOUT,
+      context: CONTEXT,
+      pinned: PINNED,
+      agent: outcome,
+    });
+  });
+
+  it("fails when the checkout's cart has another variant only", async () => {
+    fakeAgentRun({ scripts: [addThenNavigate()] });
+    stubCartReads(cartWith("gid://shopify/ProductVariant/99"));
+
+    await expect(runCheckout()).resolves.toEqual({
+      status: "fail",
+      reason: "The checkout's cart has no line of the pinned variant among its first 100 lines.",
+      context: CONTEXT,
+      pinned: PINNED,
+      agent: STOPPED_AT_CHECKOUT,
+    });
+  });
+
+  it("cancels the cart read on an interrupt and reports indeterminate", async () => {
+    const interrupt = new AbortController();
+    fakeAgentRun({ scripts: [addThenNavigate()] });
+    const requests = stubCartReads({ pending: true });
+    const running = runCheckout(interrupt.signal);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+
+    interrupt.abort(new Error("Interrupted by SIGINT."));
+
+    await expect(running).resolves.toEqual({
+      status: "indeterminate",
+      reason: "Interrupted by SIGINT.",
+      context: CONTEXT,
+      pinned: PINNED,
+      agent: STOPPED_AT_CHECKOUT,
+    });
+    // The request in flight receives the interrupt.
+    expect(requests[0]?.signal?.aborted).toBe(true);
+  });
 });
