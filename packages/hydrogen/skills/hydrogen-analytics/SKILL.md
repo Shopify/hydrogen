@@ -82,9 +82,9 @@ Shopify's Standard Events need a `shopify:product:view` event wherever the store
     target: element,
     getView: () => ({ collection, productsCount: products.length }),
   });
-  store.setOnBrowseChange(() => {
+  store.setOnBrowseChange((options) => {
     updates.notify();
-    reconciler.handleBrowseChange();
+    reconciler.handleBrowseChange(options);
   });
   ```
 

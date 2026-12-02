@@ -1,7 +1,9 @@
 export { createCollectionStore } from "./collection";
 export type {
+  CollectionActionOptions,
   CollectionActions,
   CollectionData,
+  CollectionHistoryStrategy,
   CollectionStore,
   CreateCollectionStoreOptions,
 } from "./collection";

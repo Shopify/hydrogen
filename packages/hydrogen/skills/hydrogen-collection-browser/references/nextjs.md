@@ -58,11 +58,9 @@ export function CollectionBrowser(props: Props) {
       // urlSearch is the live browser URL and can be ahead during transitions.
       data={{ handle: props.handle, dataSearch: props.dataSearch }}
       urlSearch={urlSearch}
-      onChange={(search) => {
-        // A chip or clear-all click pushes, like the link. See `onPlainClick` in the React reference.
-        const push = takePushNextChange();
+      onChange={(search, strategy) => {
         const href = `${pathname}${search}`;
-        if (urlSearch && !push) router.replace(href, { scroll: false });
+        if (strategy === "replace") router.replace(href, { scroll: false });
         else router.push(href, { scroll: false });
         router.refresh();
       }}
@@ -111,7 +109,7 @@ For search forms:
 
 ## Links And Clear URLs
 
-Use `next/link` for clear links and active filter chips. If a removal URL is `"?"`, link to the base pathname. For search pages, preserve `q` when removing filters. On a plain click, call `event.preventDefault()` and the store action (`toggleFilter(filter)` for a chip, `reset()` for clear-all) instead of following the link, so `CollectionView` sends the update event. That change must push a history entry, like the link, so Back returns to the filtered results: in `onChange`, use `router.push` for it even when `urlSearch` is not empty. See `ActiveFilterChip`, `onPlainClick`, and `takePushNextChange` in the React reference.
+Use `next/link` for clear links and active filter chips. If a removal URL is `"?"`, link to the base pathname. For search pages, preserve `q` when removing filters. On a plain click, call `event.preventDefault()` and the store action (`toggleFilter(filter, { history: "push" })` for a chip, `reset({ history: "push" })` for clear-all) instead of following the link, so `CollectionView` sends the update event. The `history` option makes `onChange` receive `"push"`, so the change adds a history entry, like the link, and Back returns to the filtered results. See `ActiveFilterChip` and `isPlainClick` in the React reference.
 
 ## Gotchas
 
