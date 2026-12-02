@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AvailableFilter } from "@shopify/hydrogen";
+import type { AvailableFilter, CollectionHistoryStrategy } from "@shopify/hydrogen";
 import { normalizeCollectionSearch } from "@shopify/hydrogen";
 
 import type { ProductCardData } from "~/components/ProductCard.vue";
@@ -32,7 +32,7 @@ const collectionData = computed(() => ({
   dataSearch: props.dataSearch,
 }));
 
-async function handleChange(search: string) {
+async function handleChange(search: string, strategy: CollectionHistoryStrategy) {
   // Use the kit's search string in the URL bar — not router { query } (dots nest in route.query).
   const normalizedSearch = normalizeCollectionSearch(search);
   // Overrides + suppress keep dataSearch/urlSearch aligned and avoid a second
@@ -40,13 +40,26 @@ async function handleChange(search: string) {
   props.setQueryWatchSuppressed(true);
   urlSearchOverride.value = normalizedSearch;
   try {
-    await navigateTo(`${route.path}${search}`, { replace: urlSearch.value.length > 0 });
+    await navigateTo(`${route.path}${search}`, { replace: strategy === "replace" });
     await props.refreshCollection(search);
   } finally {
-    urlSearchOverride.value = null;
-    props.setQueryWatchSuppressed(false);
+    // A newer change or Back/Forward may own the override now.
+    if (urlSearchOverride.value === normalizedSearch) {
+      urlSearchOverride.value = null;
+      props.setQueryWatchSuppressed(false);
+    }
   }
 }
+
+// Back/Forward during a change: release the pinned target so the provider syncs to the new URL,
+// which aborts the pending update events. The page's query watch then refetches, which cancels the
+// request for the abandoned target, so its result can't settle the store.
+function releaseOverride() {
+  urlSearchOverride.value = null;
+  props.setQueryWatchSuppressed(false);
+}
+onMounted(() => window.addEventListener("popstate", releaseOverride));
+onBeforeUnmount(() => window.removeEventListener("popstate", releaseOverride));
 </script>
 
 <template>
