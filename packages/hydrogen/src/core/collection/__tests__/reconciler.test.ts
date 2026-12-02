@@ -77,4 +77,18 @@ describe("handleBrowseChange history strategy", () => {
 
     expect(emitChange).toHaveBeenCalledExactlyOnceWith("?filter.p.tag=B", "replace");
   });
+
+  it("emits replace when it navigates again to an empty latest target", () => {
+    const { store, reconciler, emitChange, setUrlSearch } = setup("filter.p.tag=A");
+
+    store.toggleFilter({ tag: "B" });
+    store.reset();
+    emitChange.mockClear();
+
+    // The URL reaches the empty target before the loader data, which is still for an intermediate URL.
+    setUrlSearch("");
+    reconciler.reconcile("", "filter.p.tag=A&filter.p.tag=B");
+
+    expect(emitChange).toHaveBeenCalledExactlyOnceWith("", "replace");
+  });
 });
