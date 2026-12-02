@@ -26,7 +26,8 @@ export type PinnedVariant = {
 export type Pin<P> = { status: "pinned"; pinned: P } | { status: "skipped"; reason: string };
 
 // Not `$country` or `$language`: the client would fill those from its locale. The pin functions
-// pass the discovered context explicitly. The same applies to `VARIANT_CHOICE_QUERY`.
+// pass the discovered context explicitly, with `inContext`. The same applies to
+// `VARIANT_CHOICE_QUERY`.
 const CATALOG_QUERY = `query AgenticE2ECatalog($first: Int!, $after: String, $storefrontCountry: CountryCode!, $storefrontLanguage: LanguageCode!) @inContext(country: $storefrontCountry, language: $storefrontLanguage) {
   products(first: $first, after: $after, sortKey: ID, query: "available_for_sale:true") {
     pageInfo { hasNextPage endCursor }
@@ -186,6 +187,11 @@ export async function pinVariantWithTwoUnits(
 
 type StorefrontClient = ReturnType<typeof publicStorefrontClient>;
 
+/** The `@inContext` variables of every catalog query and mutation: the discovered context. */
+function inContext(context: StorefrontLocale) {
+  return { storefrontCountry: context.country, storefrontLanguage: context.language };
+}
+
 async function readDefaultVariantPage(
   client: StorefrontClient,
   after: string | null,
@@ -195,8 +201,7 @@ async function readDefaultVariantPage(
   const variables = {
     first: PRODUCTS_PER_PAGE,
     after,
-    storefrontCountry: context.country,
-    storefrontLanguage: context.language,
+    ...inContext(context),
   };
   const result = await client.graphql(CATALOG_QUERY, { variables, signal });
   return readData(result, defaultVariantPageSchema).products;
@@ -211,8 +216,7 @@ async function acceptsStockCheck(
 ): Promise<boolean> {
   const variables = {
     lines: [{ merchandiseId: variantId, quantity: STOCK_CHECK_QUANTITY }],
-    storefrontCountry: context.country,
-    storefrontLanguage: context.language,
+    ...inContext(context),
   };
   const result = await client.graphql(STOCK_CHECK_MUTATION, { variables, signal });
   const { cart, userErrors } = readData(result, stockCheckSchema).cartCreate;
@@ -242,8 +246,7 @@ export async function pinNonDefaultVariant(
         first: PRODUCTS_PER_PAGE,
         after,
         variants: VARIANTS_PER_PRODUCT,
-        storefrontCountry: context.country,
-        storefrontLanguage: context.language,
+        ...inContext(context),
       };
       const result = await client.graphql(VARIANT_CHOICE_QUERY, { variables, signal });
       const { products } = readData(result, variantChoicePageSchema);
@@ -379,8 +382,7 @@ export async function pinCollectionProduct(
   const variables = {
     collections: COLLECTIONS_SEARCHED,
     products: PRODUCTS_PER_COLLECTION,
-    storefrontCountry: context.country,
-    storefrontLanguage: context.language,
+    ...inContext(context),
   };
   const result = await client.graphql(COLLECTION_PRODUCT_QUERY, { variables, signal });
   const collections = readData(result, collectionProductSchema).collections.nodes;
@@ -517,11 +519,10 @@ export async function pinCollectionFilter(
   signal: AbortSignal,
 ): Promise<Pin<PinnedCollectionFilter>> {
   const client = publicStorefrontClient(storefrontUrl);
-  const locale = { storefrontCountry: context.country, storefrontLanguage: context.language };
   const variables = {
     collections: COLLECTIONS_SEARCHED,
     products: PRODUCTS_PER_COLLECTION,
-    ...locale,
+    ...inContext(context),
   };
   const result = await client.graphql(COLLECTION_FILTERS_QUERY, { variables, signal });
   const collections = readData(result, collectionFiltersSchema).collections.nodes;
@@ -546,7 +547,7 @@ export async function pinCollectionFilter(
       handle: candidate.collectionHandle,
       first: candidate.count + 1,
       filters: [candidate.productFilter],
-      ...locale,
+      ...inContext(context),
     };
     const check = await client.graphql(COLLECTION_FILTER_CHECK_QUERY, {
       variables: checkVariables,
