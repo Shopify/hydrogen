@@ -24,6 +24,8 @@ import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
+// Must match the packages `main` publishes: they own `latest`, so a back-fix
+// only moves the branch tag for them.
 const RELEASED_FROM_MAIN = new Set([
   '@shopify/hydrogen',
   '@shopify/mini-oxygen',
