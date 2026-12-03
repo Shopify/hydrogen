@@ -2,19 +2,23 @@
 
 import {
   createElement,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
   type HTMLAttributes,
   type ReactElement,
   type Ref,
-  useCallback,
-  useRef,
 } from "react";
 
 import type { ViewEventElement } from "../../vendor/standard-events";
+import { connectCollectionUpdates } from "../core/collection/collection-updates";
 import {
   getCollectionViewAttributes,
   type CollectionViewOptions,
 } from "../core/collection/collection-view";
 import { VIEW_EVENT_TAG_NAME } from "../core/shopify-scripts/view-event-element";
+import { useRegisterBrowseChangeListener, useRequiredStore } from "./collection";
 import { useViewEvent } from "./use-view-event";
 
 /**
@@ -47,41 +51,71 @@ export type CollectionViewProps = CollectionViewOptions &
   HTMLAttributes<HTMLElement>;
 
 /**
- * Sends the `shopify:collection:view` event when the collection page renders. Wrap the product
- * grid of the collection page. It renders a `VIEW_EVENT_TAG_NAME` element, which `ShopifyScripts`
- * registers.
+ * Sends the `shopify:collection:view` event when the collection page renders, and the
+ * `shopify:collection:update` event for each filter or sort change that the customer makes.
+ * Render it inside `CollectionProvider`, around the filter and sort controls, the results, and the
+ * empty state. It renders a `VIEW_EVENT_TAG_NAME` element, which `ShopifyScripts` registers. The
+ * component throws outside `CollectionProvider`.
  *
  * The Storefront API has no product total for a collection, so pass the number of products that
- * the page loaded as `productsCount`. The element sends the event again when the collection
- * handle changes, but not when filters, sorting, or pagination change the products. Inside a
- * React `<Activity>`, an element with the `connect` trigger sends the event again each time it is
- * shown.
+ * the page loaded as `productsCount`. The view event is sent again when the collection handle
+ * changes, but not when filters, sorting, or pagination change the products. Inside a React
+ * `<Activity>`, an element with the `connect` trigger sends the view event again each time it is
+ * shown. Each update event has the products count before the change, and its promise resolves
+ * with the new `productsCount`. See `connectCollectionUpdates` for when the promise rejects.
  *
- * Set `trigger` when the page needs another trigger, such as `intersect`. With
- * `trigger="manual"`, the component doesn't send the event: pass an `elementRef` and call
- * `elementRef.current.dispatchViewEvent()`.
+ * Set `trigger` to change when the view event is sent, such as `intersect`. With
+ * `trigger="manual"`, the component doesn't send the view event: pass an `elementRef` and call
+ * `elementRef.current.dispatchViewEvent()`. The trigger doesn't change the update events.
+ *
+ * On a page without filters and without `CollectionProvider`, render `VIEW_EVENT_TAG_NAME`
+ * with the attributes from `getCollectionViewAttributes` from `@shopify/hydrogen` instead.
  *
  * @param props - The collection, the products count, the trigger, the element ref, the children, and HTML attributes for the element.
  * @returns The collection view element.
  * @publicDocs
  */
 export function CollectionView(props: CollectionViewProps): ReactElement {
-  // `productsCount` and `trigger` go into the view attributes, and `elementRef` into the ref, not
-  // onto the element.
   const {
     collection,
-    productsCount: _productsCount,
+    productsCount,
     trigger: _trigger,
     elementRef,
     children,
     className,
     ...rest
   } = props;
+  const store = useRequiredStore("CollectionView");
+  const registerBrowseChangeListener = useRegisterBrowseChangeListener("CollectionView");
   const ref = useRef<HTMLElement & ViewEventElement>(null);
+  const viewRef = useRef<CollectionViewOptions>({ collection, productsCount });
   const attributes = getCollectionViewAttributes(props);
   const effectiveTrigger = attributes["view-event-trigger"];
   const sendsOnConnect = effectiveTrigger === "connect";
+
+  // A child's layout effect runs before the provider's layout effect that settles the store, so
+  // the update promises resolve with the new count.
+  useLayoutEffect(() => {
+    viewRef.current = { collection, productsCount };
+  });
+
   useViewEvent(ref, sendsOnConnect, collection.handle);
+
+  useEffect(() => {
+    const target = ref.current;
+    if (!target) return;
+    const updates = connectCollectionUpdates(store, {
+      target,
+      getView: () => viewRef.current,
+    });
+    const unregister = registerBrowseChangeListener(updates.notify);
+    return () => {
+      unregister();
+      updates.disconnect();
+    };
+    // With the `intersect` and `dialog` triggers, the element is keyed on the handle, so a new
+    // collection gets a new element. Connect again so the update events start at the new element.
+  }, [store, registerBrowseChangeListener, collection.handle]);
 
   const mergedRef = useCallback(
     (element: (HTMLElement & ViewEventElement) | null) => {
