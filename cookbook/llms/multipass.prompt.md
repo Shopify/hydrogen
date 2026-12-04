@@ -100,26 +100,25 @@ Update README with multipass authentication documentation
 #### File: /README.md
 
 ~~~diff
-@@ -1,13 +1,15 @@
+@@ -1,12 +1,14 @@
 -# Hydrogen template: Skeleton
 +# Hydrogen template: Skeleton with Multipass
- 
--Hydrogen is Shopify’s stack for headless commerce. Hydrogen is designed to dovetail with [Remix](https://remix.run/), Shopify’s full stack web framework. This template contains a **minimal setup** of components, queries and tooling to get started with Hydrogen.
-+Hydrogen is Shopify's stack for headless commerce. Hydrogen is designed to dovetail with [Remix](https://remix.run/), Shopify's full stack web framework. This template contains a **minimal setup** of components, queries and tooling to get started with Hydrogen, enhanced with **Multipass authentication** for seamless checkout experiences.
+-
++
+-Hydrogen is Shopify’s stack for headless commerce. Hydrogen is designed to dovetail with [React Router](https://reactrouter.com/), the modern multi-strategy router for React. This template contains a **minimal setup** of components, queries and tooling to get started with Hydrogen.
++Hydrogen is Shopify's stack for headless commerce. Hydrogen is designed to dovetail with [React Router](https://reactrouter.com/), the modern multi-strategy router for React. This template contains a **minimal setup** of components, queries and tooling to get started with Hydrogen, enhanced with **Multipass authentication** for seamless checkout experiences.
  
  [Check out Hydrogen docs](https://shopify.dev/custom-storefronts/hydrogen)
- [Get familiar with Remix](https://remix.run/docs/en/v1)
+ [Get familiar with React Router](https://reactrouter.com/start/framework/routing)
 +[Learn about Multipass](https://shopify.dev/docs/api/multipass)
  
  ## What's included
  
--- Remix
 +### Core Hydrogen Stack
-+- React Router
+ - React Router
  - Hydrogen
  - Oxygen
- - Vite
-@@ -18,11 +20,18 @@ Hydrogen is Shopify’s stack for headless commerce. Hydrogen is designed to dov
+@@ -18,11 +20,17 @@
  - TypeScript and JavaScript flavors
  - Minimal setup of components and routes
  
@@ -133,19 +132,18 @@ Update README with multipass authentication documentation
  
  **Requirements:**
  
- - Node.js version 18.0.0 or higher
+-- Node.js version 22.x or 24.x
 +- Shopify store (Shopify Plus for Multipass features)
  
  ```bash
  npm create @shopify/hydrogen@latest
-@@ -40,6 +49,88 @@ npm run build
+@@ -40,6 +48,88 @@
  npm run dev
  ```
  
 -## Setup for using Customer Account API (`/account` section)
 +## Multipass Setup (Shopify Plus only)
- 
--Follow step 1 and 2 of <https://shopify.dev/docs/custom-storefronts/building-with-the-customer-account-api/hydrogen#step-1-set-up-a-public-domain-for-local-development>
++
 +### Requirements
 +
 +- Multipass is available on [Shopify Plus](https://www.shopify.com/plus) plans
@@ -163,7 +161,9 @@ Update README with multipass authentication documentation
 +# Already configured by Hydrogen
 +SESSION_SECRET=your_session_secret
 +```
+-
 +
+-Follow step 1 and 2 of <https://shopify.dev/docs/custom-storefronts/building-with-the-customer-account-api/hydrogen#step-1-set-up-a-public-domain-for-local-development>
 +2. **Dependencies** (already included):
 +- `crypto-js@^4.2.0` - JavaScript library of crypto standards
 +- `snakecase-keys@^9.0.2` - Convert object keys to snake case
@@ -175,7 +175,7 @@ Update README with multipass authentication documentation
 +|------|------------|
 +| [`app/components/MultipassCheckoutButton.tsx`](app/components/MultipassCheckoutButton.tsx) | Checkout button that passes customer session to checkout |
 +| [`app/lib/multipass/multipass.ts`](app/lib/multipass/multipass.ts) | Client-side utility for multipass URL and token handling |
-+| [`app/lib/multipass/multipassify.server.ts`](app/lib/multipass/multipassify.server.ts) | Server-side multipass token generation and parsing |
++| [`app/lib/multipass/multipassify.server.ts`](app/lib/multipass/multipassify.server.ts) | Server-side multipass token generation |
 +| [`app/lib/multipass/types.ts`](app/lib/multipass/types.ts) | TypeScript types for multipass |
 +| [`app/routes/account_.login.multipass.tsx`](app/routes/account_.login.multipass.tsx) | API route for multipass token generation |
 +
@@ -228,7 +228,7 @@ Update README with multipass authentication documentation
 +- [Hydrogen Documentation](https://shopify.dev/custom-storefronts/hydrogen)
 +- [Multipass Documentation](https://shopify.dev/docs/api/multipass)
 +- [Storefront API Authentication](https://shopify.dev/docs/api/storefront/authentication)
-+- [Remix Documentation](https://remix.run/docs)
++- [React Router Documentation](https://reactrouter.com/start/framework/routing)
 ~~~
 
 ### Step 2: app/components/MultipassCheckoutButton.tsx
@@ -472,18 +472,21 @@ import type {MultipassCustomer} from './types';
 
 // Simple snake_case converter for ESM/Worker runtime
 function toSnakeCase(str: string): string {
-  return str.replace(/([A-Z])/g, '_$1').toLowerCase().replace(/^_/, '');
+  return str
+    .replace(/([A-Z])/g, '_$1')
+    .toLowerCase()
+    .replace(/^_/, '');
 }
 
 function snakecaseKeys(obj: any): any {
   if (typeof obj !== 'object' || obj === null) {
     return obj;
   }
-  
+
   if (Array.isArray(obj)) {
     return obj.map(snakecaseKeys);
   }
-  
+
   const result: any = {};
   for (const key in obj) {
     if (obj.hasOwnProperty(key)) {
@@ -496,7 +499,7 @@ function snakecaseKeys(obj: any): any {
 
 /*
   Shopify multipassify implementation for node and v8/worker runtime
-  based on crypto-js. This library is used to generate and parse multipass tokens.
+  based on crypto-js. This library is used to generate multipass tokens.
   ------------------------------------------------------------
   @see: https://shopify.dev/api/multipass — Shopify multipass
   @see: https://github.com/beaucoo/multipassify — Previous art for Node-only runtime
@@ -555,7 +558,7 @@ export class Multipassify {
     // if the target url is the checkout, we use the shopify domain liquid auth
     const toUrl = redirectToCheckout
       ? `https://${shopifyDomain}/account/login/multipass/${token}` // uses liquid multipass auth
-      : `${toOrigin}/account/login/multipass/${token}`; // uses local multipass verification. @see: api route
+      : `${toOrigin}/account/login/multipass/${token}`; // this template has no route that verifies a token at this path
 
     return {url: toUrl, token};
   }
@@ -598,50 +601,8 @@ export class Multipassify {
   private sign(encrypted: any) {
     return CryptoJS.HmacSHA256(encrypted, this.signingKey);
   }
-
-  // Decrypts the customer data from a multipass token
-  public parseToken(token: string): MultipassCustomer {
-    // reverse char replaces
-    const token64 = token.replace(/-/g, '+').replace(/_/g, '/');
-    const tokenBytes = CryptoJS.enc.Base64.parse(token64);
-
-    const encryptLength = tokenBytes.words.length - 8; // all minus 8 words of the signature
-    const _encrypted = CryptoJS.lib.WordArray.create(
-      tokenBytes.words.slice(0, encryptLength),
-    );
-
-    const iv = CryptoJS.lib.WordArray.create(
-      _encrypted.words.slice(0, this.BLOCK_SIZE / 4),
-    );
-
-    const encrypted = CryptoJS.lib.WordArray.create(
-      _encrypted.words.slice(iv.words.length, _encrypted.words.length),
-    );
-
-    const encryptedCustomer = CryptoJS.enc.Base64.stringify(encrypted);
-
-    const decryptedCustomer = CryptoJS.AES.decrypt(
-      encryptedCustomer,
-      this.encryptionKey,
-      {
-        iv,
-        mode: CryptoJS.mode.CBC,
-        padding: CryptoJS.pad.Pkcs7,
-      },
-    );
-
-    const customerText = decryptedCustomer.toString(CryptoJS.enc.Utf8);
-    const customer = JSON.parse(customerText) as MultipassCustomer;
-
-    // Check if the token is still valid
-    const now = new Date().toISOString();
-    if (customer.created_at > now) {
-      throw new Error('Token expired');
-    }
-
-    return customer;
-  }
 }
+
 ~~~
 
 ### Step 7: app/routes/account.$.tsx
