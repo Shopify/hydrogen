@@ -1,8 +1,14 @@
 import {join} from 'node:path';
-import {writeFile, rm as remove, mkdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {
+  writeFile,
+  rm as remove,
+  mkdir,
+  mkdtemp,
+  realpath,
+} from 'node:fs/promises';
 import http, {type IncomingMessage} from 'node:http';
 
-import {temporaryDirectory} from 'tempy';
 import {it, vi, describe, beforeEach, expect, afterEach} from 'vitest';
 import {EventSource} from 'eventsource';
 
@@ -322,7 +328,9 @@ interface Fixture {
 }
 
 async function createFixture(name: string): Promise<Fixture> {
-  const directory = await temporaryDirectory({prefix: name});
+  // Resolve the system temporary directory's symlinks (macOS links it under
+  // /private), so that the fixture paths are real paths.
+  const directory = await mkdtemp(join(await realpath(tmpdir()), name));
   const paths = {
     root: directory,
     config: join(directory, 'mini-oxygen.config.json'),
