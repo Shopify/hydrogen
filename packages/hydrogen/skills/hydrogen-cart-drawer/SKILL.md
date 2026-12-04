@@ -181,13 +181,25 @@ return (
 window.Shopify.actions.openCart();
 ```
 
-**3. From add-to-cart** — when the canonical cart trigger is an anchor, open the drawer immediately with optimistic state so pending cart contents remain inspectable. Opening only after success is compatible with the storefront contract only when the page also provides a visible button that opens the drawer while the mutation is pending.
+**3. From add-to-cart** — pick when the drawer opens. Both are valid; choose by tradeoff:
 
-```tsx
-<form {...formProps({ beforeSubmit: openCartDrawer })}>
-  {/* add-to-cart controls */}
-</form>
-```
+- **`beforeSubmit`** opens the drawer immediately with the optimistic line, so pending cart contents stay inspectable. If the add fails, the line disappears and the error shows inside the drawer, which is less obvious than an error next to the add-to-cart button.
+
+  ```tsx
+  <form {...formProps({ beforeSubmit: openCartDrawer })}>
+    {/* add-to-cart controls */}
+  </form>
+  ```
+
+- **`afterSubmit`** opens the drawer only once the cart store settles, so pending contents are not inspectable while the mutation runs. When the request fails (network error or non-2xx response), `afterSubmit` is skipped: the drawer stays closed and the error renders next to the add-to-cart button. Cart user errors such as out of stock or a quantity limit still resolve, so `afterSubmit` runs and the drawer opens with the error inside it.
+
+  ```tsx
+  <form {...formProps({ afterSubmit: openCartDrawer })}>
+    {/* add-to-cart controls */}
+  </form>
+  ```
+
+When the canonical cart trigger is an anchor, `afterSubmit` is compatible with the storefront contract only when the page also provides a visible button that opens the drawer while the mutation is pending.
 
 Validate before calling the drawer helper — for example, call `event.preventDefault()` and return if the quantity is invalid. Do not push this policy into core cart mutations; some storefronts want a toast, a cart page navigation, or no automatic UI change.
 
