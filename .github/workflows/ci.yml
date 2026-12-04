@@ -221,13 +221,6 @@ jobs:
       - name: 🎭 Install Playwright Chromium
         run: pnpm exec playwright install chromium --with-deps
 
-      - name: 🔐 Install ejson
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y golang-go
-          go install github.com/Shopify/ejson/cmd/ejson@latest
-          echo "$HOME/go/bin" >> $GITHUB_PATH
-
       - name: 🧪 Run E2E tests
         # Customer Account tests are run separately in a different job
         # because they require a static redirect URL so we have a different CI
@@ -235,7 +228,13 @@ jobs:
         # The @customer-account tag is defined in e2e/specs/skeleton/customerAccount.spec.ts
         run: pnpm exec playwright test --grep-invert "@customer-account"
         env:
-          EJSON_PRIVATE_KEY: ${{ secrets.EJSON_PRIVATE_KEY }}
+          HYDROGEN_E2E_DISCOUNT_CODE_ACTIVE: ${{ secrets.HYDROGEN_E2E_DISCOUNT_CODE_ACTIVE }}
+          HYDROGEN_E2E_DISCOUNT_CODE_INACTIVE: ${{ secrets.HYDROGEN_E2E_DISCOUNT_CODE_INACTIVE }}
+          HYDROGEN_E2E_GIFT_CARD_CODE_1: ${{ secrets.HYDROGEN_E2E_GIFT_CARD_CODE_1 }}
+          HYDROGEN_E2E_GIFT_CARD_CODE_2: ${{ secrets.HYDROGEN_E2E_GIFT_CARD_CODE_2 }}
+          HYDROGEN_E2E_LOADTEST_HEADER: ${{ secrets.HYDROGEN_E2E_LOADTEST_HEADER }}
+          HYDROGEN_E2E_MULTIPASS_CUSTOMER_EMAIL: ${{ secrets.HYDROGEN_E2E_MULTIPASS_CUSTOMER_EMAIL }}
+          HYDROGEN_E2E_MULTIPASS_CUSTOMER_PASSWORD: ${{ secrets.HYDROGEN_E2E_MULTIPASS_CUSTOMER_PASSWORD }}
 
       - name: 📤 Upload Playwright Report
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
@@ -357,7 +356,8 @@ jobs:
       cancel-in-progress: false
     # Required secrets:
     #   OXYGEN_DEPLOYMENT_TOKEN_1000108386 — deploy token for the benchmark shop's Oxygen storefront
-    #   EJSON_PRIVATE_KEY — decrypts secrets.ejson to provide customer_account_email and loadtest_header
+    #   HYDROGEN_E2E_CUSTOMER_ACCOUNT_EMAIL — the test customer's email
+    #   HYDROGEN_E2E_LOADTEST_HEADER — the loadtest header that skips the one-time code
     # These correspond to the benchmark shop (drru00-at.myshopify.com / storefront 1000108386).
     # Update both if the test shop changes.
     steps:
@@ -435,19 +435,13 @@ jobs:
       - name: 🎭 Install Playwright Chromium
         run: pnpm exec playwright install chromium --with-deps
 
-      - name: 🔐 Install ejson
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y golang-go
-          go install github.com/Shopify/ejson/cmd/ejson@latest
-          echo "$HOME/go/bin" >> $GITHUB_PATH
-
       - name: 🧪 Run Customer Account E2E tests
         run: pnpm exec playwright test --project=skeleton e2e/specs/skeleton/customerAccount.spec.ts
         env:
           CUSTOMER_ACCOUNT_URL: ${{ steps.deployment_info.outputs.url }}
           OXYGEN_AUTH_BYPASS_TOKEN: ${{ steps.deployment_info.outputs.auth_bypass_token }}
-          EJSON_PRIVATE_KEY: ${{ secrets.EJSON_PRIVATE_KEY }}
+          HYDROGEN_E2E_CUSTOMER_ACCOUNT_EMAIL: ${{ secrets.HYDROGEN_E2E_CUSTOMER_ACCOUNT_EMAIL }}
+          HYDROGEN_E2E_LOADTEST_HEADER: ${{ secrets.HYDROGEN_E2E_LOADTEST_HEADER }}
 
       - name: 📤 Upload Playwright Report
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
