@@ -1,6 +1,13 @@
 import path from 'node:path';
-import {mkdir, writeFile, readFile, rm as remove} from 'node:fs/promises';
-import {temporaryDirectoryTask} from 'tempy';
+import {tmpdir} from 'node:os';
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  realpath,
+  rm as remove,
+} from 'node:fs/promises';
 import {it, vi, describe, expect} from 'vitest';
 import {transformWithEsbuild} from 'vite';
 import {buildAssetsUrl} from './assets.js';
@@ -299,13 +306,17 @@ type ReloadOptions = Partial<
  * @param setup Project setup before creating a MiniOxygen instance
  * @param runTest Test function that can fetch from MiniOxygen
  */
-function withFixtures(
+async function withFixtures(
   setup: (
     params: WithFixturesSetupParams,
   ) => Promise<void | Partial<ReloadOptions>>,
   runTest: (params: WithFixturesTestParams) => Promise<void>,
 ) {
-  return temporaryDirectoryTask(async (tmpDir) => {
+  // Resolve the system temporary directory's symlinks (macOS links it under
+  // /private), so that the fixture paths are real paths.
+  const tmpDir = await mkdtemp(path.join(await realpath(tmpdir()), path.sep));
+
+  try {
     const relativeDistClient = path.join('dist', 'client');
     const relativeDistWorker = path.join('dist', 'worker');
     const relativeWorkerEntry = path.join(relativeDistWorker, 'index.js');
@@ -406,5 +417,7 @@ function withFixtures(
     } finally {
       await miniOxygen.dispose();
     }
-  });
+  } finally {
+    await remove(tmpDir, {force: true, recursive: true});
+  }
 }
