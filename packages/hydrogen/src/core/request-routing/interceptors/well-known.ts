@@ -1,4 +1,4 @@
-import { PROXY_REQUEST_HEADER_DENYLIST } from "../../headers";
+import { STOREFRONT_PROXY_REQUEST_HEADER_DENYLIST } from "../../headers";
 import { WELL_KNOWN_RE } from "../../url";
 import { createProxyInterceptor } from "./proxy";
 
@@ -11,7 +11,7 @@ import { createProxyInterceptor } from "./proxy";
  */
 export const handleWellKnownProxy = createProxyInterceptor({
   match: WELL_KNOWN_RE,
-  requestHeaders: { deny: PROXY_REQUEST_HEADER_DENYLIST },
+  requestHeaders: { deny: STOREFRONT_PROXY_REQUEST_HEADER_DENYLIST },
   redirect: "follow",
   scope: "well-known-proxy",
 });

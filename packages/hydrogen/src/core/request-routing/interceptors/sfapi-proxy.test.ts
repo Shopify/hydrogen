@@ -260,6 +260,28 @@ describe("handleSfapiProxy", () => {
     expect(headers.get("authorization")).toBeNull();
   });
 
+  it.each([
+    "shopify-buyer-signals-input",
+    "shopify-buyer-signals-signature",
+    "shopify-storefront-buyer-authority",
+    "shopify-storefront-buyer-ja4",
+    "shopify-storefront-buyer-signature",
+    "shopify-storefront-buyer-signature-agent",
+    "shopify-storefront-buyer-signature-input",
+    "shopify-storefront-buyer-user-agent",
+    "signature",
+    "signature-agent",
+    "signature-input",
+  ])("does not forward the caller-set %s header", async (header) => {
+    await handleSfapiProxy(
+      createRequest("/api/2025-01/graphql.json", { headers: { [header]: "forged" } }),
+    );
+
+    const call = mockFetch.mock.calls[0];
+    assert(call, "expected fetch to be called");
+    expect(new Headers(call[1].headers).get(header)).toBeNull();
+  });
+
   it("does not set X-Shopify-Storefront-Access-Token from config", async () => {
     await handleSfapiProxy(createRequest("/api/2025-01/graphql.json"), defaultStoreUrl);
 
