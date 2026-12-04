@@ -193,4 +193,4 @@ After Shopify CLI releases a new version containing updated `@shopify/cli-hydrog
 
 ## Security concerns
 
-All content inside of `secrets.ejson` is sensitive and must NEVER be exposed. We have a pre-commit hook to encrypt any newly added secrets. Some of the secrets inside are used in E2E tests, so we must also be careful to NEVER `console.log` (or otherwise leak/print) anything that was derived from inside of `secrets.ejson`.
+The E2E test secrets (the `HYDROGEN_E2E_*` environment variables) are sensitive and must NEVER be exposed. Never commit their values, and NEVER `console.log` (or otherwise leak/print) anything that was derived from them.

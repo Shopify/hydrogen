@@ -15,8 +15,9 @@ const DEFAULT_OTP = '000000';
  *
  * The benchmark shop bypass allows OTP to be `000000` when the loadtest
  * header is present and the email ends in `@example.com`. The loadtest
- * header (loaded from `secrets.ejson` at runtime) is set globally via
- * `playwright.config.ts` `extraHTTPHeaders`, not per-request in this fixture.
+ * header (read from `HYDROGEN_E2E_LOADTEST_HEADER` at runtime) is set
+ * globally via `playwright.config.ts` `extraHTTPHeaders`, not per-request
+ * in this fixture.
  */
 export class CustomerAccountUtil {
   readonly page: Page;

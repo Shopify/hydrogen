@@ -5,8 +5,6 @@ up:
   - node:
       version: v24.13.0 # .nvmrc uses 'v24' for nvm flexibility; dev tool needs specific version
       package_manager: pnpm@10.16.1
-  - packages:
-      - ejson
   # The build runs as met? (not meet) so dev-up re-verifies by re-running it.
   # TURBO_FORCE bypasses turbo's shared worktree cache, which can serve
   # corrupted entries that replay logs without restoring output files.

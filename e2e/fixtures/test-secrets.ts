@@ -1,56 +1,48 @@
 /**
  * Test secrets loading module.
  *
- * Retrieves E2E test secrets via EJSON decryption. Uses a single code path
- * for both local development and CI:
+ * Reads E2E test secrets from environment variables named
+ * `HYDROGEN_E2E_<KEY>`, where `<KEY>` is the secret's name in upper case:
+ * `HYDROGEN_E2E_GIFT_CARD_CODE_1` gives the secret `gift_card_code_1`.
  *
- * - Local: Private key from /opt/ejson/keys/{public_key} (set up via setup script)
- * - CI: Private key from EJSON_PRIVATE_KEY env var, passed via --key-from-stdin
- *
- * This keeps secrets.ejson as the single source of truth for all secrets.
- * All fields under `e2e-testing` are automatically loaded - no code changes
- * needed when adding new secrets.
+ * - Local: export the variables in your shell
+ * - CI: GitHub Actions secrets with the same names
  */
 
-import {execFileSync} from 'node:child_process';
-import {existsSync} from 'node:fs';
-import path from 'node:path';
-
 /**
- * All secrets from the `e2e-testing` section of secrets.ejson.
- * Access any secret by its snake_case key name from the ejson file.
+ * All E2E test secrets that the environment sets, by their snake_case name.
  *
  * @example
- * // If secrets.ejson has: "e2e-testing": { "gift_card_code_1": "abc123" }
+ * // With HYDROGEN_E2E_GIFT_CARD_CODE_1=abc123 in the environment:
  * const secrets = getTestSecrets();
  * const code = secrets.gift_card_code_1; // "abc123"
  */
 export type TestSecrets = Record<string, string>;
 
-let cachedSecrets: TestSecrets | null = null;
+const ENV_PREFIX = 'HYDROGEN_E2E_';
 
 /**
- * Loads all secrets from the `e2e-testing` section of secrets.ejson.
- * Secrets are cached after first load.
- *
- * @throws Error if secrets cannot be loaded (ejson not configured)
+ * Reads every `HYDROGEN_E2E_*` environment variable that has a value.
  */
 export function getTestSecrets(): TestSecrets {
-  if (cachedSecrets) return cachedSecrets;
-
-  const fromEjson = loadFromEjson();
-  if (fromEjson) {
-    cachedSecrets = fromEjson;
-    return fromEjson;
+  const secrets: TestSecrets = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (name.startsWith(ENV_PREFIX) && value) {
+      secrets[name.slice(ENV_PREFIX.length).toLowerCase()] = value;
+    }
   }
 
-  throw new Error(
-    'Test secrets not available.\n\n' +
-      'Local development:\n' +
-      '  Run ./scripts/setup-ejson-private-key.sh to configure ejson\n\n' +
-      'CI environment:\n' +
-      '  Set EJSON_PRIVATE_KEY environment variable\n',
-  );
+  return secrets;
+}
+
+/**
+ * The environment variable that holds a secret.
+ *
+ * @example
+ * secretEnvName('gift_card_code_1'); // "HYDROGEN_E2E_GIFT_CARD_CODE_1"
+ */
+export function secretEnvName(key: string): string {
+  return `${ENV_PREFIX}${key.toUpperCase()}`;
 }
 
 /**
@@ -60,13 +52,12 @@ export function getTestSecrets(): TestSecrets {
  * const code = getRequiredSecret('gift_card_code_1');
  */
 export function getRequiredSecret(key: string): string {
-  const secrets = getTestSecrets();
-  const value = secrets[key];
+  const value = getTestSecrets()[key];
 
   if (!value) {
     throw new Error(
-      `Required secret "${key}" not found in secrets.ejson e2e-testing section.\n` +
-        `Available keys: ${Object.keys(secrets).join(', ') || '(none)'}`,
+      `Required secret "${key}" is not set.\n` +
+        `Set ${secretEnvName(key)} in the environment (a GitHub Actions secret in CI).`,
     );
   }
 
@@ -75,65 +66,21 @@ export function getRequiredSecret(key: string): string {
 
 /**
  * Returns the loadtest header as a key-value pair for use in Playwright's
- * `extraHTTPHeaders`. Falls back to an empty object if ejson is not configured.
+ * `extraHTTPHeaders`. Falls back to an empty object if the header is not set.
  *
  * WARNING: Any spec that calls `test.use({ extraHTTPHeaders })` must spread
  * these headers, otherwise the loadtest header is silently lost because
  * Playwright replaces (not merges) extraHTTPHeaders.
  */
 export function getLoadtestHeaders(): Record<string, string> {
-  try {
-    const secrets = getTestSecrets();
-    const header = secrets.loadtest_header;
-    if (header) return {[header]: 'true'};
-  } catch {
-    // The loadtest header is required for customer account OTP bypass —
-    // without it, tests fail cryptically minutes later with a redirect timeout.
-    console.warn(
-      '[loadtest-headers] Failed to load loadtest header from ejson secrets.\n' +
-        'Customer account tests will fail without it.\n' +
-        'Set up ejson: ./scripts/setup-ejson-private-key.sh',
-    );
-  }
+  const header = getTestSecrets().loadtest_header;
+  if (header) return {[header]: 'true'};
+
+  // The loadtest header is required for customer account OTP bypass —
+  // without it, tests fail cryptically minutes later with a redirect timeout.
+  console.warn(
+    `[loadtest-headers] ${secretEnvName('loadtest_header')} is not set.\n` +
+      'Customer account tests will fail without it.',
+  );
   return {};
-}
-
-function loadFromEjson(): TestSecrets | null {
-  const secretsPath = path.resolve(__dirname, '../../secrets.ejson');
-
-  if (!existsSync(secretsPath)) return null;
-
-  try {
-    const privateKey = process.env.EJSON_PRIVATE_KEY;
-
-    // If private key provided via env var, use --key-from-stdin
-    // Otherwise, rely on keydir (default /opt/ejson/keys)
-    const args = privateKey
-      ? ['decrypt', '--key-from-stdin', 'secrets.ejson']
-      : ['decrypt', 'secrets.ejson'];
-
-    const output = execFileSync('ejson', args, {
-      cwd: path.dirname(secretsPath),
-      encoding: 'utf-8',
-      input: privateKey, // piped to stdin when --key-from-stdin is set
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-
-    const secrets = JSON.parse(output) as Record<string, unknown>;
-    const e2eSection = secrets['e2e-testing'];
-
-    if (!e2eSection || typeof e2eSection !== 'object') return null;
-
-    // Filter to only string values (the actual secrets)
-    const e2eSecrets: TestSecrets = {};
-    for (const [key, value] of Object.entries(e2eSection)) {
-      if (typeof value === 'string') {
-        e2eSecrets[key] = value;
-      }
-    }
-
-    return Object.keys(e2eSecrets).length > 0 ? e2eSecrets : null;
-  } catch {
-    return null;
-  }
 }
