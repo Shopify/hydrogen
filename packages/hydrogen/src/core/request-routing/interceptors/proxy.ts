@@ -256,10 +256,18 @@ function buildProxyResponseHeaders(upstreamHeaders: Headers, allow?: readonly st
   return createProxyResponseHeaders(upstreamHeaders);
 }
 
-export function createProxyResponseHeaders(upstreamHeaders: Headers): Headers {
+function createProxyResponseHeaders(upstreamHeaders: Headers): Headers {
   const headers = new Headers(upstreamHeaders);
   headers.delete("content-encoding");
   headers.delete("content-length");
   headers.delete("server-timing");
+  return headers;
+}
+
+export function createStorefrontRouteResponseHeaders(resultHeaders: Headers): Headers {
+  const headers = createProxyResponseHeaders(resultHeaders);
+  // The client already saved these cookies in the request context, and applyResponseHeaders()
+  // decides whether the response may carry them.
+  headers.delete("set-cookie");
   return headers;
 }
