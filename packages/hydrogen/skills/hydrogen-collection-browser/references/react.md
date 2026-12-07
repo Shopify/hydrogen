@@ -23,9 +23,14 @@ import {
   type MoneyV2,
   type ProductFilter,
 } from "@shopify/hydrogen";
-import { CollectionProvider, useCollection, useCollectionForm } from "@shopify/hydrogen/react";
+import {
+  CollectionProvider,
+  useCollection,
+  useCollectionActions,
+  useCollectionForm,
+} from "@shopify/hydrogen/react";
 import type { ProductFilter as StorefrontApiProductFilter } from "@shopify/hydrogen/storefront-api-types";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type MouseEvent } from "react";
 ```
 
 Use `getSortByValue(...)` for option values so the `sort_by` query param round-trips through `parseCollectionParams()`:
@@ -108,7 +113,8 @@ export default function CollectionRoute({ loaderData }: Route.ComponentProps) {
         navigate(
           { search },
           {
-            replace: searchParams.size > 0,
+            // A chip or clear-all click pushes, like the link. See `onPlainClick` below.
+            replace: !takePushNextChange() && searchParams.size > 0,
             preventScrollReset: true,
           },
         )
@@ -386,18 +392,51 @@ function chipLabel(filter: ProductFilter, availableFilters: AvailableFilter[]): 
   return describeFilter(filter);
 }
 
+// True while `onPlainClick` runs its action. The store calls `onChange` synchronously during the
+// action, so the flag applies only to that change.
+let pushNextChange = false;
+
+// Runs the store action for a plain click, so `CollectionView` sends the update event. The link
+// still works without JavaScript and for clicks with a modifier key or another button.
+function onPlainClick(action: () => void) {
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    pushNextChange = true;
+    try {
+      action();
+    } finally {
+      pushNextChange = false;
+    }
+  };
+}
+
+// Returns true for a change from `onPlainClick`, and clears the flag. Call it once in `onChange`.
+function takePushNextChange(): boolean {
+  const push = pushNextChange;
+  pushNextChange = false;
+  return push;
+}
+
 function ActiveFilterChip({ availableFilters, collectionPath, filter, state }: Props) {
+  const { toggleFilter } = useCollectionActions();
   const currentParams = serializeCollectionParams(state);
   const removal = getFilterRemovalUrl(currentParams, filter);
   const href = removal === "?" ? collectionPath : `${collectionPath}${removal}`;
 
   return (
-    <a href={href}>
+    <a href={href} onClick={onPlainClick(() => toggleFilter(filter))}>
       {chipLabel(filter, availableFilters)}
     </a>
   );
 }
 ```
+
+Render clear-all the same way: a link for no-JS and modified clicks, with `onClick={onPlainClick(reset)}` from `useCollectionActions()`.
+
+A followed link pushes a history entry. The store action goes through `onChange`, which replaces the entry when the URL has a search. So in `onChange`, call `takePushNextChange()` and push when it returns true: `replace: !takePushNextChange() && searchParams.size > 0`. Then Back returns to the filtered results. Filter checkboxes, sort, and price still replace. Export both helpers from one module when the chips and the route are in different files.
 
 When passing `browse.filters` into a `gql()` query variable typed from Storefront API introspection, match the app's established pattern. The Hydrogen examples cast the parsed filters to the generated Storefront API `ProductFilter` type at the query variable boundary:
 
@@ -420,7 +459,9 @@ Use the same binding with a synthetic handle:
 <CollectionProvider
   data={{ handle: `search:${term}`, dataSearch }}
   urlSearch={searchParams.toString()}
-  onChange={(search) => navigate({ search }, { replace: searchParams.size > 0 })}
+  onChange={(search) =>
+    navigate({ search }, { replace: !takePushNextChange() && searchParams.size > 0 })
+  }
 >
   <input type="hidden" name="q" value={term} />
 </CollectionProvider>
