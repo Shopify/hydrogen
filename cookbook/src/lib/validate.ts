@@ -425,42 +425,45 @@ export function validateRecipe(params: {
       return false;
     }
 
-    const validationResult = withResolvedCatalog(() => {
-      console.log(`- 🧑‍🍳 Applying recipe '${recipeTitle}'`);
-      applyRecipe({
-        recipeTitle,
-      });
+    // Apply the recipe before resolving `workspace:` and `catalog:` references:
+    // the patches are made against the committed template, so a hunk with one
+    // of those lines as context fails to apply to the resolved file.
+    console.log(`- 🧑‍🍳 Applying recipe '${recipeTitle}'`);
+    applyRecipe({
+      recipeTitle,
+    });
 
-      try {
-        const conflictFiles = execSync(
-          `find ${TEMPLATE_PATH} -name "*.orig" -o -name "*.rej"`,
-          {
-            encoding: 'utf-8',
-            stdio: 'pipe',
-          },
-        )
-          .trim()
-          .split('\n')
-          .filter(Boolean);
+    try {
+      const conflictFiles = execSync(
+        `find ${TEMPLATE_PATH} -name "*.orig" -o -name "*.rej"`,
+        {
+          encoding: 'utf-8',
+          stdio: 'pipe',
+        },
+      )
+        .trim()
+        .split('\n')
+        .filter(Boolean);
 
-        if (conflictFiles.length > 0) {
-          console.error(`\n❌ Conflict files detected in template directory:`);
-          conflictFiles.forEach((file) => {
-            console.error(`   - ${file}`);
-          });
-          console.error(
-            `\nThese files will cause TypeScript errors during validation.`,
-          );
-          console.error(
-            `Please resolve patch conflicts before running validation.`,
-          );
-          return false;
-        }
-      } catch (e) {
-        // Ignore errors from find command (e.g., if template directory doesn't exist).
-        // This is an optional safety check; subsequent validation commands (typecheck, build) will catch any real issues.
+      if (conflictFiles.length > 0) {
+        console.error(`\n❌ Conflict files detected in template directory:`);
+        conflictFiles.forEach((file) => {
+          console.error(`   - ${file}`);
+        });
+        console.error(
+          `\nThese files will cause TypeScript errors during validation.`,
+        );
+        console.error(
+          `Please resolve patch conflicts before running validation.`,
+        );
+        return false;
       }
+    } catch (e) {
+      // Ignore errors from find command (e.g., if template directory doesn't exist).
+      // This is an optional safety check; subsequent validation commands (typecheck, build) will catch any real issues.
+    }
 
+    const validationResult = withResolvedCatalog(() => {
       const validationCommands: Command[] = [
         ...(hydrogenPackagesVersion != null
           ? [installHydrogenPackages(hydrogenPackagesVersion)]
