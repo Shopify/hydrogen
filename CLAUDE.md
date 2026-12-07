@@ -137,14 +137,14 @@ See the "Technical Details: The Bundling Chain" section above. If you only bump 
 
 **Scenario B: Change affects the `init` command, scaffolding process, or CLI assets**
 - Bump both `@shopify/cli-hydrogen` and `@shopify/create-hydrogen`
-- Examples: changes to how `hydrogen init` (which powers `npm create @shopify/hydrogen`) works; changes to virtual-route templates or other files in `packages/cli/assets/`
+- Examples: changes to how `hydrogen init` (which powers `npm create @shopify/hydrogen`) works; changes to files in `packages/cli/assets/`
 
 <details>
 <summary>When does a CLI change affect scaffolding?</summary>
 
 `create-hydrogen` bundles two things from `@shopify/cli-hydrogen`:
 1. **The `init` command code** — tree-shaken from the `init` entry point and its transitive dependencies only
-2. **The full `dist/assets` directory** — templates, virtual routes, tailwind configs, and other shared assets
+2. **The full `dist/assets` directory** — templates, tailwind configs, and other shared assets
 
 **"Does this change affect the `init` command, or any files in `packages/cli/assets/`?"**
 
