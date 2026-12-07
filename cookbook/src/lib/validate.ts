@@ -561,7 +561,13 @@ function runScriptCommand(script: string): string {
 
 function installDependencies(): Command {
   return {
-    command: packageManager === 'pnpm' ? 'pnpm install' : 'npm install',
+    // The install runs while `workspace:` and `catalog:` references are
+    // resolved, so the manifests no longer match the committed lockfile. pnpm
+    // uses a frozen lockfile in CI by default and would refuse to install.
+    command:
+      packageManager === 'pnpm'
+        ? 'pnpm install --no-frozen-lockfile'
+        : 'npm install',
     options: {cwd: TEMPLATE_PATH, encoding: 'buffer'},
   };
 }
