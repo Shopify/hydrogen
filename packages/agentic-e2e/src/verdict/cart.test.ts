@@ -1,17 +1,27 @@
+import assert from "node:assert/strict";
+
 import { describe, expect, it, vi } from "vitest";
 
+import type { RecordedStandardEvent } from "../shopify/standard-events.ts";
 import {
-  CART_LINES_UPDATE_EVENT_NAME,
-  type RecordedStandardEvent,
-} from "./shopify/standard-events.ts";
+  add,
+  collectionView,
+  failed,
+  log,
+  productView,
+  settled,
+  VARIANT,
+  change as lineChange,
+  type Message,
+} from "../test-fixtures/standard-event-messages.ts";
 import {
+  addRecorded,
   cartLineChangesDecided,
   followCartLine,
   verifyAdd,
   verifyCartLineChanges,
-} from "./verdict.ts";
+} from "./cart.ts";
 
-const VARIANT = "gid://shopify/ProductVariant/1";
 const GIFT = "gid://shopify/ProductVariant/99";
 const PASS =
   "One add event held exactly 1 unit of the pinned variant and resolved with a cart, without cart user errors or stock or availability warnings.";
@@ -27,57 +37,10 @@ const NOT_OBJECT = "An add event promise resolved with a value that is not an ob
 const MALFORMED = "An add event resolved with userErrors or warnings that are not arrays.";
 const NO_CART = "An add event resolved without a cart.";
 const MORE_THAN_ONE = "More than one add event was recorded.";
-
-type Message = RecordedStandardEvent extends infer T
-  ? T extends RecordedStandardEvent
-    ? Omit<T, "order">
-    : never
-  : never;
-type Line = { id?: string | null; merchandiseId: string | null; quantity: number | null };
 type ResultLine = { id: string | null; quantity: number | null };
-
-function add(id: string, lines: Line[] = [{ merchandiseId: VARIANT, quantity: 1 }]): Message {
-  return {
-    name: CART_LINES_UPDATE_EVENT_NAME,
-    phase: "input",
-    id,
-    action: "add",
-    lines: lines.map((line) => ({ id: null, ...line })),
-    hasPromise: true,
-  };
-}
 
 function addWithoutPromise(id: string): Message {
   return { ...add(id), hasPromise: false } as Message;
-}
-
-type Settled = Extract<Message, { phase: "settled" }>;
-
-function settled(
-  id: string,
-  userErrors: number | null = 0,
-  fields: Partial<Pick<Settled, "isObject" | "hasCart" | "warningCodes" | "lines">> = {},
-): Message {
-  return {
-    name: CART_LINES_UPDATE_EVENT_NAME,
-    phase: "settled",
-    id,
-    isObject: true,
-    hasCart: true,
-    userErrors,
-    warningCodes: [],
-    lines: null,
-    ...fields,
-  };
-}
-
-function failed(id: string): Message {
-  return { name: CART_LINES_UPDATE_EVENT_NAME, phase: "failed", id };
-}
-
-/** A live event list, in receive order. */
-function log(...messages: Message[]): RecordedStandardEvent[] {
-  return messages.map((message, order) => ({ ...message, order }));
 }
 
 function push(events: RecordedStandardEvent[], message: Message): void {
@@ -309,14 +272,7 @@ const OTHER_LINE = "gid://shopify/CartLine/other?cart=secret-token";
 
 /** An `update` (or `remove` for 0) input that sets `line` to `quantity`. */
 function change(id: string, quantity: number, line = LINE): Message {
-  return {
-    name: CART_LINES_UPDATE_EVENT_NAME,
-    phase: "input",
-    id,
-    action: quantity === 0 ? "remove" : "update",
-    lines: [{ id: line, merchandiseId: null, quantity }],
-    hasPromise: true,
-  };
+  return lineChange(id, quantity, line);
 }
 
 /** A resolved result whose cart has `lines`. */
@@ -644,6 +600,23 @@ function stepsRun([first = 1, ...rest]: number[]): Message[] {
   return messages;
 }
 
+describe("addRecorded", () => {
+  it.each([
+    { case: "no event", messages: [], agentStart: 0, recorded: false },
+    { case: "an add before agentStart", messages: [add("old")], agentStart: 1, recorded: false },
+    { case: "an update", messages: [change("u1", 2)], agentStart: 0, recorded: false },
+    { case: "an add outcome", messages: [settled("a")], agentStart: 0, recorded: false },
+    {
+      case: "an add at agentStart",
+      messages: [add("old"), add("a")],
+      agentStart: 1,
+      recorded: true,
+    },
+  ])("is $recorded after $case", ({ messages, agentStart, recorded }) => {
+    expect(addRecorded(log(...messages), agentStart)).toBe(recorded);
+  });
+});
+
 describe("followCartLine and cartLineChangesDecided", () => {
   it.each([
     { case: "no event", messages: [], follow: { status: "waiting" }, decided: false },
@@ -740,5 +713,36 @@ describe("followCartLine and cartLineChangesDecided", () => {
     const events = log(change("old", 2), failed("old"), ...added());
 
     expect(cartLineChangesDecided(events, 2)).toBe(false);
+  });
+});
+
+describe("cart verdicts with view messages", () => {
+  it("ignore collection and product views between cart events", async () => {
+    const views = [
+      collectionView("frontpage"),
+      productView("page", "board"),
+      productView("collection", "board"),
+    ];
+    const [first, ...rest] = fullRun();
+    assert(first, "fullRun has an add.");
+    const events = log(...views, first, ...views, ...rest, ...views);
+
+    await expect(verifyChanges(events)).resolves.toEqual({ status: "pass", reason: LINE_PASS });
+    expect(cartLineChangesDecided(events, 0)).toBe(true);
+    await expect(verify(log(...views, add("a"), ...views, settled("a")))).resolves.toEqual({
+      status: "pass",
+      reason: PASS,
+    });
+  });
+
+  it("do not count views as add events", async () => {
+    const views = log(collectionView("frontpage"), productView("page", "board"));
+
+    await expect(verify(views)).resolves.toEqual({ status: "indeterminate", reason: NO_ADD });
+    await expect(verifyChanges(views)).resolves.toEqual({
+      status: "indeterminate",
+      reason: NO_ADD,
+    });
+    expect(cartLineChangesDecided(views, 0)).toBe(false);
   });
 });
