@@ -52,6 +52,27 @@ export function buildChangeQuantityAndRemoveObjective({
 }
 
 /**
+ * The agent task of `hand-off-to-checkout`: the same product sentences as
+ * {@link buildAddToCartObjective}, then add 1 unit, open the cart if needed, and go to checkout with
+ * the store's Checkout button, not an express or accelerated payment button. The task ends as soon
+ * as checkout starts to open.
+ */
+export function buildHandOffToCheckoutObjective({
+  pinned,
+  context,
+}: ObjectiveInput<PinnedVariant>): string {
+  return [
+    ...productSentences({ pinned, context }),
+    ADD_ONE_UNIT,
+    "Then open the cart if it is not open, and go to checkout with the store's Checkout button.",
+    "Do not use Shop Pay, PayPal, Apple Pay, Google Pay, or any other express or accelerated payment button.",
+    "As soon as checkout starts to open, stop and report that you went to checkout.",
+    "Do not enter any information on the checkout page.",
+    NO_PERSONAL_DATA,
+  ].join(" ");
+}
+
+/**
  * The agent task of `browse-from-collection`: the collection page is already open, and the agent
  * opens the pinned product's page from it, with the page's own links, cards, and paging only. The
  * task ends when the product page is open.

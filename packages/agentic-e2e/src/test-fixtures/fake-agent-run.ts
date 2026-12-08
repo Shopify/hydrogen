@@ -24,11 +24,19 @@ import {
 /** A Hydrogen-shaped cart line ID: it holds the cart token. */
 export const CART_LINE_ID = "gid://shopify/CartLine/1?cart=secret-cart-token";
 
+/** A checkout URL on the checkout host, with a locale segment and a query. */
+export const CHECKOUT_URL = "https://checkout.example/checkouts/cn/secret-cart-token/en-us?_r=1";
+
 /** Calls in order, to check the order of work. Cleared by {@link resetFakeAgentRun}. */
 export const calls: string[] = [];
 /** The arguments of each call of the log's wait. Cleared by {@link resetFakeAgentRun}. */
 export const waits: Array<{ ms: number; signal: AbortSignal }> = [];
 let current = new StandardEventLog();
+/** A frame of the fake page: the main frame, or an iframe. */
+type FakeFrame = { url: () => string };
+const mainFrame: FakeFrame = { url: () => "" };
+/** The `framenavigated` listeners of the current fake page. */
+let frameListeners: Array<(frame: FakeFrame) => void> = [];
 
 /** What one agent run does in the page, in order. It can wait, and it can reject. */
 export type Script = (input: AgentRunInput) => void | Promise<void>;
@@ -40,6 +48,8 @@ export function resetFakeAgentRun(): void {
   calls.length = 0;
   waits.length = 0;
   current = new StandardEventLog();
+  frameListeners = [];
+  mainFrame.url = () => "";
 }
 
 /** The Standard Event log of the current run. */
@@ -76,9 +86,15 @@ export function fakeAgentRun({
       calls.push(name);
       return value;
     };
+  frameListeners = [];
   const page: Record<string, Mock> = {
     goto: vi.fn(track("goto", { status: () => 200 })),
     waitForFunction: vi.fn(track("ready", undefined)),
+    // Only `framenavigated`: the checkout navigation recorder listens to it.
+    on: vi.fn((event: string, listener: (frame: FakeFrame) => void) => {
+      if (event === "framenavigated") frameListeners.push(listener);
+    }),
+    mainFrame: vi.fn(() => mainFrame),
   };
   for (const [name, implementation] of Object.entries(pageOverrides)) {
     if (implementation !== undefined) page[name] = vi.fn(implementation);
@@ -125,6 +141,26 @@ export function fakeAgentRun({
 
 /** Records nothing. */
 export const nothing: Script = () => undefined;
+
+/**
+ * Records the 1-unit add of `variantId` and its resolved outcome, then navigates the main frame to
+ * each URL in `urls`.
+ */
+export function addThenNavigate(urls = [CHECKOUT_URL], variantId = VARIANT): Script {
+  return () => {
+    recordAdd(variantId);
+    recordOutcome("settled");
+    for (const url of urls) navigate(url);
+  };
+}
+
+/** Navigates a frame of the fake page to `url`: the main frame, or an iframe with `iframe`. */
+export function navigate(url: string, { iframe = false } = {}): void {
+  calls.push(`${iframe ? "iframe" : "main frame"} navigation`);
+  const frame = iframe ? { url: () => url } : mainFrame;
+  if (!iframe) mainFrame.url = () => url;
+  for (const listener of frameListeners) listener(frame);
+}
 
 /** Records the 1-unit add of `variantId`, then its resolved outcome. */
 export function addAndSettle(variantId = VARIANT): Script {
