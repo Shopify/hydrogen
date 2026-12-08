@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { configureLogging } from "../../logging";
 import { createShopifyRequestContext } from "../../request-context";
@@ -45,7 +45,7 @@ async function getResponse(result: ReturnType<HydrogenRouteInterceptor>): Promis
 }
 
 describe("createProxyInterceptor", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn().mockResolvedValue(new Response("ok"));

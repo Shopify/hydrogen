@@ -8,6 +8,7 @@ import { CART_DRAWER_ID, closeCartDrawer, configureOpenCartAction } from "@/lib/
 import { content } from "@/lib/content";
 
 import { CartContent } from "./CartContent";
+import { CartStatus } from "./CartStatus";
 
 export function CartDrawer() {
   return (
@@ -17,6 +18,8 @@ export function CartDrawer() {
       aria-labelledby="cart-drawer-title"
       closedby="any"
     >
+      {/* Outside the Suspense boundary, so it sees a cart change that starts before the cart loads. */}
+      <CartStatus />
       <Suspense fallback={<div role="status">Loading cart...</div>}>
         <CartDrawerInner />
       </Suspense>

@@ -12,6 +12,8 @@ const DECREASE_CONTROL_NAME = /decrease|^[-−]$/i;
 const CART_ENDPOINT_PATTERN = "**/api/cart";
 const CART_TOTALS_UPDATING_TEXT = "Updating cart totals";
 const CART_TOTALS_UPDATED_TEXT = "Cart totals updated";
+// How much slower than the host CPU the slow-device test runs the page.
+const SLOW_DEVICE_CPU_THROTTLING_RATE = 6;
 
 type CartExpectation = {
   readonly cartPath: string;
@@ -20,6 +22,16 @@ type CartExpectation = {
 };
 
 test("cart accepts selected variant", async ({ data, page }) => {
+  await addProductToCart(page, data.products, data.paths.cart);
+});
+
+// A slow device hydrates the page late, so an add can settle before cart UI that waits for the
+// cart's first load has mounted. The status region must still report the change.
+test("cart status reports an add on a slow device", async ({ browserName, data, page }) => {
+  test.skip(browserName !== "chromium", "CPU throttling needs the Chrome DevTools Protocol");
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setCPUThrottlingRate", { rate: SLOW_DEVICE_CPU_THROTTLING_RATE });
+
   await addProductToCart(page, data.products, data.paths.cart);
 });
 

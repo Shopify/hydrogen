@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { useCart, useCartForm, useSuspenseCart } from "@/lib/cart";
 import { content } from "@/lib/content";
 import { formatPrice } from "@/lib/money";
 
 import { CartLineItem } from "./CartLineItem";
+import { isCartTotalsPending } from "./CartStatus";
 
 export function CartContent() {
   const lineRefs = useRef(new Map<string, HTMLLIElement>());
@@ -18,7 +19,7 @@ export function CartContent() {
   const cart = useSuspenseCart((state) => state.data);
   const pending = useCart((state) => state.pending);
   const networkErrors = useCart((state) => state.errors.network);
-  const isPending = pending.lines.size > 0 || pending.note || pending.discountCodes.size > 0;
+  const isPending = isCartTotalsPending(pending);
   const lines = cart.lines.nodes;
   const totalQuantity = cart.totalQuantity;
   const subtotal = cart.cost.subtotalAmount;
@@ -57,7 +58,7 @@ export function CartContent() {
 
   return (
     <>
-      <CartStatus isPending={isPending} networkErrors={networkErrors} />
+      <CartNetworkErrors networkErrors={networkErrors} />
       {isEmpty ? (
         <div
           ref={emptyCartRef}
@@ -177,40 +178,14 @@ export function CartContent() {
   );
 }
 
-function CartStatus({
-  isPending,
-  networkErrors,
-}: {
-  isPending: boolean;
-  networkErrors: readonly { message: string }[];
-}) {
-  const message = useCartStatusMessage(isPending, networkErrors.length > 0);
+function CartNetworkErrors({ networkErrors }: { networkErrors: readonly { message: string }[] }) {
+  if (networkErrors.length === 0) return null;
+
   return (
-    <>
-      <span role="status" className="sr-only">
-        {message}
-      </span>
-      {networkErrors.length > 0 ? (
-        <div role="alert" aria-atomic="true" className="mb-3 text-sm">
-          {networkErrors.map((error, index) => (
-            <p key={`${error.message}-${index}`}>{error.message}</p>
-          ))}
-        </div>
-      ) : null}
-    </>
+    <div role="alert" aria-atomic="true" className="mb-3 text-sm">
+      {networkErrors.map((error, index) => (
+        <p key={`${error.message}-${index}`}>{error.message}</p>
+      ))}
+    </div>
   );
-}
-
-function useCartStatusMessage(isPending: boolean, hasNetworkErrors: boolean): string {
-  const [previousPending, setPreviousPending] = useState(isPending);
-  const [sawPending, setSawPending] = useState(isPending);
-
-  if (previousPending !== isPending) {
-    setPreviousPending(isPending);
-    if (isPending) setSawPending(true);
-  }
-
-  if (isPending) return "Updating cart totals";
-  if (sawPending && !hasNetworkErrors) return "Cart totals updated";
-  return "";
 }

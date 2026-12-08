@@ -6,9 +6,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('vite/module-runner', () => ({
   EvaluatedModuleNode: class {},
-  ModuleRunner: vi.fn(() => ({
-    import: mocks.importModule,
-  })),
+  ModuleRunner: vi.fn(function () {
+    return {
+      import: mocks.importModule,
+    };
+  }),
   ssrModuleExportsKey: Symbol.for('ssrModuleExportsKey'),
 }));
 

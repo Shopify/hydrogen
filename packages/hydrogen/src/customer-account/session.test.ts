@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../client/client";
 import { createCartServerHandlers } from "../core/cart/server-handlers";
@@ -156,12 +156,12 @@ function validPendingLogin(
   };
 }
 
-function getFetchBody(fetchMock: ReturnType<typeof vi.fn>) {
+function getFetchBody(fetchMock: Mock) {
   const [, init] = fetchMock.mock.calls[0];
   return new URLSearchParams(String((init as RequestInit).body));
 }
 
-function getFetchHeaders(fetchMock: ReturnType<typeof vi.fn>) {
+function getFetchHeaders(fetchMock: Mock) {
   const [, init] = fetchMock.mock.calls[0];
   return new Headers((init as RequestInit).headers);
 }
@@ -250,7 +250,7 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-function getCartMutationVariables(storefrontFetch: ReturnType<typeof vi.fn>) {
+function getCartMutationVariables(storefrontFetch: Mock) {
   const [, init] = storefrontFetch.mock.calls[0];
   return JSON.parse(String((init as RequestInit).body)).variables as Record<string, unknown>;
 }
@@ -1620,7 +1620,7 @@ describe("account widget data route", () => {
     );
   }
 
-  function getCartMutations(storefrontFetch: ReturnType<typeof vi.fn>) {
+  function getCartMutations(storefrontFetch: Mock) {
     return storefrontFetch.mock.calls
       .map(([, init]) => init as RequestInit)
       .filter(isCartMutation)
@@ -1647,7 +1647,7 @@ describe("account widget data route", () => {
     });
   }
 
-  function getCustomerAccountApiCalls(fetchMock: ReturnType<typeof vi.fn>) {
+  function getCustomerAccountApiCalls(fetchMock: Mock) {
     return fetchMock.mock.calls.filter(([input]) =>
       String(input).startsWith(CUSTOMER_ACCOUNT_API_URL_PREFIX),
     );
@@ -1665,8 +1665,8 @@ describe("account widget data route", () => {
     url?: string;
     signal?: AbortSignal;
     sessionManager?: TestSessionManager;
-    fetch?: ReturnType<typeof vi.fn>;
-    storefrontFetch?: ReturnType<typeof vi.fn>;
+    fetch?: Mock;
+    storefrontFetch?: Mock;
     customerSession?: CustomerSession;
     withCart?: boolean;
   } = {}) {
@@ -2124,7 +2124,7 @@ describe("account widget data route", () => {
 
   const customerData = () => jsonResponse({ data: { customer: CUSTOMER } });
 
-  function getTokenCalls(fetchMock: ReturnType<typeof vi.fn>) {
+  function getTokenCalls(fetchMock: Mock) {
     return fetchMock.mock.calls.filter(
       ([input]) => !String(input).startsWith(CUSTOMER_ACCOUNT_API_URL_PREFIX),
     );

@@ -71,6 +71,8 @@ describe("shopify scripts", () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    // `restoreAllMocks` only restores `vi.spyOn` spies, so clear the module mock's calls too.
+    vi.clearAllMocks();
     vi.mocked(loadScript).mockResolvedValue(true);
     vi.unstubAllGlobals();
     delete (window as any).Shopify;

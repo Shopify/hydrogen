@@ -3,6 +3,7 @@ import { Suspense } from "react";
 
 import { CartCheckoutButton } from "@/components/CartCheckoutButton";
 import { CartContent } from "@/components/CartContent";
+import { CartStatus } from "@/components/CartStatus";
 import { CartViewedTracker } from "@/components/CartViewedTracker";
 import { content } from "@/lib/content";
 import { canonicalUrl } from "@/lib/site";
@@ -35,6 +36,8 @@ export default function CartPage() {
       <h1 className="type-display mb-8">{content.cart.title}</h1>
 
       <div className="mx-auto max-w-2xl">
+        {/* Outside the Suspense boundary, so it sees a cart change that starts before the cart loads. */}
+        <CartStatus />
         <Suspense fallback={<div role="status">Loading cart...</div>}>
           <CartContent />
           <CartCheckoutButton />

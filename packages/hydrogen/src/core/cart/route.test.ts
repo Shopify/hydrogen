@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../../client/client";
 import { createCustomerSession } from "../../customer-account/session";
@@ -201,7 +201,7 @@ function createCartCustomerSession(
 }
 
 describe("createCartServerHandlers", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn();

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../../../client/client";
 import { defineShopifyI18n } from "../../i18n/define";
@@ -45,7 +45,7 @@ function requestManifest({
 }
 
 describe("Hydrogen manifest route", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn();

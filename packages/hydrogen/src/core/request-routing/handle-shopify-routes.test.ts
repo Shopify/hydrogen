@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../../client/client";
 import { StorefrontApiError } from "../../client/errors";
@@ -81,7 +81,7 @@ function createTestSessionManager(request: Request) {
 }
 
 describe("handleShopifyRoutes", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));

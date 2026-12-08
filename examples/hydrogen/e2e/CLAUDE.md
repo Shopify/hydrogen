@@ -323,13 +323,13 @@ getCartLineItems() {
 **Prerequisites:**
 - Shopify CLI authenticated: `cd examples/hydrogen && pnpm exec shopify auth login`
 - Skeleton linked to benchmark store: `cd examples/hydrogen && pnpm exec shopify hydrogen link`
-- ejson configured (`./scripts/setup-ejson-private-key.sh`) — required for both the test email and the loadtest header (OTP bypass)
+- The test email and the loadtest header (OTP bypass). In a checkout with `examples/hydrogen/secrets.ejson`, configure ejson: `pnpm run examples:secrets:setup`. A checkout without it, such as a clone of the public repository, sets `HYDROGEN_E2E_SECRETS_FILE` to a JSON file with `customer_account_email` and `loadtest_header`.
 
 ```bash
-# With ejson configured:
+# With ejson configured, or HYDROGEN_E2E_SECRETS_FILE set:
 pnpm exec playwright test --project=skeleton e2e/specs/skeleton/customerAccount.spec.ts
 
-# Override test email (ejson is still required for the loadtest header):
+# Override test email (the loadtest header still comes from ejson or HYDROGEN_E2E_SECRETS_FILE):
 CUSTOMER_ACCOUNT_TEST_EMAIL="hydrogen-e2e-test@example.com" \
   pnpm exec playwright test --project=skeleton e2e/specs/skeleton/customerAccount.spec.ts
 

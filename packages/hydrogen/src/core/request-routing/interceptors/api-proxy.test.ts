@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { SHOPIFY_STOREFRONT_ORIGIN_HEADER } from "../../headers";
 import { configureLogging } from "../../logging";
@@ -36,7 +36,7 @@ function handleShopifyApiProxy(request: Request) {
 }
 
 describe("handleShopifyApiProxy", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   afterEach(() => {
     configureLogging({});

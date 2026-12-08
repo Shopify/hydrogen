@@ -78,6 +78,8 @@ Each line must expose:
 
 Cart totals must expose a `role="status"` region that says `Updating cart totals` while cart totals are stale, then `Cart totals updated` after mutation settlement. Do not announce `Cart totals updated` on initial idle render before a mutation cycle. The region may be visually hidden if it remains available to assistive technology.
 
+Mount the status region with the page, outside any boundary that waits for the cart to load, and keep it mounted. On a slow device an Add to cart can start and settle before that load finishes, and a region that mounts after the change never reports it. One cart test runs with the browser's CPU slowed six times to check this.
+
 Accessible labels are preferred. Broad data-testid attributes should only be used when a semantic role or label cannot express the user-facing concept.
 
 ## Checkout Handoff

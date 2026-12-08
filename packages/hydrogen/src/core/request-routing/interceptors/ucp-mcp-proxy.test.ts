@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { configureLogging } from "../../logging";
 import { createShopifyRequestContext } from "../../request-context";
@@ -50,7 +50,7 @@ function handleUcpMcpProxy(request: Request) {
 }
 
 describe("handleUcpMcpProxy", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn().mockResolvedValue(

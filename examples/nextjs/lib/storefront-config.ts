@@ -17,7 +17,7 @@ import { getOptionalPrivateStorefrontToken } from "./env";
  *
  * mock.shop is a catalog of fictional stores, not one store. The default store at
  * `mock.shop` sells apparel basics; every other store lives on its own host
- * (pets.mock.shop, ...) and is listed at https://mock.shop/llms.txt. Setting
+ * (for example, pets.mock.shop). Find a host using the search at https://mock.shop/llms.txt. Setting
  * `NEXT_PUBLIC_STORE_DOMAIN` to one of those hosts selects that catalog and keeps
  * the app in mock mode.
  */
@@ -67,7 +67,7 @@ export function resolveStorefrontConfig(): ResolvedStorefrontConfig {
       mockShopFallbackWarned = true;
       console.warn(
         `[hydrogen-example-nextjs] Running against mock.shop (${storeDomain}). ` +
-          `Other mock stores are listed at https://mock.shop/llms.txt. Set ` +
+          `Find other mock stores using the search at https://mock.shop/llms.txt. Set ` +
           `PRIVATE_STOREFRONT_API_TOKEN and NEXT_PUBLIC_STORE_DOMAIN to hit a real store.`,
       );
     }

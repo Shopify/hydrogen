@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../../client/client";
 import { gql } from "../../graphql";
@@ -96,7 +96,7 @@ function parseGraphqlVariables(fetchCall: unknown[]) {
 }
 
 describe("createPredictiveSearchServerHandlers", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn();

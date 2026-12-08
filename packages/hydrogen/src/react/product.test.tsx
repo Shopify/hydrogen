@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode, type SubmitEvent as ReactSubmitEvent } from "react";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 
 import { createCartStore, type CartStore, type CreateCartStoreOptions } from "../core/cart/cart";
 import type { CartData, CartLine, CartState } from "../core/cart/state";
@@ -606,7 +606,7 @@ describe("useProductForm", () => {
       const { result } = renderHook(() => useProductForm(store));
 
       let resolveSubmit!: () => void;
-      (cartStore.handleFormSubmit as ReturnType<typeof vi.fn>).mockImplementation(
+      (cartStore.handleFormSubmit as Mock).mockImplementation(
         () =>
           new Promise<void>((r) => {
             resolveSubmit = r;
@@ -631,7 +631,7 @@ describe("useProductForm", () => {
       const { result } = renderHook(() => useProductForm(store));
 
       let rejectSubmit!: (err: Error) => void;
-      (cartStore.handleFormSubmit as ReturnType<typeof vi.fn>).mockImplementation(
+      (cartStore.handleFormSubmit as Mock).mockImplementation(
         () =>
           new Promise<void>((_, rej) => {
             rejectSubmit = rej;
@@ -656,7 +656,7 @@ describe("useProductForm", () => {
       const { result, unmount } = renderHook(() => useProductForm(store));
 
       let resolveSubmit!: () => void;
-      (cartStore.handleFormSubmit as ReturnType<typeof vi.fn>).mockImplementation(
+      (cartStore.handleFormSubmit as Mock).mockImplementation(
         () =>
           new Promise<void>((r) => {
             resolveSubmit = r;

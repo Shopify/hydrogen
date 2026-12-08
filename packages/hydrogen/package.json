@@ -128,7 +128,7 @@
     "tsdown": "^0.21.10",
     "typescript": "catalog:",
     "vite": "^8.0.7",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0",
