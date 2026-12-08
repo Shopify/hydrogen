@@ -17,13 +17,12 @@ Deploy Hydrogen on Node.js with Express instead of Shopify Oxygen
 # User Intent Recognition
 
 <user_queries>
-
 - How do I deploy Hydrogen to Node.js instead of Oxygen?
 - How can I use Express with Hydrogen?
 - How do I deploy Hydrogen to Heroku/AWS/Vercel?
 - How to run Hydrogen without Shopify Oxygen?
 - Can I use Hydrogen with my own server?
-  </user_queries>
+</user_queries>
 
 # Troubleshooting
 
@@ -54,7 +53,6 @@ Hydrogen functionality including GraphQL codegen and Storefront API integration 
 Oxygen-specific features with Express equivalents.
 
 Key changes:
-
 - Replaces Oxygen server with Express server
 - Uses Vite for development with hot module replacement
 - Implements session management through Express middleware
@@ -62,7 +60,6 @@ Key changes:
 - Keeps GraphQL codegen functionality intact
 
 Technical details:
-
 - Uses nodemon for development server with automatic restarts
 - Environment variables are loaded from .env file using dotenv
 - Session management is handled through Express middleware with SESSION_SECRET
@@ -91,11 +88,11 @@ Comment out customer account GraphQL configuration
 
 #### File: /.graphqlrc.ts
 
-```diff
+~~~diff
 @@ -17,10 +17,11 @@ const graphqlConfig: IGraphQLConfig = {
        ],
      },
-
+ 
 -    customer: {
 -      schema: getSchema('customer-account'),
 -      documents: ['./app/graphql/customer-account/*.{ts,tsx,js,jsx}'],
@@ -105,10 +102,10 @@ Comment out customer account GraphQL configuration
 +    //   schema: getSchema('customer-account'),
 +    //   documents: ['./app/graphql/customer-account/*.{ts,tsx,js,jsx}'],
 +    // },
-
+ 
      // Add your own GraphQL projects here for CMS, Shopify Admin API, etc.
    },
-```
+~~~
 
 ### Step 2: Update README for Express deployment
 
@@ -116,22 +113,22 @@ Update README with Express-specific setup and deployment instructions
 
 #### File: /README.md
 
-````diff
+~~~diff
 @@ -1,45 +1,89 @@
 -# Hydrogen template: Skeleton
 +# Hydrogen Express Skeleton
-
+ 
 -Hydrogen is Shopify’s stack for headless commerce. Hydrogen is designed to dovetail with [Remix](https://remix.run/), Shopify’s full stack web framework. This template contains a **minimal setup** of components, queries and tooling to get started with Hydrogen.
-+This is a Hydrogen skeleton template configured to run with NodeJS [Express](https://expressjs.com/) instead of Shopify Oxygen.
++This is a Hydrogen skeleton template configured to run with NodeJS [Express](https://expressjs.com/) instead of Shopify Oxygen. 
 +
 +Hydrogen is Shopify's stack for headless commerce, designed to dovetail with [React Router](https://reactrouter.com/), the full stack web framework. This template contains a **minimal Express setup** with basic components and routes to get started with Hydrogen on Node.js.
-
+ 
  [Check out Hydrogen docs](https://shopify.dev/custom-storefronts/hydrogen)
 -[Get familiar with Remix](https://remix.run/docs/en/v1)
 +[Get familiar with React Router](https://reactrouter.com/en/main)
-
+ 
  ## What's included
-
+ 
 -- Remix
 +- React Router 7
  - Hydrogen
@@ -145,7 +142,7 @@ Update README with Express-specific setup and deployment instructions
 -- GraphQL generator
 -- TypeScript and JavaScript flavors
  - Minimal setup of components and routes
-
+ 
 +## Important Notes
 +
 +This Express setup differs from the standard Hydrogen template:
@@ -155,9 +152,9 @@ Update README with Express-specific setup and deployment instructions
 +3. **Minimal Routes**: Only includes index and product routes. Add more routes as needed.
 +
  ## Getting started
-
+ 
  **Requirements:**
-
+ 
 -- Node.js version 18.0.0 or higher
 +- Node.js version 18.0.0 or higher (but less than 22.0.0)
 +
@@ -175,33 +172,33 @@ Update README with Express-specific setup and deployment instructions
 +## Local development
 +
 +Start the Express development server:
-
+ 
  ```bash
 -npm create @shopify/hydrogen@latest
 +npm run dev
  ```
-
+ 
 +This starts your app in development mode with hot module replacement.
 +
  ## Building for production
-
+ 
  ```bash
  npm run build
  ```
-
+ 
 -## Local development
 +## Production deployment
 +
 +Run the app in production mode:
-
+ 
  ```bash
 -npm run dev
 +npm start
  ```
-
+ 
 -## Setup for using Customer Account API (`/account` section)
 +### Deployment
-
+ 
 -Follow step 1 and 2 of <https://shopify.dev/docs/custom-storefronts/building-with-the-customer-account-api/hydrogen#step-1-set-up-a-public-domain-for-local-development>
 +When deploying your Express application, ensure you deploy:
 +
@@ -223,15 +220,15 @@ Update README with Express-specific setup and deployment instructions
 +  - `routes/` - Application routes
 +- `build/` - Production build output (generated)
 \ No newline at end of file
-````
+~~~
 
 ### Step 3: Add environment type definitions
 
 Add environment type definitions for Hydrogen on Express
 
-#### File: [env.ts](https://github.com/Shopify/hydrogen/blob/14d09107663313bae8eac3c701b90a7bc49819e4/cookbook/recipes/express/ingredients/templates/skeleton/app/env.ts)
+#### File: [env.ts](https://github.com/Shopify/hydrogen/blob/d27e9178195e76ed6a3ead38b87788677bb449cd/cookbook/recipes/express/ingredients/templates/skeleton/app/env.ts)
 
-```ts
+~~~ts
 // This file extends the Hydrogen types for this project
 // The types are automatically available via @shopify/hydrogen/react-router-types
 
@@ -262,7 +259,7 @@ declare global {
 
 // Required to make this file a module and enable the augmentation
 export {};
-```
+~~~
 
 ### Step 4: Set up client-side hydration
 
@@ -270,19 +267,18 @@ Update client entry to use React Router hydration without Oxygen-specific code
 
 #### File: /app/entry.client.tsx
 
-```diff
-@@ -1,21 +1,13 @@
+~~~diff
+@@ -1,20 +1,13 @@
  import {HydratedRouter} from 'react-router/dom';
  import {startTransition, StrictMode} from 'react';
  import {hydrateRoot} from 'react-dom/client';
 -import {NonceProvider} from '@shopify/hydrogen';
-
+ 
  if (!window.location.origin.includes('webcache.googleusercontent.com')) {
    startTransition(() => {
 -    // Extract nonce from existing script tags
--    const existingNonce = document
--      .querySelector<HTMLScriptElement>('script[nonce]')
--      ?.nonce;
+-    const existingNonce =
+-      document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce;
 -
      hydrateRoot(
        document,
@@ -294,15 +290,15 @@ Update client entry to use React Router hydration without Oxygen-specific code
        </StrictMode>,
      );
    });
-```
+~~~
 
 ### Step 5: Add the Express template favicon
 
 Add Express template favicon
 
-#### File: [favicon.svg](https://github.com/Shopify/hydrogen/blob/14d09107663313bae8eac3c701b90a7bc49819e4/cookbook/recipes/express/ingredients/templates/skeleton/public/favicon.svg)
+#### File: [favicon.svg](https://github.com/Shopify/hydrogen/blob/d27e9178195e76ed6a3ead38b87788677bb449cd/cookbook/recipes/express/ingredients/templates/skeleton/public/favicon.svg)
 
-```svg
+~~~svg
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="none">
   <style>
     .stroke {
@@ -332,7 +328,7 @@ Add Express template favicon
   />
 </svg>
 
-```
+~~~
 
 ### Step 6: Configure server-side rendering
 
@@ -340,7 +336,7 @@ Replace Oxygen server rendering with Express-compatible Node.js SSR using PassTh
 
 #### File: /app/entry.server.tsx
 
-```diff
+~~~diff
 @@ -1,53 +1,77 @@
 +import {PassThrough} from 'node:stream';
 +import type {EntryContext} from 'react-router';
@@ -355,7 +351,7 @@ Replace Oxygen server rendering with Express-compatible Node.js SSR using PassTh
    type HydrogenRouterContextProvider,
  } from '@shopify/hydrogen';
 -import type {EntryContext} from 'react-router';
-
+ 
 -export default async function handleRequest(
 +const ABORT_DELAY = 5_000;
 +
@@ -396,18 +392,18 @@ Replace Oxygen server rendering with Express-compatible Node.js SSR using PassTh
 -    },
 -  );
 +    });
-
+ 
 -  if (isbot(request.headers.get('user-agent'))) {
 -    await body.allReady;
 -  }
 +    let shellRendered = false;
 +    const userAgent = request.headers.get('user-agent');
-
+ 
 -  responseHeaders.set('Content-Type', 'text/html');
 -  responseHeaders.set('Content-Security-Policy', header);
 +    const readyOption: keyof RenderToPipeableStreamOptions =
 +      userAgent && isbot(userAgent) ? 'onAllReady' : 'onShellReady';
-
+ 
 -  return new Response(body, {
 -    headers: responseHeaders,
 -    status: responseStatusCode,
@@ -455,15 +451,15 @@ Replace Oxygen server rendering with Express-compatible Node.js SSR using PassTh
 -}
 +}
 \ No newline at end of file
-```
+~~~
 
 ### Step 7: Set up the development server
 
 Add development server orchestration script for Vite and nodemon
 
-#### File: [dev.mjs](https://github.com/Shopify/hydrogen/blob/14d09107663313bae8eac3c701b90a7bc49819e4/cookbook/recipes/express/ingredients/templates/skeleton/scripts/dev.mjs)
+#### File: [dev.mjs](https://github.com/Shopify/hydrogen/blob/d27e9178195e76ed6a3ead38b87788677bb449cd/cookbook/recipes/express/ingredients/templates/skeleton/scripts/dev.mjs)
 
-```mjs
+~~~mjs
 #!/usr/bin/env node
 
 import {spawn} from 'child_process';
@@ -499,7 +495,7 @@ initialTypegen.stderr?.on('data', (data) => {
 
 initialTypegen.on('close', () => {
   console.log('✅ Initial types generated');
-
+  
   // Show dev server URL
   const port = process.env.PORT || 3000;
   console.log('\n🚀 Express server ready!\n');
@@ -523,7 +519,7 @@ const runTypegen = () => {
       shell: true,
       cwd: rootDir,
     });
-
+    
     // Filter out WebSocket errors
     typegen.stderr?.on('data', (data) => {
       const message = data.toString();
@@ -531,7 +527,7 @@ const runTypegen = () => {
         process.stderr.write(data);
       }
     });
-
+    
     typegen.on('close', (code) => {
       if (code === 0) {
         console.log('✅ Types regenerated');
@@ -565,7 +561,7 @@ process.on('SIGTERM', () => {
   server.kill();
   process.exit(0);
 });
-```
+~~~
 
 ### Step 8: Simplify the root layout
 
@@ -573,7 +569,7 @@ Simplify root layout for Express template by removing complex components
 
 #### File: /app/root.tsx
 
-```diff
+~~~diff
 @@ -11,46 +11,20 @@ import {
    useRouteLoaderData,
  } from 'react-router';
@@ -584,9 +580,9 @@ Simplify root layout for Express template by removing complex components
 -import appStyles from '~/styles/app.css?url';
 -import {PageLayout} from './components/PageLayout';
 +import styles from './styles/app.css?url';
-
+ 
  export type RootLoader = typeof loader;
-
+ 
 -/**
 - * This is important to avoid re-fetching root queries on sub-navigations
 - */
@@ -608,7 +604,7 @@ Simplify root layout for Express template by removing complex components
 -  // For more details see: https://remix.run/docs/en/main/route/should-revalidate
    return false;
  };
-
+ 
 -/**
 - * The main and reset stylesheets are added in the Layout component
 - * to prevent a bug in development HMR updates.
@@ -630,7 +626,7 @@ Simplify root layout for Express template by removing complex components
 +    {rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg'},
    ];
  }
-
+ 
 -export async function loader(args: Route.LoaderArgs) {
 -  // Start fetching non-critical data without blocking time to first byte
 -  const deferredData = loadDeferredData(args);
@@ -638,15 +634,15 @@ Simplify root layout for Express template by removing complex components
 +  const [customerAccessToken, cartId] = await Promise.all([
 +    context.session.get('customerAccessToken'),
 +  ]);
-
+ 
 -  // Await the critical data required to render initial state of the page
 -  const criticalData = await loadCriticalData(args);
 +  const deferredData = loadDeferredData({context});
 +  const criticalData = await loadCriticalData({context});
-
+ 
 -  const {storefront, env} = args.context;
 +  const {storefront, env} = context;
-
+ 
    return {
      ...deferredData,
 @@ -86,59 +61,29 @@ export async function loader(args: Route.LoaderArgs) {
@@ -662,7 +658,7 @@ Simplify root layout for Express template by removing complex components
 +    isLoggedIn: Boolean(customerAccessToken),
    };
  }
-
+ 
 -/**
 - * Load data necessary for rendering content above the fold. This is the critical data
 - * needed to render the page. If it's unavailable, the whole page should 400 or 500 error.
@@ -670,7 +666,7 @@ Simplify root layout for Express template by removing complex components
 -async function loadCriticalData({context}: Route.LoaderArgs) {
 +async function loadCriticalData({context}: Pick<Route.LoaderArgs, 'context'>) {
    const {storefront} = context;
-
+ 
 -  const [header] = await Promise.all([
 -    storefront.query(HEADER_QUERY, {
 -      cache: storefront.CacheLong(),
@@ -683,11 +679,11 @@ Simplify root layout for Express template by removing complex components
 +  const layout = await storefront.query(LAYOUT_QUERY, {
 +    cache: storefront.CacheLong(),
 +  });
-
+ 
 -  return {header};
 +  return {layout};
  }
-
+ 
 -/**
 - * Load data for rendering content below the fold. This data is deferred and will be
 - * fetched after the initial page load. If it's unavailable, the page should still 200.
@@ -699,7 +695,7 @@ Simplify root layout for Express template by removing complex components
 +  context,
 +}: Pick<Route.LoaderArgs, 'context'> & {cartId?: string}) {
 +  const {storefront, cart} = context;
-
+ 
 -  // defer the footer query (below the fold)
 -  const footer = storefront
 -    .query(FOOTER_QUERY, {
@@ -720,7 +716,7 @@ Simplify root layout for Express template by removing complex components
 -  };
 +  return {cart: cart.get()};
  }
-
+ 
  export function Layout({children}: {children?: React.ReactNode}) {
 @@ -149,8 +94,7 @@ export function Layout({children}: {children?: React.ReactNode}) {
        <head>
@@ -766,15 +762,15 @@ Simplify root layout for Express template by removing complex components
 +    }
 +  }
 +` as const;
-```
+~~~
 
 ### Step 9: Create the Express server
 
 Add Express server with Hydrogen context, session management, and SSR support
 
-#### File: [server.mjs](https://github.com/Shopify/hydrogen/blob/14d09107663313bae8eac3c701b90a7bc49819e4/cookbook/recipes/express/ingredients/templates/skeleton/server.mjs)
+#### File: [server.mjs](https://github.com/Shopify/hydrogen/blob/d27e9178195e76ed6a3ead38b87788677bb449cd/cookbook/recipes/express/ingredients/templates/skeleton/server.mjs)
 
-```mjs
+~~~mjs
 import 'dotenv/config';
 import {createRequestHandler} from '@react-router/express';
 import {createCookieSessionStorage} from 'react-router';
@@ -1041,7 +1037,8 @@ class AppSession {
     return this.sessionStorage.commitSession(this.session);
   }
 }
-```
+
+~~~
 
 ### Step 10: Configure routes for Express
 
@@ -1049,12 +1046,12 @@ Update routes configuration to work with Hydrogen on Express
 
 #### File: /app/routes.ts
 
-```diff
+~~~diff
 @@ -1,9 +1,8 @@
  import {flatRoutes} from '@react-router/fs-routes';
  import {type RouteConfig} from '@react-router/dev/routes';
 -import {hydrogenRoutes} from '@shopify/hydrogen';
-
+ 
 -export default hydrogenRoutes([
 -  ...(await flatRoutes()),
 -  // Manual route definitions can be added to this array, in addition to or instead of using the `flatRoutes` file-based routing convention.
@@ -1065,21 +1062,17 @@ Update routes configuration to work with Hydrogen on Express
 +  const routes = await flatRoutes();
 +  return hydrogenRoutes([...routes]);
 +})() satisfies Promise<RouteConfig>;
-```
+~~~
 
 ### Step 11: Create a basic homepage
 
 Simplify homepage route to basic Express example content
 
-#### File: /app/routes/\_index.tsx
+#### File: /app/routes/_index.tsx
 
-```diff
-@@ -1,171 +1,28 @@
--import {
--  Await,
--  useLoaderData,
--  Link,
--} from 'react-router';
+~~~diff
+@@ -1,177 +1,28 @@
+-import {Await, useLoaderData, Link} from 'react-router';
 -import type {Route} from './+types/_index';
 -import {Suspense} from 'react';
 -import {Image} from '@shopify/hydrogen';
@@ -1088,8 +1081,9 @@ Simplify homepage route to basic Express example content
 -  RecommendedProductsQuery,
 -} from 'storefrontapi.generated';
 -import {ProductItem} from '~/components/ProductItem';
+-import {MockShopNotice} from '~/components/MockShopNotice';
 +import {useRouteError, isRouteErrorResponse, Link} from 'react-router';
-
+ 
 -export const meta: Route.MetaFunction = () => {
 -  return [{title: 'Hydrogen | Home'}];
 -};
@@ -1115,6 +1109,7 @@ Simplify homepage route to basic Express example content
 -  ]);
 -
 -  return {
+-    isShopLinked: Boolean(context.env.PUBLIC_STORE_DOMAIN),
 -    featuredCollection: collections.nodes[0],
 -  };
 -}
@@ -1143,6 +1138,7 @@ Simplify homepage route to basic Express example content
 +export default function Index() {
    return (
 -    <div className="home">
+-      {data.isShopLinked ? null : <MockShopNotice />}
 -      <FeaturedCollection collection={data.featuredCollection} />
 -      <RecommendedProducts products={data.recommendedProducts} />
 -    </div>
@@ -1158,7 +1154,7 @@ Simplify homepage route to basic Express example content
 +    </>
    );
  }
-
+ 
 -function FeaturedCollection({
 -  collection,
 -}: {
@@ -1173,7 +1169,11 @@ Simplify homepage route to basic Express example content
 -    >
 -      {image && (
 -        <div className="featured-collection-image">
--          <Image data={image} sizes="100vw" />
+-          <Image
+-            data={image}
+-            sizes="100vw"
+-            alt={image.altText || collection.title}
+-          />
 -        </div>
 -      )}
 -      <h1>{collection.title}</h1>
@@ -1197,8 +1197,11 @@ Simplify homepage route to basic Express example content
 -  products: Promise<RecommendedProductsQuery | null>;
 -}) {
 -  return (
--    <div className="recommended-products">
--      <h2>Recommended Products</h2>
+-    <section
+-      className="recommended-products"
+-      aria-labelledby="recommended-products"
+-    >
+-      <h2 id="recommended-products">Recommended Products</h2>
 -      <Suspense fallback={<div>Loading...</div>}>
 -        <Await resolve={products}>
 -          {(response) => (
@@ -1213,7 +1216,7 @@ Simplify homepage route to basic Express example content
 -        </Await>
 -      </Suspense>
 -      <br />
--    </div>
+-    </section>
 -  );
 -}
 -
@@ -1268,7 +1271,7 @@ Simplify homepage route to basic Express example content
 -    }
 -  }
 -` as const;
-```
+~~~
 
 ### Step 12: Add a minimal product page
 
@@ -1276,12 +1279,9 @@ Simplify product route to minimal implementation without cart functionality
 
 #### File: /app/routes/products.$handle.tsx
 
-```diff
-@@ -1,50 +1,7 @@
--import {
--  redirect,
--  useLoaderData,
--} from 'react-router';
+~~~diff
+@@ -1,43 +1,7 @@
+-import {redirect, useLoaderData} from 'react-router';
 +import {useLoaderData} from 'react-router';
  import type {Route} from './+types/products.$handle';
 -import {
@@ -1296,7 +1296,7 @@ Simplify product route to minimal implementation without cart functionality
 -import {ProductImage} from '~/components/ProductImage';
 -import {ProductForm} from '~/components/ProductForm';
 -import {redirectIfHandleIsLocalized} from '~/lib/redirect';
-
+ 
 -export const meta: Route.MetaFunction = ({data}) => {
 -  return [
 -    {title: `Hydrogen | ${data?.product.title ?? ''}`},
@@ -1321,19 +1321,15 @@ Simplify product route to minimal implementation without cart functionality
 - * Load data necessary for rendering content above the fold. This is the critical data
 - * needed to render the page. If it's unavailable, the whole page should 400 or 500 error.
 - */
--async function loadCriticalData({
--  context,
--  params,
--  request,
--}: Route.LoaderArgs) {
+-async function loadCriticalData({context, params, request}: Route.LoaderArgs) {
 +export async function loader({params, context}: Route.LoaderArgs) {
    const {handle} = params;
    const {storefront} = context;
-
-@@ -52,188 +9,42 @@ async function loadCriticalData({
+ 
+@@ -45,188 +9,42 @@ async function loadCriticalData({context, params, request}: Route.LoaderArgs) {
      throw new Error('Expected product handle to be defined');
    }
-
+ 
 -  const [{product}] = await Promise.all([
 -    storefront.query(PRODUCT_QUERY, {
 -      variables: {handle, selectedOptions: getSelectedProductOptions(request)},
@@ -1343,11 +1339,11 @@ Simplify product route to minimal implementation without cart functionality
 +  const {product} = await storefront.query(PRODUCT_QUERY, {
 +    variables: {handle},
 +  });
-
+ 
    if (!product?.id) {
      throw new Response(null, {status: 404});
    }
-
+ 
 -  // The API handle might be localized, so redirect to the localized handle
 -  redirectIfHandleIsLocalized(request, {handle, data: product});
 -
@@ -1368,7 +1364,7 @@ Simplify product route to minimal implementation without cart functionality
 -  return {};
 +  return {product};
  }
-
+ 
  export default function Product() {
 -  const {product} = useLoaderData<typeof loader>();
 -
@@ -1392,7 +1388,7 @@ Simplify product route to minimal implementation without cart functionality
 +  const {
 +    product: {title, descriptionHtml},
 +  } = useLoaderData<typeof loader>();
-
+ 
    return (
      <div className="product">
 -      <ProductImage image={selectedVariant?.image} />
@@ -1442,7 +1438,7 @@ Simplify product route to minimal implementation without cart functionality
      </div>
    );
  }
-
+ 
 -const PRODUCT_VARIANT_FRAGMENT = `#graphql
 -  fragment ProductVariant on ProductVariant {
 -    availableForSale
@@ -1538,16 +1534,33 @@ Simplify product route to minimal implementation without cart functionality
    }
 -  ${PRODUCT_FRAGMENT}
  ` as const;
-```
+~~~
 
-### Step 13: Add basic styles
+### Step 13: Update TypeScript configuration
+
+Remove Oxygen Workers type definitions since Express uses standard Node.js types
+
+#### File: /tsconfig.json
+
+~~~diff
+@@ -26,7 +26,6 @@
+     "skipLibCheck": true,
+     "baseUrl": ".",
+     "types": [
+-      "@shopify/oxygen-workers-types",
+       "react-router",
+       "@shopify/hydrogen/react-router-types",
+       "vite/client"
+~~~
+
+### Step 14: Add basic styles
 
 Replace skeleton styles with minimal Express template styling
 
 #### File: /app/styles/app.css
 
-```diff
-@@ -1,594 +1,44 @@
+~~~diff
+@@ -1,645 +1,54 @@
 -:root {
 -  --aside-width: 400px;
 -  --cart-aside-summary-height-with-discount: 300px;
@@ -1570,6 +1583,58 @@ Replace skeleton styles with minimal Express template styling
 -.link:hover {
 -  text-decoration: underline;
 -  cursor: pointer;
+-}
+-
+-/*
+-* --------------------------------------------------
+-* components/MockShopNotice
+-* --------------------------------------------------
+-*/
+-.mock-shop-notice {
+-  background: var(--color-light);
+-  border: 1px solid var(--color-dark);
+-  border-left-width: 0.5rem;
+-  margin: 1rem 0;
++body {
+   padding: 0;
+-
+-  .inner {
+-    padding: 0.875rem 1rem;
+-  }
+-
+-  h2 {
+-    font-size: 1.6rem;
+-    font-weight: 700;
+-    line-height: 1.4;
+-  }
+-
+-  p {
+-    font-size: 1rem;
+-    line-height: 1.4;
+-    margin-bottom: 0.5rem;
+-  }
+-
+-  footer {
+-    background: rgba(0, 0, 0, 0.06);
+-    padding: 0.5rem 1rem;
+-  }
+-
+-  .small {
+-    font-size: 0.875rem;
+-    line-height: 1.4;
+-    margin-bottom: 0.5rem;
+-  }
+-
+-  code {
+-    background: rgba(0, 0, 0, 0.06);
+-    border-radius: 0.25rem;
+-    padding: 0.1em 0.3em;
+-  }
+-
+-  a {
+-    text-decoration: underline;
+-    text-underline-offset: 6px;
+-  }
 -}
 -
 -/*
@@ -1604,9 +1669,22 @@ Replace skeleton styles with minimal Express template styling
 -}
 -
 -aside header h3 {
--  margin: 0;
--}
--
+   margin: 0;
++  background: rgb(245, 245, 241);
++  font-family:
++    system-ui,
++    -apple-system,
++    BlinkMacSystemFont,
++    'Segoe UI',
++    Roboto,
++    Oxygen,
++    Ubuntu,
++    Cantarell,
++    'Open Sans',
++    'Helvetica Neue',
++    sans-serif;
+ }
+ 
 -aside header .close {
 -  font-weight: bold;
 -  opacity: 0.8;
@@ -1633,7 +1711,10 @@ Replace skeleton styles with minimal Express template styling
 -}
 -
 -aside p:last-child {
--  margin: 0;
++h1,
++h2,
++p {
+   margin: 0;
 -}
 -
 -aside li {
@@ -1644,15 +1725,14 @@ Replace skeleton styles with minimal Express template styling
 -  position: absolute;
 -  width: 1px;
 -  height: 1px;
-+body {
    padding: 0;
 -  margin: -1px;
 -  overflow: hidden;
 -  clip-path: inset(50%);
 -  white-space: nowrap;
 -  border-width: 0;
--}
--
+ }
+ 
 -.overlay {
 -  background: rgba(0, 0, 0, 0.2);
 -  bottom: 0;
@@ -1707,22 +1787,14 @@ Replace skeleton styles with minimal Express template styling
 -}
 -
 -button.reset > * {
-   margin: 0;
-+  background: rgb(245, 245, 241);
-+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-+    Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
- }
-
+-  margin: 0;
+-}
+-
 -button.reset:not(:has(> *)) {
 -  height: 1.5rem;
 -  line-height: 1.5rem;
-+h1,
-+h2,
-+p {
-+  margin: 0;
-+  padding: 0;
- }
-
+-}
+-
 -button.reset:hover:not(:has(> *)) {
 -  text-decoration: underline;
 -  cursor: pointer;
@@ -1988,7 +2060,7 @@ Replace skeleton styles with minimal Express template styling
 -  }
 +  line-height: 1.4;
  }
-
+ 
 -.products-grid {
 -  display: grid;
 -  grid-gap: 1.5rem;
@@ -2000,7 +2072,7 @@ Replace skeleton styles with minimal Express template styling
 +  margin-bottom: 1rem;
 +  line-height: 1.4;
  }
-
+ 
 -.product-item img {
 -  height: auto;
 -  width: 100%;
@@ -2058,7 +2130,7 @@ Replace skeleton styles with minimal Express template styling
 -  font-family: inherit;
 +  line-height: 1.4;
  }
-
+ 
 -.product-option-label-swatch {
 -  width: 1.25rem;
 -  height: 1.25rem;
@@ -2071,7 +2143,7 @@ Replace skeleton styles with minimal Express template styling
 +  padding: 2rem;
 +  max-width: 25rem;
  }
-
+ 
  /*
 -* --------------------------------------------------
 -* routes/blog._index.tsx
@@ -2169,15 +2241,15 @@ Replace skeleton styles with minimal Express template styling
 + * Express template styling
 + * --------------------------------------------------
 + */
-```
+~~~
 
-### Step 14: Update ESLint configuration
+### Step 15: Update ESLint configuration
 
 Simplify ESLint configuration for Express template
 
 #### File: /eslint.config.js
 
-```diff
+~~~diff
 @@ -1,247 +1,2 @@
 -import {fixupConfigRules, fixupPluginRules} from '@eslint/compat';
 -import eslintComments from 'eslint-plugin-eslint-comments';
@@ -2429,17 +2501,17 @@ Simplify ESLint configuration for Express template
 +// Minimal ESLint configuration for Express template
 +export default [];
 \ No newline at end of file
-```
+~~~
 
-### Step 15: Install Express dependencies
+### Step 16: Install Express dependencies
 
 Update dependencies and scripts for Express server deployment (add express, nodemon, compression, remove Oxygen packages)
 
 #### File: /package.json
 
-```diff
+~~~diff
 @@ -5,59 +5,52 @@
-   "version": "2026.1.0",
+   "version": "2026.4.0",
    "type": "module",
    "scripts": {
 -    "build": "shopify hydrogen build --codegen",
@@ -2458,7 +2530,7 @@ Update dependencies and scripts for Express server deployment (add express, node
 +    "@react-router/express": "7.12.0",
 +    "@react-router/node": "7.12.0",
 +    "@remix-run/eslint-config": "^2.16.1",
-     "@shopify/hydrogen": "2026.1.0",
+     "@shopify/hydrogen": "workspace:*",
 +    "compression": "^1.7.4",
 +    "cross-env": "^7.0.3",
 +    "express": "^4.19.2",
@@ -2466,8 +2538,8 @@ Update dependencies and scripts for Express server deployment (add express, node
      "graphql-tag": "^2.12.6",
      "isbot": "^5.1.22",
 +    "morgan": "^1.10.0",
-     "react": "18.3.1",
-     "react-dom": "18.3.1",
+     "react": "catalog:",
+     "react-dom": "catalog:",
      "react-router": "7.12.0",
      "react-router-dom": "7.12.0"
    },
@@ -2478,18 +2550,18 @@ Update dependencies and scripts for Express server deployment (add express, node
      "@graphql-codegen/cli": "5.0.2",
      "@react-router/dev": "7.12.0",
      "@react-router/fs-routes": "7.12.0",
-     "@shopify/cli": "3.85.4",
-     "@shopify/hydrogen-codegen": "^0.3.3",
--    "@shopify/mini-oxygen": "^4.0.0",
+     "@shopify/cli": "3.93.2",
+     "@shopify/hydrogen-codegen": "workspace:*",
+-    "@shopify/mini-oxygen": "workspace:*",
 -    "@shopify/oxygen-workers-types": "^4.1.6",
--    "@shopify/prettier-config": "^1.1.2",
+-    "@shopify/prettier-config": "catalog:",
 -    "@total-typescript/ts-reset": "^0.6.1",
 -    "@types/eslint": "^9.6.1",
 +    "@types/compression": "^1.7.2",
 +    "@types/express": "^4.17.17",
 +    "@types/morgan": "^1.9.4",
-     "@types/react": "^18.2.22",
-     "@types/react-dom": "^18.2.7",
+     "@types/react": "catalog:",
+     "@types/react-dom": "catalog:",
 -    "@typescript-eslint/eslint-plugin": "^8.21.0",
 -    "@typescript-eslint/parser": "^8.21.0",
 -    "eslint": "^9.18.0",
@@ -2508,26 +2580,30 @@ Update dependencies and scripts for Express server deployment (add express, node
 +    "nodemon": "^2.0.22",
 +    "npm-run-all": "^4.1.5",
      "typescript": "^5.9.2",
-     "vite": "^6.2.4",
+     "vite": "^6.4.2",
      "vite-tsconfig-paths": "^4.3.1"
    },
    "engines": {
--    "node": ">=18.0.0"
+-    "node": "^22 || ^24"
 +    "node": ">=20.0.0 <22.0.0"
    }
  }
-```
+~~~
 
-### Step 16: Configure Vite for Node.js
+### Step 17: Configure Vite for Node.js
 
 Configure Vite for Express deployment with Node.js module externalization
 
 #### File: /vite.config.ts
 
-```diff
-@@ -5,13 +5,15 @@ import {reactRouter} from '@react-router/dev/vite';
+~~~diff
+@@ -1,17 +1,18 @@
+ import {defineConfig} from 'vite';
+ import {hydrogen} from '@shopify/hydrogen/vite';
+-import {oxygen} from '@shopify/mini-oxygen/vite';
+ import {reactRouter} from '@react-router/dev/vite';
  import tsconfigPaths from 'vite-tsconfig-paths';
-
+ 
  export default defineConfig({
 -  plugins: [hydrogen(), oxygen(), reactRouter(), tsconfigPaths()],
 +  plugins: [hydrogen(), reactRouter(), tsconfigPaths()],
@@ -2542,7 +2618,7 @@ Configure Vite for Express deployment with Node.js module externalization
      optimizeDeps: {
        /**
         * Include dependencies here if they throw CJS<>ESM errors.
-@@ -23,10 +25,7 @@ export default defineConfig({
+@@ -23,10 +24,7 @@ export default defineConfig({
         * Include 'example-dep' in the array below.
         * @see https://vitejs.dev/config/dep-optimization-options
         */
@@ -2554,7 +2630,7 @@ Configure Vite for Express deployment with Node.js module externalization
 -    allowedHosts: ['.tryhydrogen.dev'],
 -  },
  });
-```
+~~~
 
 ## Deleted Files
 
