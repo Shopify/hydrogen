@@ -1,5 +1,10 @@
 import { buildStandardRouteTarget } from "./build";
-import { DEFAULT_STANDARD_ROUTES, isStandardRouteName, isStandardRouteParamName } from "./defaults";
+import {
+  DEFAULT_STANDARD_ROUTES,
+  getCustomRouteTemplate,
+  isStandardRouteName,
+  isStandardRouteParamName,
+} from "./defaults";
 import { parseSameOriginUrl, stripI18nPathPrefix, stripTrailingSlash } from "./path";
 import type {
   ShopifyRouteTemplates,
@@ -47,7 +52,9 @@ export function matchStandardRouteUrl({
       pathPrefix,
       (route) => DEFAULT_STANDARD_ROUTES[route],
     ) ??
-    matchStandardRouteTemplates(parsedUrl.pathname, pathPrefix, (route) => [routeTemplates[route]]);
+    matchStandardRouteTemplates(parsedUrl.pathname, pathPrefix, (route) => [
+      getCustomRouteTemplate(routeTemplates, route),
+    ]);
 
   return match ? addStandardRouteContext(match, pathPrefix, routeTemplates) : null;
 }

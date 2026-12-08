@@ -1,6 +1,11 @@
 import { describe, expectTypeOf, it } from "vitest";
 
-import { defineShopifyRouteTemplates, getStandardRoute, type ShopifyRouteTemplates } from "./standard-routes/index";
+import {
+  createShopifyRouteTemplates,
+  defineShopifyRouteTemplates,
+  getStandardRoute,
+  type ShopifyRouteTemplates,
+} from "./standard-routes/index";
 
 describe("ShopifyRouteTemplates types", () => {
   it("accepts templates with required placeholders", () => {
@@ -25,6 +30,42 @@ describe("ShopifyRouteTemplates types", () => {
     expectTypeOf(routes.product).toEqualTypeOf<"/p/:productHandle">();
     void routes;
     void canonicalProductRoutes;
+  });
+
+  it("returns every standard route, typed with the template that each route holds", () => {
+    const defaultRoutes = defineShopifyRouteTemplates({});
+    const customRoutes = defineShopifyRouteTemplates({ product: "/p/:productHandle" });
+    const deprecatedRoutes = createShopifyRouteTemplates({ product: "/p/:productHandle" });
+    const untypedRoutes: ShopifyRouteTemplates = {};
+    const widenedRoutes = defineShopifyRouteTemplates(untypedRoutes);
+
+    expectTypeOf(defaultRoutes).toMatchTypeOf<Required<ShopifyRouteTemplates>>();
+    expectTypeOf(customRoutes).toMatchTypeOf<Required<ShopifyRouteTemplates>>();
+    expectTypeOf(widenedRoutes).toMatchTypeOf<Required<ShopifyRouteTemplates>>();
+
+    expectTypeOf(defaultRoutes.product).toBeString();
+    expectTypeOf(defaultRoutes.product).toEqualTypeOf<"/products/:productHandle">();
+    expectTypeOf(customRoutes.product).toBeString();
+    expectTypeOf(customRoutes.product).toEqualTypeOf<"/p/:productHandle">();
+    expectTypeOf(customRoutes.collection).toEqualTypeOf<"/collections/:collectionHandle">();
+    expectTypeOf(deprecatedRoutes.product).toEqualTypeOf<"/p/:productHandle">();
+    expectTypeOf(widenedRoutes.product).toEqualTypeOf<
+      NonNullable<ShopifyRouteTemplates["product"]>
+    >();
+  });
+
+  it("keeps the templates of each member of a union of route templates", () => {
+    const productRoutes: { product: "/p/:productHandle" } = { product: "/p/:productHandle" };
+    const cartRoutes: { cart: "/basket" } = { cart: "/basket" };
+    const pickRoutes = (useProductRoutes: boolean) =>
+      useProductRoutes ? productRoutes : cartRoutes;
+    const routes = defineShopifyRouteTemplates(pickRoutes(true));
+
+    expectTypeOf(routes.product).toEqualTypeOf<
+      "/p/:productHandle" | "/products/:productHandle"
+    >();
+    expectTypeOf(routes.cart).toEqualTypeOf<"/basket" | "/cart">();
+    expectTypeOf(routes.collection).toEqualTypeOf<"/collections/:collectionHandle">();
   });
 
   it("rejects templates without the required placeholders", () => {
