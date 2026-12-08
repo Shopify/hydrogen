@@ -404,6 +404,27 @@ describe("shopify scripts", () => {
     expect(getShopifyRoutesRoot()).toBe("/fr-ca/");
   });
 
+  // Liquid storefronts write `Shopify.locale` as a BCP 47 tag with the region in uppercase. The
+  // storefront components config keeps the lowercase code with an underscore.
+  it.each([
+    ["EN", "en", "en"],
+    ["FR", "fr", "fr"],
+    ["PT_BR", "pt-BR", "pt_br"],
+    ["PT_PT", "pt-PT", "pt_pt"],
+    ["ZH_CN", "zh-CN", "zh_cn"],
+    ["ZH_TW", "zh-TW", "zh_tw"],
+  ] as const)("sets the %s locale as %s, like Liquid", (language, locale, componentsLanguage) => {
+    runGlobalBootstrap({ i18n: { country: "BR", language }, shop: TEST_SHOP });
+
+    expect(window.Shopify?.locale).toBe(locale);
+    expect(window.Shopify?.country).toBe("BR");
+    expect(window.Shopify?.components.config).toEqual({
+      storeDomain: window.location.origin,
+      country: "BR",
+      language: componentsLanguage,
+    });
+  });
+
   it("replaces existing storefront components config", () => {
     (window as any).Shopify = {
       components: {

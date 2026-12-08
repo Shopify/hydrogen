@@ -1051,7 +1051,7 @@ describe("price bounds", () => {
 
   const mixedQuery = "filter.v.price.gte=12.5&filter.v.price.lte=1.234,50";
 
-  it.each(["en", "fr", "de", "nl", "tr", "pt_br", "x_bogus!"])(
+  it.each(["en", "fr", "de", "nl", "tr", "pt-BR", "zh-TW", "pt_br", "x_bogus!"])(
     "reads price bounds the same under window.Shopify.locale %s as with no window",
     (locale) => {
       expect(typeof window).toBe("undefined");

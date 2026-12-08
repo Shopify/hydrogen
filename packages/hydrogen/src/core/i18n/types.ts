@@ -10,6 +10,16 @@ import type {
 export type ShopifyLanguageCode = Extract<StorefrontLanguageCode, CustomerAccountLanguageCode>;
 export type ShopifyCountryCode = Extract<StorefrontCountryCode, CustomerAccountCountryCode>;
 
+/**
+ * A Shopify language code as the BCP 47 tag that Liquid storefronts write to
+ * `window.Shopify.locale`: the language in lowercase and, for a regional code, a hyphen and the
+ * region in uppercase. `EN` is `en`, `PT_BR` is `pt-BR` and `ZH_TW` is `zh-TW`.
+ */
+export type ShopifyLocaleTag<TLanguage extends string = ShopifyLanguageCode> =
+  TLanguage extends `${infer TBase}_${infer TRegion}`
+    ? `${Lowercase<TBase>}-${Uppercase<TRegion>}`
+    : Lowercase<TLanguage>;
+
 /** A `{language, country}` pair identifying one locale a storefront serves. */
 export type ShopifyLocale = {
   language: ShopifyLanguageCode;
