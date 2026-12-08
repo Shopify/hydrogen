@@ -3042,7 +3042,7 @@
     "src/core/standard-routes/build.ts": {
       "filePath": "src/core/standard-routes/build.ts",
       "name": "DefineShopifyRouteTemplatesGeneratedType",
-      "description": "Tells Hydrogen where your app serves products, collections, and other Shopify resources. Pass the returned object to `handleShopifyRoutes`, `handleShopifyRedirects`, the `ShopifyScripts` `routes` option, and the predictive search URL helpers.\n\nAdd a key only for a route that your app serves at a non-standard path. Hydrogen uses Shopify's default path for each key that you leave out. Pass an empty object when your app serves every route at its default path. Each template starts with `/` and includes the handle placeholders for its route. Leave the locale path prefix out of templates. Hydrogen adds the prefix for you.\n\nTypeScript checks the shape of each template. The function returns the object that you pass.",
+      "description": "Tells Hydrogen where your app serves products, collections, and other Shopify resources. Pass the returned object to `handleShopifyRoutes`, `handleShopifyRedirects`, the `ShopifyScripts` `routes` option, and the predictive search URL helpers.\n\nAdd a key only for a route that your app serves at a non-standard path. Pass an empty object when your app serves every route at its default path. Each template starts with `/` and includes the handle placeholders for its route. Leave the locale path prefix out of templates. Hydrogen's redirect and URL helpers add the prefix for you.\n\nThe function returns a new object with every standard route. A key that you set keeps your template, and a key that you leave out holds Shopify's default template, such as `/products/:productHandle`. Each value is a pathname template, not a URL. To build a link, replace each placeholder with the encoded handle and add the locale path prefix. Hydrogen redirects Shopify's default path of a route only when the route's template is not Shopify's default. TypeScript checks the shape of each template.",
       "isPublicDocs": true,
       "params": [
         {
@@ -3054,18 +3054,18 @@
       ],
       "returns": {
         "filePath": "src/core/standard-routes/build.ts",
-        "description": "The route templates, typed for Hydrogen's route, redirect, and URL helpers.",
-        "name": "const TRoutes extends ShopifyRouteTemplates",
-        "value": "const TRoutes extends ShopifyRouteTemplates"
+        "description": "The template of every standard route, typed for Hydrogen's route, redirect, and URL helpers.",
+        "name": "ShopifyRouteTemplatesWithDefaults<const TRoutes extends ShopifyRouteTemplates>",
+        "value": "ShopifyRouteTemplatesWithDefaults<const TRoutes extends ShopifyRouteTemplates>"
       },
-      "value": "export function defineShopifyRouteTemplates<const TRoutes extends ShopifyRouteTemplates>(\n  routes: TRoutes,\n): TRoutes {\n  return routes;\n}",
+      "value": "export function defineShopifyRouteTemplates<const TRoutes extends ShopifyRouteTemplates>(\n  routes: TRoutes,\n): ShopifyRouteTemplatesWithDefaults<TRoutes> {\n  return withDefaultRouteTemplates(routes);\n}",
       "examples": [
         {
           "title": "Example",
           "description": "",
           "tabs": [
             {
-              "code": "const routeTemplates = defineShopifyRouteTemplates({\n  product: \"/p/:productHandle\",\n  collection: \"/c/:collectionHandle\",\n  article: \"/journal/:blogHandle/:articleHandle\",\n  cart: \"/basket\",\n  policy: \"/legal/:policyHandle\",\n});",
+              "code": "const routeTemplates = defineShopifyRouteTemplates({\n  product: \"/p/:productHandle\",\n  collection: \"/c/:collectionHandle\",\n  article: \"/journal/:blogHandle/:articleHandle\",\n  cart: \"/basket\",\n  policy: \"/legal/:policyHandle\",\n});\n\nrouteTemplates.product; // \"/p/:productHandle\"\nrouteTemplates.search; // \"/search\", Shopify's default",
               "title": "Example"
             }
           ]
@@ -3310,6 +3310,15 @@
       "name": "StandardRouteTemplate",
       "value": "`/${string}`",
       "description": "A path template that starts with `/`."
+    }
+  },
+  "ShopifyRouteTemplatesWithDefaults": {
+    "unknown": {
+      "description": "",
+      "name": "ShopifyRouteTemplatesWithDefaults",
+      "value": "ShopifyRouteTemplatesWithDefaults",
+      "members": [],
+      "override": "The route templates that defineShopifyRouteTemplates returns. The object has every standard route: your template for each route that you set, and Shopify's default template, such as `/products/:productHandle`, for each route that you leave out."
     }
   },
   "HandleShopifyRedirectsGeneratedType": {

@@ -45,6 +45,19 @@ export const routeTemplates = defineShopifyRouteTemplates({});
 
 Each key is a Shopify standard route identity. Each value is the app's custom pathname template for that identity. Templates must start with `/` and include the required named placeholders for that key. Add a key only when the app handles that route at a non-standard pathname, or when the app intentionally canonicalizes a standard Shopify variant such as `productInCollection`.
 
+`defineShopifyRouteTemplates` returns a new object with every standard route key. A key that you set keeps your template, with its literal type. A key that you leave out holds Shopify's default template, so `routeTemplates.product` is always a string:
+
+```ts
+const routeTemplates = defineShopifyRouteTemplates({ collection: "/c/:collectionHandle" });
+
+routeTemplates.collection; // "/c/:collectionHandle"
+routeTemplates.product; // "/products/:productHandle", Shopify's default
+```
+
+Each value is a pathname template, not a URL. To build a link, replace each placeholder with the encoded handle and add the locale path prefix.
+
+Hydrogen treats a route whose template is Shopify's default as not customized. So a key that you leave out adds no redirect, and Shopify's default path of that route stays a normal 404 when the app does not serve it.
+
 ## Shopify Standard Storefront Routes
 
 Before adding a template key, inspect the app's router and compare its resolved paths to Shopify's standard storefront paths. For file-system routers, translate the framework's filename syntax into URL patterns. For config-based routers, read the route config. For middleware, rewrites, catch-all routes, and localized route groups, trace how the request path is normalized before it reaches the route.

@@ -4,6 +4,7 @@ import { createStorefrontClient } from "../../../client/client";
 import { defineShopifyI18n } from "../../i18n/define";
 import type { ShopifyI18n } from "../../i18n/types";
 import { createShopifyRequestContext } from "../../request-context";
+import { defineShopifyRouteTemplates } from "../../standard-routes/build";
 import type { ShopifyRouteTemplates } from "../../standard-routes/types";
 import { assert } from "../../test-utils";
 import { handleShopifyRoutes } from "../handle-shopify-routes";
@@ -151,6 +152,27 @@ describe("Hydrogen manifest route", () => {
     expect(manifest.i18n).toEqual(expected);
     // Without routeTemplates, Hydrogen does not know the app's routes.
     expect(manifest.routes).toBeNull();
+  });
+
+  it("publishes the same routes for templates from defineShopifyRouteTemplates", async () => {
+    const customResponse = await requestManifest({
+      routeTemplates: defineShopifyRouteTemplates({
+        product: "/p/:productHandle",
+        cart: "/basket",
+      }),
+    });
+    const defaultResponse = await requestManifest({
+      routeTemplates: defineShopifyRouteTemplates({}),
+    });
+
+    assert(customResponse, "expected the manifest route to match");
+    assert(defaultResponse, "expected the manifest route to match");
+    expect((await customResponse.json()).routes).toEqual({
+      ...DEFAULT_ROUTES,
+      product: "/p/:productHandle",
+      cart: "/basket",
+    });
+    expect((await defaultResponse.json()).routes).toEqual(DEFAULT_ROUTES);
   });
 
   it("answers HEAD without a body", async () => {

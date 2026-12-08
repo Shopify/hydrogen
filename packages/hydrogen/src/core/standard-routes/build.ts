@@ -1,7 +1,12 @@
-import { DEFAULT_STANDARD_ROUTES, isStandardRouteParamName } from "./defaults";
+import {
+  DEFAULT_STANDARD_ROUTES,
+  isStandardRouteParamName,
+  withDefaultRouteTemplates,
+} from "./defaults";
 import { prependPathPrefix } from "./path";
 import type {
   ShopifyRouteTemplates,
+  ShopifyRouteTemplatesWithDefaults,
   StandardRouteName,
   StandardRouteOptions,
   StandardRouteParams,
@@ -13,15 +18,20 @@ import type {
  * the returned object to `handleShopifyRoutes`, `handleShopifyRedirects`, the `ShopifyScripts` `routes`
  * option, and the predictive search URL helpers.
  *
- * Add a key only for a route that your app serves at a non-standard path. Hydrogen uses Shopify's
- * default path for each key that you leave out. Pass an empty object when your app serves every
- * route at its default path. Each template starts with `/` and includes the handle placeholders
- * for its route. Leave the locale path prefix out of templates. Hydrogen adds the prefix for you.
+ * Add a key only for a route that your app serves at a non-standard path. Pass an empty object when
+ * your app serves every route at its default path. Each template starts with `/` and includes the
+ * handle placeholders for its route. Leave the locale path prefix out of templates. Hydrogen's
+ * redirect and URL helpers add the prefix for you.
  *
- * TypeScript checks the shape of each template. The function returns the object that you pass.
+ * The function returns a new object with every standard route. A key that you set keeps your
+ * template, and a key that you leave out holds Shopify's default template, such as
+ * `/products/:productHandle`. Each value is a pathname template, not a URL. To build a link,
+ * replace each placeholder with the encoded handle and add the locale path prefix. Hydrogen
+ * redirects Shopify's default path of a route only when the route's template is not Shopify's
+ * default. TypeScript checks the shape of each template.
  *
  * @param routes The non-standard paths that your app serves, keyed by standard route name.
- * @returns The route templates, typed for Hydrogen's route, redirect, and URL helpers.
+ * @returns The template of every standard route, typed for Hydrogen's route, redirect, and URL helpers.
  * @example
  * ```ts
  * const routeTemplates = defineShopifyRouteTemplates({
@@ -31,13 +41,16 @@ import type {
  *   cart: "/basket",
  *   policy: "/legal/:policyHandle",
  * });
+ *
+ * routeTemplates.product; // "/p/:productHandle"
+ * routeTemplates.search; // "/search", Shopify's default
  * ```
  * @publicDocs
  */
 export function defineShopifyRouteTemplates<const TRoutes extends ShopifyRouteTemplates>(
   routes: TRoutes,
-): TRoutes {
-  return routes;
+): ShopifyRouteTemplatesWithDefaults<TRoutes> {
+  return withDefaultRouteTemplates(routes);
 }
 
 /**
@@ -46,7 +59,7 @@ export function defineShopifyRouteTemplates<const TRoutes extends ShopifyRouteTe
  */
 export function createShopifyRouteTemplates<const TRoutes extends ShopifyRouteTemplates>(
   routes: TRoutes,
-): TRoutes {
+): ShopifyRouteTemplatesWithDefaults<TRoutes> {
   return defineShopifyRouteTemplates(routes);
 }
 

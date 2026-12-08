@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  createShopifyRouteTemplates,
   defineShopifyRouteTemplates,
   getStandardRoute,
   matchStandardRouteUrl,
@@ -12,7 +13,57 @@ import {
   prependPathPrefix,
 } from "./standard-routes/path";
 
+const SHOPIFY_DEFAULT_ROUTE_TEMPLATES = {
+  product: "/products/:productHandle",
+  collection: "/collections/:collectionHandle",
+  collectionList: "/collections",
+  page: "/pages/:pageHandle",
+  policy: "/policies/:policyHandle",
+  blog: "/blogs/:blogHandle",
+  article: "/blogs/:blogHandle/:articleHandle",
+  productInCollection: "/collections/:collectionHandle/products/:productHandle",
+  cart: "/cart",
+  search: "/search",
+};
+
 describe("standard routes", () => {
+  it("returns Shopify's default template for each route that you leave out", () => {
+    const routes = { product: "/p/:productHandle" } as const;
+
+    expect(defineShopifyRouteTemplates({})).toEqual(SHOPIFY_DEFAULT_ROUTE_TEMPLATES);
+    expect(defineShopifyRouteTemplates(routes)).toEqual({
+      ...SHOPIFY_DEFAULT_ROUTE_TEMPLATES,
+      product: "/p/:productHandle",
+    });
+    expect(routes).toEqual({ product: "/p/:productHandle" });
+  });
+
+  it("returns the same templates from the deprecated createShopifyRouteTemplates", () => {
+    expect(createShopifyRouteTemplates({})).toEqual(SHOPIFY_DEFAULT_ROUTE_TEMPLATES);
+    expect(createShopifyRouteTemplates({ collection: "/c/:collectionHandle" })).toEqual({
+      ...SHOPIFY_DEFAULT_ROUTE_TEMPLATES,
+      collection: "/c/:collectionHandle",
+    });
+  });
+
+  it("does not resolve routes that keep Shopify's default template", () => {
+    const routeTemplates = defineShopifyRouteTemplates({ product: "/p/:productHandle" });
+
+    expect(resolveStandardRouteUrl({ routeTemplates, url: "/products" })).toBe("/products");
+    expect(resolveStandardRouteUrl({ routeTemplates, url: "/collections/snow+board" })).toBe(
+      "/collections/snow+board",
+    );
+    expect(resolveStandardRouteUrl({ routeTemplates, url: "/products/snow+board" })).toBe(
+      "/p/snow%2Bboard",
+    );
+    expect(
+      resolveStandardRouteUrl({
+        routeTemplates: defineShopifyRouteTemplates({ collectionList: "/collections" }),
+        url: "/products",
+      }),
+    ).toBe("/products");
+  });
+
   it("builds default Shopify standard routes", () => {
     const routeTemplates = defineShopifyRouteTemplates({});
 
