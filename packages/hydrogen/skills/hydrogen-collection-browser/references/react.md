@@ -104,14 +104,8 @@ export default function CollectionRoute({ loaderData }: Route.ComponentProps) {
     <CollectionProvider
       data={{ handle: loaderData.collection.handle, dataSearch: loaderData.dataSearch }}
       urlSearch={searchParams.toString()}
-      onChange={(search) =>
-        navigate(
-          { search },
-          {
-            replace: searchParams.size > 0,
-            preventScrollReset: true,
-          },
-        )
+      onChange={(search, strategy) =>
+        navigate({ search }, { replace: strategy === "replace", preventScrollReset: true })
       }
     >
       <CollectionPage {...loaderData} />
@@ -420,7 +414,7 @@ Use the same binding with a synthetic handle:
 <CollectionProvider
   data={{ handle: `search:${term}`, dataSearch }}
   urlSearch={searchParams.toString()}
-  onChange={(search) => navigate({ search }, { replace: searchParams.size > 0 })}
+  onChange={(search, strategy) => navigate({ search }, { replace: strategy === "replace" })}
 >
   <input type="hidden" name="q" value={term} />
 </CollectionProvider>

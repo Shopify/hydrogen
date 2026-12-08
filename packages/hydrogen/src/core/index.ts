@@ -187,9 +187,11 @@ export type {
 
 export { createCollectionReconciler, createCollectionStore } from "./collection";
 export type {
+  CollectionActionOptions,
   CollectionActions,
   CollectionReconciler,
   CollectionData,
+  CollectionHistoryStrategy,
   CollectionStore,
   CreateCollectionStoreOptions,
   ReconcilerCallbacks,

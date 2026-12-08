@@ -1,4 +1,8 @@
-import type { CollectionStore } from "./collection";
+import type {
+  CollectionActionOptions,
+  CollectionHistoryStrategy,
+  CollectionStore,
+} from "./collection";
 import { collectionSearchEqual, mergeCollectionParams, normalizeCollectionSearch } from "./url";
 
 /**
@@ -9,8 +13,12 @@ export type ReconcilerCallbacks = {
   getStore: () => CollectionStore;
   /** Returns the current URL search string from your router. */
   readUrlSearch: () => string;
-  /** Navigates your router to the search string. The string starts with `?`, or is empty when no params remain. */
-  emitChange: (searchString: string) => void;
+  /**
+   * Navigates your router to the search string. The string starts with `?`, or is empty when no params remain.
+   *
+   * Push a new history entry when `strategy` is `push`, and replace the current entry when `strategy` is `replace`.
+   */
+  emitChange: (searchString: string, strategy: CollectionHistoryStrategy) => void;
 };
 
 /**
@@ -24,11 +32,13 @@ export type CollectionReconciler = {
    */
   reconcile(urlSearch: string, dataSearch: string): void;
   /**
-   * Builds the next search string from the store's filters and sort, and passes the string to `emitChange`. Register the method as the store's browse change callback.
+   * Builds the next search string from the store's filters and sort, and passes the string and a history strategy to `emitChange`. Register the method as the store's browse change callback, and pass it the options that the store gives to the callback.
+   *
+   * The strategy is `replace` when the new filters and sort match the current URL and the URL has no pagination cursor, such as after a filter is turned on and off before the URL changes, also when the store action set `history: "push"`. Otherwise, the strategy is the `history` option when the store action set it, `replace` when the current URL has search params, and `push` when it has none.
    *
    * The new search string keeps every URL param that the store doesn't manage and drops the `before` and `after` pagination cursors.
    */
-  handleBrowseChange(): void;
+  handleBrowseChange(options?: CollectionActionOptions): void;
   /**
    * Clears pending navigation. Call the method when you replace the store.
    * @param newPrevUrlSearch - Current URL search string, which the next `reconcile()` call compares against.
@@ -40,6 +50,8 @@ export type CollectionReconciler = {
  * Creates a reconciler that keeps the URL, your loader data, and a collection store in sync while the customer changes filters and sort.
  *
  * Use a reconciler to connect a collection store to a router that has no Hydrogen binding. In React, use `CollectionProvider`.
+ *
+ * Each navigation comes with a history strategy for `emitChange`. Changes from store actions use the action's `history` option. Without the option, they use `replace` when the URL already has search params, and `push` when it has none. A change back to the current URL, and a navigation again to the latest target after rapid changes, always use `replace`.
  *
  * @param callbacks The functions that return the store and the URL search string and navigate your router.
  * @param initialPrevUrlSearch The current URL search string, which the first `reconcile()` call compares against. Defaults to an empty string.
@@ -56,16 +68,17 @@ export function createCollectionReconciler(
   let prevUrlSearch = initialPrevUrlSearch;
 
   return {
-    handleBrowseChange() {
+    handleBrowseChange(options) {
       const store = callbacks.getStore();
-      const merged = mergeCollectionParams(
-        new URLSearchParams(callbacks.readUrlSearch()),
-        store.getState(),
-      );
+      const urlSearch = callbacks.readUrlSearch();
+      const merged = mergeCollectionParams(new URLSearchParams(urlSearch), store.getState());
       const searchString = merged.toString();
       pendingFilter = searchString;
       pendingUrls.add(searchString);
-      callbacks.emitChange(searchString ? `?${searchString}` : "");
+      callbacks.emitChange(
+        searchString ? `?${searchString}` : "",
+        getHistoryStrategy(searchString, urlSearch, options),
+      );
     },
 
     reset(newPrevUrlSearch: string) {
@@ -136,7 +149,7 @@ export function createCollectionReconciler(
 
       const reDispatchToPendingTarget = () => {
         if (pendingFilter == null) return;
-        callbacks.emitChange(pendingFilter ? `?${pendingFilter}` : "");
+        callbacks.emitChange(pendingFilter ? `?${pendingFilter}` : "", "replace");
       };
 
       const routerSettledOnIntermediateWithStaleTarget =
@@ -196,4 +209,25 @@ export function createCollectionReconciler(
       trySettleFromServer();
     },
   };
+}
+
+function getHistoryStrategy(
+  searchString: string,
+  urlSearch: string,
+  options: CollectionActionOptions | undefined,
+): CollectionHistoryStrategy {
+  // A navigation back to the URL that the browser already shows, such as after a filter is turned
+  // on and off before the URL changes, must not add a duplicate history entry.
+  const urlParams = new URLSearchParams(normalizeCollectionSearch(urlSearch));
+  if (
+    !urlParams.has("before") &&
+    !urlParams.has("after") &&
+    collectionSearchEqual(searchString, urlSearch)
+  ) {
+    return "replace";
+  }
+  // `reset` used as a click handler gets a DOM event as `options`, so check the value.
+  const history = options?.history;
+  if (history === "push" || history === "replace") return history;
+  return normalizeCollectionSearch(urlSearch) ? "replace" : "push";
 }

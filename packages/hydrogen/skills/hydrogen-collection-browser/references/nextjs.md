@@ -58,9 +58,9 @@ export function CollectionBrowser(props: Props) {
       // urlSearch is the live browser URL and can be ahead during transitions.
       data={{ handle: props.handle, dataSearch: props.dataSearch }}
       urlSearch={urlSearch}
-      onChange={(search) => {
+      onChange={(search, strategy) => {
         const href = `${pathname}${search}`;
-        if (urlSearch) router.replace(href, { scroll: false });
+        if (strategy === "replace") router.replace(href, { scroll: false });
         else router.push(href, { scroll: false });
         router.refresh();
       }}

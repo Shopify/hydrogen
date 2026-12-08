@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { defineComponent, h, nextTick } from "vue";
 
 import type * as CollectionModule from "../core/collection";
-import type { CollectionStore } from "../core/collection";
+import type { CollectionActionOptions, CollectionStore } from "../core/collection";
 import { createCollectionStore } from "../core/collection";
 import type { CollectionState } from "../core/collection/state";
 import type * as CollectionUrlModule from "../core/collection/url";
@@ -66,7 +66,7 @@ const hatsData = { handle: "hats", dataSearch: "" };
 
 function createMockStore(handle = "shoes"): MockCollectionStore {
   let state = makeCollectionState(handle);
-  let browseChangeCallback: (() => void) | null = null;
+  let browseChangeCallback: ((options: CollectionActionOptions) => void) | null = null;
   const store = {
     getState: vi.fn(() => state),
     subscribe: vi.fn((fn: (state: CollectionState) => void) => {
@@ -75,19 +75,21 @@ function createMockStore(handle = "shoes"): MockCollectionStore {
         subscribeListener = null;
       };
     }),
-    setFilters: vi.fn(() => browseChangeCallback?.()),
-    toggleFilter: vi.fn(() => browseChangeCallback?.()),
-    toggleFilterInput: vi.fn(() => browseChangeCallback?.()),
-    setSortKey: vi.fn(() => browseChangeCallback?.()),
-    setSortByValue: vi.fn(() => browseChangeCallback?.()),
-    reset: vi.fn(() => browseChangeCallback?.()),
-    handleFormSubmit: vi.fn(() => browseChangeCallback?.()),
+    setFilters: vi.fn(() => browseChangeCallback?.({})),
+    toggleFilter: vi.fn((_filter: unknown, options?: CollectionActionOptions) =>
+      browseChangeCallback?.(options ?? {}),
+    ),
+    toggleFilterInput: vi.fn(() => browseChangeCallback?.({})),
+    setSortKey: vi.fn(() => browseChangeCallback?.({})),
+    setSortByValue: vi.fn(() => browseChangeCallback?.({})),
+    reset: vi.fn((options?: CollectionActionOptions) => browseChangeCallback?.(options ?? {})),
+    handleFormSubmit: vi.fn(() => browseChangeCallback?.({})),
     matchesParams: vi.fn(() => false),
     syncFromParams: vi.fn(),
     settle: vi.fn(),
     getFilterRemovalUrl: vi.fn(() => "?"),
     serializeToParams: vi.fn(() => new URLSearchParams()),
-    setOnBrowseChange: vi.fn((cb: (() => void) | null) => {
+    setOnBrowseChange: vi.fn((cb: ((options: CollectionActionOptions) => void) | null) => {
       browseChangeCallback = cb;
     }),
     setState(next: CollectionState) {
@@ -212,7 +214,54 @@ describe("CollectionProvider", () => {
 
     actions?.toggleFilter({ tag: "sale" });
 
-    expect(wrapper.emitted("change")).toEqual([["?filter.p.tag=sale"]]);
+    expect(wrapper.emitted("change")).toEqual([["?filter.p.tag=sale", "push"]]);
+  });
+
+  it("emits change with the history option of the action", () => {
+    vi.mocked(mergeCollectionParams).mockReturnValueOnce(
+      new URLSearchParams("filter.p.tag=men&filter.p.tag=sale"),
+    );
+
+    let actions: ReturnType<typeof useCollectionActions> | undefined;
+    const Consumer = defineComponent({
+      setup() {
+        actions = useCollectionActions();
+        return () => null;
+      },
+    });
+
+    const wrapper = mount(CollectionProvider, {
+      props: { data: shoesData, urlSearch: "filter.p.tag=men" },
+      slots: { default: () => h(Consumer) },
+    });
+
+    actions?.toggleFilter({ tag: "sale" }, { history: "push" });
+
+    expect(wrapper.emitted("change")).toEqual([["?filter.p.tag=men&filter.p.tag=sale", "push"]]);
+  });
+
+  it("emits change with the history option of the action after the handle changes", async () => {
+    vi.mocked(mergeCollectionParams).mockReturnValueOnce(new URLSearchParams());
+
+    let actions: ReturnType<typeof useCollectionActions> | undefined;
+    const Consumer = defineComponent({
+      setup() {
+        actions = useCollectionActions();
+        return () => null;
+      },
+    });
+
+    const wrapper = mount(CollectionProvider, {
+      props: { data: shoesData, urlSearch: "filter.p.tag=sale" },
+      slots: { default: () => h(Consumer) },
+    });
+    const firstStore = latestStore;
+    await wrapper.setProps({ data: hatsData });
+    expect(latestStore).not.toBe(firstStore);
+
+    actions?.reset({ history: "push" });
+
+    expect(wrapper.emitted("change")).toEqual([["", "push"]]);
   });
 
   it("syncs store from external urlSearch prop changes", async () => {

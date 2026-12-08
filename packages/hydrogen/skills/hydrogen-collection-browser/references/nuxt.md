@@ -34,7 +34,7 @@ Nuxt can lag for one tick after `navigateTo`, so pin the target URL search while
 
 ```vue
 <script setup lang="ts">
-import { normalizeCollectionSearch } from "@shopify/hydrogen";
+import { normalizeCollectionSearch, type CollectionHistoryStrategy } from "@shopify/hydrogen";
 import { CollectionProvider } from "~/storefront/collection";
 
 const route = useRoute();
@@ -45,12 +45,12 @@ const collectionData = computed(() => ({
   dataSearch: props.dataSearch,
 }));
 
-async function handleChange(search: string) {
+async function handleChange(search: string, strategy: CollectionHistoryStrategy) {
   const normalizedSearch = normalizeCollectionSearch(search);
   props.setQueryWatchSuppressed(true);
   urlSearchOverride.value = normalizedSearch;
   try {
-    await navigateTo(`${route.path}${search}`, { replace: urlSearch.value.length > 0 });
+    await navigateTo(`${route.path}${search}`, { replace: strategy === "replace" });
     await props.refreshCollection(search);
   } finally {
     urlSearchOverride.value = null;

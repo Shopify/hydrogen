@@ -14,8 +14,10 @@ import {
 import {
   createCollectionStore,
   createCollectionReconciler,
+  type CollectionActionOptions,
   type CollectionActions,
   type CollectionData,
+  type CollectionHistoryStrategy,
   type CollectionReconciler,
   type CollectionStore,
 } from "../core/collection";
@@ -31,9 +33,12 @@ const CollectionStoreKey: InjectionKey<ShallowRef<CollectionStore>> = Symbol("Co
  *
  * The provider takes `data` and `url-search` props, emits a `change` event with the search string to navigate to, and renders its default slot.
  *
+ * The `change` event also gives a history strategy. Push a new history entry when the strategy is `push`, and replace the current entry when it is `replace`. The strategy is the `history` option of the collection action when the action sets it. Otherwise, the strategy is `replace` when the URL already has search params, and `push` when it has none. A change back to the current URL, and a navigation again to the latest target after rapid changes, always use `replace`, also with `history: "push"`.
+ *
  * @example
  * ```vue
  * <script setup lang="ts">
+ * import type { CollectionHistoryStrategy } from '@shopify/hydrogen';
  * import { CollectionProvider, type CollectionData } from '@shopify/hydrogen/vue';
  * import { useRoute, useRouter } from 'vue-router';
  *
@@ -42,7 +47,10 @@ const CollectionStoreKey: InjectionKey<ShallowRef<CollectionStore>> = Symbol("Co
  * const router = useRouter();
  *
  * // `search` includes the leading `?`, so append it to the path as-is.
- * const onChange = (search: string) => router.replace(`${route.path}${search}`);
+ * const onChange = (search: string, strategy: CollectionHistoryStrategy) => {
+ *   const to = `${route.path}${search}`;
+ *   return strategy === 'push' ? router.push(to) : router.replace(to);
+ * };
  * </script>
  *
  * <template>
@@ -70,7 +78,8 @@ export const CollectionProvider = defineComponent({
     },
   },
   emits: {
-    change: (searchString: string) => typeof searchString === "string",
+    change: (searchString: string, _strategy: CollectionHistoryStrategy) =>
+      typeof searchString === "string",
   },
   setup(props, { slots, emit }) {
     const readUrlSearch = () => toValue(props.urlSearch);
@@ -86,11 +95,13 @@ export const CollectionProvider = defineComponent({
       {
         getStore: () => storeRef.value,
         readUrlSearch,
-        emitChange: (s) => emit("change", s),
+        emitChange: (s, strategy) => emit("change", s, strategy),
       },
       readUrlSearch(),
     );
-    initialStore.setOnBrowseChange(() => reconciler.handleBrowseChange());
+    const onBrowseChange = (options: CollectionActionOptions) =>
+      reconciler.handleBrowseChange(options);
+    initialStore.setOnBrowseChange(onBrowseChange);
 
     function resetStore() {
       storeRef.value.setOnBrowseChange(null);
@@ -100,7 +111,7 @@ export const CollectionProvider = defineComponent({
       });
       storeRef.value = store;
       reconciler.reset(readUrlSearch());
-      store.setOnBrowseChange(() => reconciler.handleBrowseChange());
+      store.setOnBrowseChange(onBrowseChange);
     }
 
     watch(
@@ -212,7 +223,7 @@ export function useCollectionActions(): CollectionActions {
     toggleFilterInput: (...args) => storeRef.value.toggleFilterInput(...args),
     setSortKey: (...args) => storeRef.value.setSortKey(...args),
     setSortByValue: (...args) => storeRef.value.setSortByValue(...args),
-    reset: (...args) => storeRef.value.reset(...args),
+    reset: (options?: CollectionActionOptions) => storeRef.value.reset(options),
     handleFormSubmit: (...args) => storeRef.value.handleFormSubmit(...args),
   };
 }
