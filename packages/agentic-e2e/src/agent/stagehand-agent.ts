@@ -27,11 +27,6 @@ const DETACH_TIMEOUT_MS = 2_000;
 /** Stagehand 3.7.3 returns, not throws, runtime failures with this message prefix. */
 const FAILURE_PREFIX = "Failed to execute task:";
 
-/** The stop reason of the tests that the command stops at the first add event. */
-export const STOPPED_AT_ADD = "Stopped by the command after the add event.";
-/** The stop reason of `change-quantity-and-remove`: the command stops it after the cart changes. */
-export const STOPPED_AFTER_CART_CHANGES = "Stopped by the command after the cart changes.";
-
 /** What the agent run reports. It feeds the `agent` field of the result, never the verdict. */
 export type AgentOutcome =
   | { completed: true; summary: string }
@@ -55,10 +50,7 @@ export type AgentRunInput = {
   interrupt: AbortSignal;
   /** When it aborts, `run` returns at once with `stopReason` and does not throw. */
   stop: AbortSignal;
-  /**
-   * The `reason` of the outcome when `stop` aborts, such as {@link STOPPED_AT_ADD} or
-   * {@link STOPPED_AFTER_CART_CHANGES}.
-   */
+  /** The `reason` of the outcome when `stop` aborts. Each test has its own. */
   stopReason: string;
 };
 

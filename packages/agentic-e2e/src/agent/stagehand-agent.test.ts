@@ -3,7 +3,7 @@ import type { Page } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ModelConfig } from "./model-config.ts";
-import { attachStagehand, confirmsCompletion, STOPPED_AT_ADD } from "./stagehand-agent.ts";
+import { attachStagehand, confirmsCompletion } from "./stagehand-agent.ts";
 
 type Step = { toolCalls: Array<{ toolName: string }> };
 type ExecuteOptions = {
@@ -34,12 +34,13 @@ const MODEL: ModelConfig = {
   headers: {},
 };
 const PAGE = {} as Page;
+const STOP_REASON = "Stopped by the command after the add event.";
 
 /** Starts a run whose SDK call never ends, and resolves once the SDK call started. */
 async function startRun({
   interrupt,
   stop,
-  stopReason = STOPPED_AT_ADD,
+  stopReason = STOP_REASON,
 }: {
   interrupt: AbortSignal;
   stop: AbortSignal;
@@ -177,7 +178,7 @@ async function runToEnd() {
     model: MODEL,
     interrupt: new AbortController().signal,
     stop: new AbortController().signal,
-    stopReason: STOPPED_AT_ADD,
+    stopReason: STOP_REASON,
   });
 }
 
