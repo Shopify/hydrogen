@@ -12,13 +12,11 @@
     "build:templates": "turbo build --parallel --filter=./templates/*",
     "build:all": "pnpm run build:pkg && pnpm run build:templates",
     "ci:checks": "turbo run lint test format:check typecheck",
-    "decrypt": "ejson decrypt secrets.ejson",
     "dev": "pnpm run dev:pkg",
     "dev:pkg": "turbo dev --parallel --filter=./packages/*",
     "dev:app": "turbo dev --filter=skeleton",
     "docs:build": "turbo run build-docs",
     "docs:preview": "turbo run preview-docs",
-    "encrypt": "ejson encrypt secrets.ejson",
     "lint": "eslint --no-error-on-unmatched-pattern ./packages",
     "lint-staged": "eslint --no-error-on-unmatched-pattern",
     "format": "prettier --write --ignore-unknown ./packages ./templates",
@@ -43,8 +41,7 @@
     "e2e": "playwright test",
     "e2e:old-cookies": "playwright test --project=old-cookies",
     "e2e:new-cookies": "playwright test --project=new-cookies",
-    "e2e:smoke": "playwright test --project=smoke",
-    "pre-commit:encrypt": "bash -c 'git diff --cached --name-only | grep -q \"^secrets.ejson$\" && ejson encrypt secrets.ejson && git add secrets.ejson || true'"
+    "e2e:smoke": "playwright test --project=smoke"
   },
   "workspaces": [
     "cookbook",
