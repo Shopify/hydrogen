@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../../../client/client";
 import { createShopifyRequestContext } from "../../request-context";
@@ -47,7 +47,7 @@ function handleUrlRedirects(request: Request, fixture: TestStorefrontConfig = de
 }
 
 describe("handleUrlRedirects", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn();

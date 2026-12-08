@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished, type Mock } from "vitest";
 
 import type { CartActionError } from "../../../vendor/standard-actions";
 import { trackCartAnalytics } from "../analytics/cart-tracker";
@@ -7708,7 +7708,7 @@ describe("getShopifyStandardActions", () => {
 // ---------------------------------------------------------------------------
 
 describe("configureCartEndpoint", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   function triggerConfigure() {
     const line = makeLine({ id: "line-1", quantity: 3 });

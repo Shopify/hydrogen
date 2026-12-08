@@ -57,6 +57,9 @@ export default defineConfig({
     },
     // TODO-HYDROGEN-E2E: re-enable recipes after fixture generation copies from a
     // source outside examples/hydrogen/.tmp instead of copying into itself.
+    // examples/hydrogen/secrets.ejson has no multipass customer now: add
+    // multipass_customer_email and multipass_customer_password to its e2e-testing
+    // section before you re-enable the multipass recipe spec.
     // {
     //   name: "recipes",
     //   testDir: path.join(e2eSpecsRoot, "recipes"),

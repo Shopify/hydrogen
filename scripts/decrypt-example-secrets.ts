@@ -6,17 +6,18 @@ import {
   existsSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseEnv } from "node:util";
 
 import { customerAccountConfig, shop, storefrontConfig } from "../examples/shared/config.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const root = resolve(__dirname, "..");
-const sharedDir = resolve(root, "examples/shared");
+const defaultRoot = resolve(__dirname, "..");
 const ejsonFile = "secrets.ejson";
 const generatedExampleEnvStart = "# BEGIN generated example env";
 const generatedExampleEnvEnd = "# END generated example env";
@@ -48,7 +49,61 @@ type EnvFileTarget = {
   values?: Record<string, string>;
 };
 
-try {
+type ExampleEnvResult = {
+  /** The env files written, sorted. */
+  paths: string[];
+  /**
+   * False when the checkout has no examples/shared/secrets.ejson, so the files have public values
+   * only.
+   */
+  decrypted: boolean;
+};
+
+/**
+ * Writes each example's and template's `.env`. When the checkout has no
+ * examples/shared/secrets.ejson, the files get the public values only, and a
+ * private Storefront API token already in a `.env` stays.
+ */
+export function writeExampleEnvFiles(root: string = defaultRoot): ExampleEnvResult {
+  const sharedDir = resolve(root, "examples/shared");
+  const decrypted = existsSync(resolve(sharedDir, ejsonFile));
+  const envSecrets = decrypted ? getEnvSecrets(decryptSecrets(sharedDir)) : {};
+  const paths: string[] = [];
+
+  for (const envFileTarget of getEnvFileTargets(root)) {
+    assertEnvFileIgnored(root, envFileTarget.path);
+    const keptValues = decrypted ? {} : readPrivateStorefrontToken(envFileTarget.path);
+    updateEnvFile(envFileTarget, { ...envSecrets, ...keptValues, ...envFileTarget.values });
+    paths.push(envFileTarget.path);
+  }
+
+  return { paths, decrypted };
+}
+
+function runCli(): void {
+  try {
+    const { paths, decrypted } = writeExampleEnvFiles();
+    for (const path of paths) process.stderr.write(`Wrote ${path}\n`);
+    if (!decrypted) {
+      process.stderr.write(
+        `\nThis checkout has no examples/shared/${ejsonFile}, so the env files have public values only.\n` +
+          `An example that needs a private Storefront API token reads ${privateStorefrontTokenEnvKey} from its .env, and a value you set there stays.\n`,
+      );
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(
+      `Failed to decrypt examples/shared/${ejsonFile}: ${message}\n\n` +
+        "Local development:\n" +
+        "  Configure ejson's keydir, then run pnpm run examples:secrets:decrypt\n\n" +
+        "CI environment:\n" +
+        "  Set EJSON_PRIVATE_KEY, then run pnpm run examples:secrets:decrypt\n",
+    );
+    process.exit(1);
+  }
+}
+
+function decryptSecrets(sharedDir: string): Record<string, string> {
   const privateKey: string | undefined = process.env.EJSON_PRIVATE_KEY;
   const args: string[] = privateKey
     ? ["decrypt", "--key-from-stdin", ejsonFile]
@@ -61,24 +116,7 @@ try {
     stdio: ["pipe", "pipe", "pipe"],
   });
 
-  const secrets = JSON.parse(output) as Record<string, string>;
-  const envSecrets = getEnvSecrets(secrets);
-
-  for (const envFileTarget of getEnvFileTargets()) {
-    assertEnvFileIgnored(envFileTarget.path);
-    updateEnvFile(envFileTarget, { ...envSecrets, ...envFileTarget.values });
-    process.stderr.write(`Wrote ${envFileTarget.path}\n`);
-  }
-} catch (error) {
-  const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(
-    `Failed to decrypt examples/shared/${ejsonFile}: ${message}\n\n` +
-      "Local development:\n" +
-      "  Configure ejson's keydir, then run pnpm run examples:secrets:decrypt\n\n" +
-      "CI environment:\n" +
-      "  Set EJSON_PRIVATE_KEY, then run pnpm run examples:secrets:decrypt\n",
-  );
-  process.exit(1);
+  return JSON.parse(output) as Record<string, string>;
 }
 
 function getEnvSecrets(secrets: Record<string, string>): Record<string, string> {
@@ -92,20 +130,48 @@ function getEnvSecrets(secrets: Record<string, string>): Record<string, string> 
   return {
     ...Object.fromEntries(
       Object.entries(secrets).filter(
-        ([key]) => key !== "_public_key" && !privateStorefrontTokenSourceKeys.has(key),
+        ([key]) => !isEjsonMetadataKey(key) && !privateStorefrontTokenSourceKeys.has(key),
       ),
     ),
     [privateStorefrontTokenEnvKey]: privateStorefrontToken,
   };
 }
 
-function getEnvFileTargets(): EnvFileTarget[] {
-  return [...getExampleEnvFileTargets(), ...getTemplateEnvFileTargets()].sort((a, b) =>
+/**
+ * ejson does not encrypt a key that starts with "_": `_public_key`, a v2 file's
+ * `_ejson_v2_session_<id>` keys, and comments. None of them is a secret or an env value.
+ */
+function isEjsonMetadataKey(key: string): boolean {
+  return key.startsWith("_");
+}
+
+/**
+ * The non-empty private Storefront API token in an existing `.env`. A value outside the generated
+ * blocks comes first, because the person wrote it there.
+ */
+function readPrivateStorefrontToken(path: string): Record<string, string> {
+  if (!existsSync(path)) return {};
+
+  const existing = readFileSync(path, "utf8");
+  const outsideGeneratedBlocks = removeGeneratedBlock(
+    removeGeneratedBlock(existing, generatedExampleEnvStart, generatedExampleEnvEnd),
+    generatedEnvStart,
+    generatedEnvEnd,
+  );
+  const token =
+    parseEnv(outsideGeneratedBlocks)[privateStorefrontTokenEnvKey] ||
+    parseEnv(existing)[privateStorefrontTokenEnvKey];
+
+  return token ? { [privateStorefrontTokenEnvKey]: token } : {};
+}
+
+function getEnvFileTargets(root: string): EnvFileTarget[] {
+  return [...getExampleEnvFileTargets(root), ...getTemplateEnvFileTargets(root)].sort((a, b) =>
     a.path.localeCompare(b.path),
   );
 }
 
-function getExampleEnvFileTargets(): EnvFileTarget[] {
+function getExampleEnvFileTargets(root: string): EnvFileTarget[] {
   const examplesDir = resolve(root, "examples");
   const envFileTargets: EnvFileTarget[] = [];
 
@@ -128,7 +194,7 @@ function getExampleEnvFileTargets(): EnvFileTarget[] {
   return envFileTargets;
 }
 
-function getTemplateEnvFileTargets(): EnvFileTarget[] {
+function getTemplateEnvFileTargets(root: string): EnvFileTarget[] {
   const templatesDir = resolve(root, "templates");
 
   return [
@@ -148,7 +214,7 @@ function createEnvFileTarget(projectDir: string, values?: Record<string, string>
   };
 }
 
-function assertEnvFileIgnored(path: string): void {
+function assertEnvFileIgnored(root: string, path: string): void {
   const relativePath = relative(root, path);
 
   try {
@@ -163,7 +229,7 @@ function assertEnvFileIgnored(path: string): void {
 
 function formatGeneratedSecretsBlock(secrets: Record<string, string>): string {
   const entries = Object.entries(secrets)
-    .filter(([key]) => key !== "_public_key")
+    .filter(([key]) => !isEjsonMetadataKey(key))
     .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
     .join("\n");
 
@@ -214,7 +280,9 @@ function formatGeneratedExampleEnvBlock(
 }
 
 function mergeEnvContents(contents: string, values: Record<string, string>): string {
-  const remainingValues = new Map(Object.entries(values).filter(([key]) => key !== "_public_key"));
+  const remainingValues = new Map(
+    Object.entries(values).filter(([key]) => !isEjsonMetadataKey(key)),
+  );
   const lines = contents.split(/\r?\n/).map((line) => {
     const match = /^(\s*)([A-Z_a-z][A-Z_a-z0-9]*)(\s*=\s*)(.*)$/.exec(line);
     if (!match) return line;
@@ -263,3 +331,11 @@ function appendBlock(existing: string, envBlock: string): string {
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+function isDirectInvocation(): boolean {
+  const entrypoint = process.argv[1];
+  // import.meta.url has symlinks resolved, and argv[1] doesn't.
+  return Boolean(entrypoint && import.meta.url === pathToFileURL(realpathSync(entrypoint)).href);
+}
+
+if (isDirectInvocation()) runCli();

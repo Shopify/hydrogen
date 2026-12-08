@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi, type Mock } from "vitest";
 
 import {
   SHOPIFY_UNIQUE_TOKEN_HEADER,
@@ -128,7 +128,7 @@ function createTestSessionManager(request: Request) {
 }
 
 describe("handleSfapiProxy", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
   afterEach(() => {
     configureLogging({});
   });

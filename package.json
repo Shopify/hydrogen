@@ -58,7 +58,7 @@
   "pnpm": {
     "overrides": {
       "@shopify/hydrogen": "workspace:*",
-      "tinypool": "2.1.2",
+      "tinypool@>=2 <2.1.2": "2.1.2",
       "@ai-sdk/provider-utils@3>undici": "6.29.1"
     },
     "onlyBuiltDependencies": [

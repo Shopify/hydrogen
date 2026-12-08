@@ -2,6 +2,8 @@ import { setTestStore, test, expect, getRequiredSecret } from "../../fixtures";
 
 // TODO-HYDROGEN-E2E: re-enable when the Hydrogen cart models applied gift cards and
 // gift-card cart mutations, or when these specs are rewritten for current UX.
+// examples/hydrogen/secrets.ejson has no gift card codes now: add gift_card_code_1 and
+// gift_card_code_2 to its e2e-testing section before you re-enable these specs.
 const GIFT_CARD_E2E_DISABLED = true;
 test.skip(
   GIFT_CARD_E2E_DISABLED,
