@@ -175,7 +175,7 @@ Update README with multipass authentication documentation
 +|------|------------|
 +| [`app/components/MultipassCheckoutButton.tsx`](app/components/MultipassCheckoutButton.tsx) | Checkout button that passes customer session to checkout |
 +| [`app/lib/multipass/multipass.ts`](app/lib/multipass/multipass.ts) | Client-side utility for multipass URL and token handling |
-+| [`app/lib/multipass/multipassify.server.ts`](app/lib/multipass/multipassify.server.ts) | Server-side multipass token generation and parsing |
++| [`app/lib/multipass/multipassify.server.ts`](app/lib/multipass/multipassify.server.ts) | Server-side multipass token generation |
 +| [`app/lib/multipass/types.ts`](app/lib/multipass/types.ts) | TypeScript types for multipass |
 +| [`app/routes/account_.login.multipass.tsx`](app/routes/account_.login.multipass.tsx) | API route for multipass token generation |
 +
@@ -472,18 +472,21 @@ import type {MultipassCustomer} from './types';
 
 // Simple snake_case converter for ESM/Worker runtime
 function toSnakeCase(str: string): string {
-  return str.replace(/([A-Z])/g, '_$1').toLowerCase().replace(/^_/, '');
+  return str
+    .replace(/([A-Z])/g, '_$1')
+    .toLowerCase()
+    .replace(/^_/, '');
 }
 
 function snakecaseKeys(obj: any): any {
   if (typeof obj !== 'object' || obj === null) {
     return obj;
   }
-  
+
   if (Array.isArray(obj)) {
     return obj.map(snakecaseKeys);
   }
-  
+
   const result: any = {};
   for (const key in obj) {
     if (obj.hasOwnProperty(key)) {
@@ -496,7 +499,7 @@ function snakecaseKeys(obj: any): any {
 
 /*
   Shopify multipassify implementation for node and v8/worker runtime
-  based on crypto-js. This library is used to generate and parse multipass tokens.
+  based on crypto-js. This library is used to generate multipass tokens.
   ------------------------------------------------------------
   @see: https://shopify.dev/api/multipass — Shopify multipass
   @see: https://github.com/beaucoo/multipassify — Previous art for Node-only runtime
@@ -555,7 +558,7 @@ export class Multipassify {
     // if the target url is the checkout, we use the shopify domain liquid auth
     const toUrl = redirectToCheckout
       ? `https://${shopifyDomain}/account/login/multipass/${token}` // uses liquid multipass auth
-      : `${toOrigin}/account/login/multipass/${token}`; // uses local multipass verification. @see: api route
+      : `${toOrigin}/account/login/multipass/${token}`; // this template has no route that verifies a token at this path
 
     return {url: toUrl, token};
   }
@@ -598,50 +601,8 @@ export class Multipassify {
   private sign(encrypted: any) {
     return CryptoJS.HmacSHA256(encrypted, this.signingKey);
   }
-
-  // Decrypts the customer data from a multipass token
-  public parseToken(token: string): MultipassCustomer {
-    // reverse char replaces
-    const token64 = token.replace(/-/g, '+').replace(/_/g, '/');
-    const tokenBytes = CryptoJS.enc.Base64.parse(token64);
-
-    const encryptLength = tokenBytes.words.length - 8; // all minus 8 words of the signature
-    const _encrypted = CryptoJS.lib.WordArray.create(
-      tokenBytes.words.slice(0, encryptLength),
-    );
-
-    const iv = CryptoJS.lib.WordArray.create(
-      _encrypted.words.slice(0, this.BLOCK_SIZE / 4),
-    );
-
-    const encrypted = CryptoJS.lib.WordArray.create(
-      _encrypted.words.slice(iv.words.length, _encrypted.words.length),
-    );
-
-    const encryptedCustomer = CryptoJS.enc.Base64.stringify(encrypted);
-
-    const decryptedCustomer = CryptoJS.AES.decrypt(
-      encryptedCustomer,
-      this.encryptionKey,
-      {
-        iv,
-        mode: CryptoJS.mode.CBC,
-        padding: CryptoJS.pad.Pkcs7,
-      },
-    );
-
-    const customerText = decryptedCustomer.toString(CryptoJS.enc.Utf8);
-    const customer = JSON.parse(customerText) as MultipassCustomer;
-
-    // Check if the token is still valid
-    const now = new Date().toISOString();
-    if (customer.created_at > now) {
-      throw new Error('Token expired');
-    }
-
-    return customer;
-  }
 }
+
 ~~~
 
 ### Step 7: app/routes/account.$.tsx
@@ -3417,14 +3378,20 @@ Replace Customer Account API login with form-based Storefront API login
 #### File: /app/routes/account_.login.tsx
 
 ~~~diff
-@@ -1,7 +1,134 @@
 +import {Form, Link, useActionData, data, redirect} from 'react-router';
  import type {Route} from './+types/account_.login';
  
 -export async function loader({request, context}: Route.LoaderArgs) {
+-  const url = new URL(request.url);
+-  const acrValues = url.searchParams.get('acr_values') || undefined;
+-  const loginHint = url.searchParams.get('login_hint') || undefined;
+-
 -  return context.customerAccount.login({
 -    countryCode: context.storefront.i18n.country,
+-    acrValues,
+-    loginHint,
 -  });
+-}
 +type ActionResponse = {
 +  error: string | null;
 +};
@@ -3438,7 +3405,7 @@ Replace Customer Account API login with form-based Storefront API login
 +    return redirect('/account');
 +  }
 +  return {};
- }
++}
 +
 +export async function action({request, context}: Route.ActionArgs) {
 +  const {session, storefront} = context;
@@ -3555,7 +3522,6 @@ Replace Customer Account API login with form-based Storefront API login
 +    }
 +  }
 +` as const;
-+
 ~~~
 
 ### Step 20: app/routes/account_.logout.tsx
@@ -3662,7 +3628,7 @@ Add crypto dependencies for multipass token generation
 @@ -15,6 +15,7 @@
    "prettier": "@shopify/prettier-config",
    "dependencies": {
-     "@shopify/hydrogen": "2025.7.0",
+     "@shopify/hydrogen": "2025.7.2",
 +    "crypto-js": "^4.2.0",
      "graphql": "^16.10.0",
      "graphql-tag": "^2.12.6",
