@@ -11,11 +11,7 @@ export default defineConfig({
       provider: 'v8',
       all: true,
       include: ['src/**'],
-      exclude: [
-        'src/create-app.*',
-        'src/setup-assets/**',
-        'src/virtual-routes/**',
-      ],
+      exclude: ['src/create-app.*', 'src/setup-assets/**'],
     },
   },
 });

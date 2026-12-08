@@ -37,8 +37,9 @@ import {
 } from '../utils/request';
 import {getCallerStackLine, withSyncStack} from '../utils/callsites';
 import {
-  getRedirectUrl,
+  getRedirectPathFromSearchParams,
   ensureLocalRedirectUrl,
+  getSameOriginPath,
 } from '../utils/get-redirect-url';
 import type {
   CustomerAccountOptions,
@@ -451,8 +452,10 @@ export function createCustomerAccountClient({
         state,
         nonce,
         redirectPath:
-          getRedirectUrl(request.url) ||
-          getHeader(request, 'Referer') ||
+          // The same HTTPS origin the OAuth `redirect_uri` uses, so an http
+          // `request.url` still matches the https pages customers browse.
+          getRedirectPathFromSearchParams(request.url, httpsOrigin) ||
+          getSameOriginPath(getHeader(request, 'Referer'), httpsOrigin) ||
           defaultRedirectPath,
       });
 
@@ -649,7 +652,11 @@ export function createCustomerAccountClient({
         idToken: id_token,
       });
 
-      return redirect(redirectPath || defaultRedirectPath);
+      // Checked again here because the saved value can predate the
+      // normalization in `login()`.
+      return redirect(
+        getSameOriginPath(redirectPath, httpsOrigin) || defaultRedirectPath,
+      );
     },
     setBuyer,
     getBuyer,

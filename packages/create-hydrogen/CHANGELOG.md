@@ -1,5 +1,45 @@
 # @shopify/create-hydrogen
 
+## 5.1.1
+
+### Patch Changes
+
+- Update the bundled CLI Kit to 5.0.0. ([#4272](https://github.com/Shopify/hydrogen/pull/4272)) by [@gonzaloriestra](https://github.com/gonzaloriestra)
+
+- Update React Router to 7.18. Hydrogen, `@shopify/remix-oxygen` and `@shopify/cli-hydrogen` now accept React Router `~7.18.5`, and new projects default to React Router 7.18.6. ([#4431](https://github.com/Shopify/hydrogen/pull/4431)) by [@fredericoo](https://github.com/fredericoo)
+
+  To upgrade an existing storefront, update `react-router`, `react-router-dom`, `@react-router/dev` and `@react-router/fs-routes` to `7.18.6` (or any later 7.18 patch) alongside Hydrogen.
+
+## 5.1.0
+
+### Minor Changes
+
+- Add typed JSON project and account results with explicit initialization outcomes. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+  Partial setup failures now exit with code 1 in both `shopify hydrogen init` and `npm create @shopify/hydrogen`, including text mode. Linking with an unknown `--storefront` name also exits with an error.
+
+- Add --no-input to disable prompts and browser authentication independently of JSON output. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+### Patch Changes
+
+- Report Hydrogen project and disabled-command failures through the standard CLI error handler. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Add `--json` output to `shopify hydrogen shortcut` and `shopify hydrogen upgrade`. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+  `shopify hydrogen shortcut` now exits with code 1 when it cannot configure any supported shell, in both text and JSON modes.
+
+- Add typed JSON setup results with absolute file paths and explicit no-op outcomes. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Emit structured progress when scaffolding with `create-hydrogen --json`. Preserve storefront provisioning errors and propagate failed job requests. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+  Finish copying remote templates before dependency setup writes project files, preventing intermittent initialization failures.
+
+## 5.0.40
+
+### Patch Changes
+
+- `h2 init --template skeleton` and `npm create @shopify/hydrogen -- --template skeleton` now do the same as leaving the flag out, instead of downloading GitHub's latest release. The new project's dependencies install, its `.env` and name are set up, and every other flag is honoured. Scripted or non-interactive runs that use `--template skeleton` should now pass the same prompt-skipping flags as the default init flow, such as `--mock-shop`, `--markets`, `--styling`, and `--shortcut`/`--no-shortcut`, or use `--quickstart` with any needed overrides. Any other template name that isn't `demo-store` or a Git URL fails with an error listing the available templates. ([#4119](https://github.com/Shopify/hydrogen/pull/4119)) by [@fredericoo](https://github.com/fredericoo)
+
 ## 5.0.39
 
 ### Patch Changes

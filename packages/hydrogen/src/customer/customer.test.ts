@@ -978,7 +978,9 @@ describe('customer', () => {
           warnSpy.mockRestore();
         });
       });
+    });
 
+    describe('login redirectPath', () => {
       it('Saved redirectPath to session by default if `return_to` param was found', async () => {
         const redirectPath = '/account/orders';
         const request = new Request(
@@ -1166,6 +1168,84 @@ describe('customer', () => {
           }),
         );
       });
+
+      describe('normalizes a referer redirectPath', () => {
+        async function getSavedRedirectPath({
+          requestUrl = 'https://localhost/account/login',
+          referer,
+        }: {
+          requestUrl?: string;
+          referer: string;
+        }) {
+          const request = new Request(requestUrl);
+          request.headers.set('Referer', referer);
+
+          const customer = createCustomerAccountClient({
+            session,
+            customerAccountId: 'customerAccountId',
+            shopId: '1',
+            request,
+            waitUntil: vi.fn(),
+          });
+          await customer.login();
+
+          const [, savedSession] = vi.mocked(session.set).mock.calls[0];
+          return (savedSession as {redirectPath?: string}).redirectPath;
+        }
+
+        it('Saves a same-origin referer as a path', async () => {
+          expect(
+            await getSavedRedirectPath({
+              referer: 'https://localhost/products/snowboard?variant=1',
+            }),
+          ).toBe('/products/snowboard?variant=1');
+        });
+
+        it('Matches an https referer when the request URL is http', async () => {
+          expect(
+            await getSavedRedirectPath({
+              requestUrl: 'http://localhost/account/login',
+              referer: 'https://localhost/products/snowboard',
+            }),
+          ).toBe('/products/snowboard');
+        });
+
+        it('Uses the default path for a referer from another origin', async () => {
+          expect(
+            await getSavedRedirectPath({referer: 'https://other.example/'}),
+          ).toBe('/account');
+        });
+      });
+
+      it.each(['return_to', 'redirect'])(
+        'Saves the default path and warns for a %s param without a leading slash',
+        async (param) => {
+          const warnSpy = vi
+            .spyOn(console, 'warn')
+            .mockImplementation(() => {});
+          const customer = createCustomerAccountClient({
+            session,
+            customerAccountId: 'customerAccountId',
+            shopId: '1',
+            request: new Request(
+              `https://localhost/account/login?${new URLSearchParams({
+                [param]: 'account/orders',
+              })}`,
+            ),
+            waitUntil: vi.fn(),
+          });
+
+          await customer.login();
+
+          expect(session.set).toHaveBeenCalledWith(
+            CUSTOMER_ACCOUNT_SESSION_KEY,
+            expect.objectContaining({redirectPath: '/account'}),
+          );
+          expect(warnSpy).toHaveBeenCalledWith(
+            `Ignoring ${param} because it isn't a same-origin path. Tried to redirect from /account/login?${param}=account%2Forders to account/orders`,
+          );
+        },
+      );
     });
   });
 
@@ -1482,6 +1562,38 @@ describe('customer', () => {
             refreshToken: 'shcrt_refresh_token',
           }),
         );
+      });
+
+      it('Redirects to the default path when the saved redirectPath is not same-origin', async () => {
+        session.get = vi.fn(() => ({
+          ...mockCustomerAccountSession,
+          redirectPath: 'https://other.example/',
+        })) as HydrogenSession['get'];
+
+        const customer = createCustomerAccountClient({
+          session,
+          customerAccountId: 'customerAccountId',
+          shopId: '1',
+          request: new Request('https://localhost?state=state&code=code'),
+          waitUntil: vi.fn(),
+        });
+
+        fetch.mockResolvedValue(
+          createFetchResponse(
+            {
+              access_token: 'shcat_access_token',
+              expires_in: '',
+              id_token: `${btoa('{}')}.${btoa('{"nonce": "nonce"}')}.signature`,
+              refresh_token: 'shcrt_refresh_token',
+            },
+            {ok: true},
+          ),
+        );
+
+        const response = await customer.authorize();
+
+        expect(response.status).toBe(302);
+        expect(response.headers.get('location')).toBe('/account');
       });
 
       it('Warns with useCustomAuthDomain when calling authorize in development', async () => {

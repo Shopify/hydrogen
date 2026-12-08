@@ -1,5 +1,92 @@
 # @shopify/cli-hydrogen
 
+## 13.2.0
+
+### Minor Changes
+
+- Add typed JSONL output for hydrogen debug cpu. ([#4257](https://github.com/Shopify/hydrogen/pull/4257)) by [@gonzaloriestra](https://github.com/gonzaloriestra)
+
+- Expose `hydrogen dev` status, URLs, and logs through Dev Instances. ([#4272](https://github.com/Shopify/hydrogen/pull/4272)) by [@gonzaloriestra](https://github.com/gonzaloriestra)
+
+- Add `--json` JSONL output to `shopify hydrogen dev`. ([#4273](https://github.com/Shopify/hydrogen/pull/4273)) by [@gonzaloriestra](https://github.com/gonzaloriestra)
+
+- Record session status and JSONL logs for `shopify hydrogen preview`, and clean up owned resources on shutdown or startup failure. ([#4274](https://github.com/Shopify/hydrogen/pull/4274)) by [@gonzaloriestra](https://github.com/gonzaloriestra)
+
+- Add `--json` JSONL output to `shopify hydrogen preview`. ([#4275](https://github.com/Shopify/hydrogen/pull/4275)) by [@gonzaloriestra](https://github.com/gonzaloriestra)
+
+- Add typed JSONL output for hydrogen codegen --watch. ([#4255](https://github.com/Shopify/hydrogen/pull/4255)) by [@gonzaloriestra](https://github.com/gonzaloriestra)
+
+- Add typed JSONL output for hydrogen build --watch. ([#4256](https://github.com/Shopify/hydrogen/pull/4256)) by [@gonzaloriestra](https://github.com/gonzaloriestra)
+
+### Patch Changes
+
+- Update Hydrogen CLI help output. ([#4233](https://github.com/Shopify/hydrogen/pull/4233)) by [@gonzaloriestra](https://github.com/gonzaloriestra)
+
+- Update React Router to 7.18. Hydrogen, `@shopify/remix-oxygen` and `@shopify/cli-hydrogen` now accept React Router `~7.18.5`, and new projects default to React Router 7.18.6. ([#4431](https://github.com/Shopify/hydrogen/pull/4431)) by [@fredericoo](https://github.com/fredericoo)
+
+  To upgrade an existing storefront, update `react-router`, `react-router-dom`, `@react-router/dev` and `@react-router/fs-routes` to `7.18.6` (or any later 7.18 patch) alongside Hydrogen.
+
+## 13.1.0
+
+### Minor Changes
+
+- Add `--json` output to `shopify hydrogen build`, `shopify hydrogen check routes`, and `shopify hydrogen codegen` so scripts can read structured command results. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Add `--json` output to `shopify hydrogen customer-account-push` ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Add `--json` output to `shopify hydrogen deploy`. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+  Exit with an error when a linked storefront is missing in `deploy`, `env list`, or `env pull`, or when a deployment token cannot be retrieved. Treat a failure to write the deployment log as a warning after a successful deployment.
+
+- Add `--json` output to `shopify hydrogen env list`, `shopify hydrogen env pull`, and `shopify hydrogen env push`. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Add `--json` output to `shopify hydrogen shortcut` and `shopify hydrogen upgrade`. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+  `shopify hydrogen shortcut` now exits with code 1 when it cannot configure any supported shell, in both text and JSON modes.
+
+- Add typed JSON project and account results with explicit initialization outcomes. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+  Partial setup failures now exit with code 1 in both `shopify hydrogen init` and `npm create @shopify/hydrogen`, including text mode. Linking with an unknown `--storefront` name also exits with an error.
+
+- Add `--json` output to `shopify hydrogen generate route` and `shopify hydrogen generate routes`. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Add typed JSON setup results with absolute file paths and explicit no-op outcomes. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Add --no-input to disable prompts and browser authentication independently of JSON output. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+### Patch Changes
+
+- The `hydrogen dev` developer tooling routes (GraphiQL, the Subrequest Profiler, and the endpoints behind them) now respond only to requests from the machine running the dev server. Requests from other devices, for example when running with `--host`, receive a 404. Storefront routes are unaffected. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Resolve symlinked project paths consistently during client and server builds. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Report Hydrogen project and disabled-command failures through the standard CLI error handler. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Keep environment variable values out of non-interactive confirmation errors. Preserve multiline values containing quotes and comment characters when pulling environment variables, and reject unsafe or unsupported quoting before changing the local file. Report no-change dry runs without rendering a diff, and consistently mark protected variables as skipped when pushing. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Emit structured progress when scaffolding with `create-hydrogen --json`. Preserve storefront provisioning errors and propagate failed job requests. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+  Finish copying remote templates before dependency setup writes project files, preventing intermittent initialization failures.
+
+- Use compatible dependencies when migrating classic Remix projects to Vite. Check Hydrogen Vite support before changing project files and support symlinked project paths. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+- Add shared output plumbing for upcoming JSON command results. Route dependency console logs to stderr in JSON mode while preserving persistent dev-server log filters. Restore CPU startup profiling with support for Node builtins, isolated Worker-like globals on each run, and reliable inspector cleanup. ([#4225](https://github.com/Shopify/hydrogen/pull/4225)) by [@kdaviduik](https://github.com/kdaviduik)
+
+## 13.0.6
+
+### Patch Changes
+
+- Fix `h2 env pull` corrupting environment variable values that contain backslashes, double quotes or tabs. Values are now single-quoted where possible so they are read back exactly by dotenv, and `$` and backticks are no longer expanded if the `.env` file is sourced by a shell. ([#4115](https://github.com/Shopify/hydrogen/pull/4115)) by [@stephanie-shopify](https://github.com/stephanie-shopify)
+
+- `h2 init --template skeleton` and `npm create @shopify/hydrogen -- --template skeleton` now do the same as leaving the flag out, instead of downloading GitHub's latest release. The new project's dependencies install, its `.env` and name are set up, and every other flag is honoured. Scripted or non-interactive runs that use `--template skeleton` should now pass the same prompt-skipping flags as the default init flow, such as `--mock-shop`, `--markets`, `--styling`, and `--shortcut`/`--no-shortcut`, or use `--quickstart` with any needed overrides. Any other template name that isn't `demo-store` or a Git URL fails with an error listing the available templates. ([#4119](https://github.com/Shopify/hydrogen/pull/4119)) by [@fredericoo](https://github.com/fredericoo)
+
+## 13.0.5
+
+### Patch Changes
+
+- Updated dependencies [[`bce7053fe640a7dfd39ed3bac1a63e4d737cb4e2`](https://github.com/Shopify/hydrogen/commit/bce7053fe640a7dfd39ed3bac1a63e4d737cb4e2)]:
+  - @shopify/mini-oxygen@4.2.3
+
 ## 13.0.4
 
 ### Patch Changes

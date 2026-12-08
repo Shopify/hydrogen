@@ -121,13 +121,6 @@ steps:
       - file: app/routes/collections.$handle.tsx
         patchFile: collections.$handle.tsx.7abca5.patch
   - type: PATCH
-    step: "10"
-    name: package.json
-    description: null
-    diffs:
-      - file: package.json
-        patchFile: package.json.8e0ff5.patch
-  - type: PATCH
     step: "11"
     name: Show price ranges on product pages
     description: |
