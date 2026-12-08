@@ -12,7 +12,7 @@ Ship the basic tests using the default locale that the Storefront API reports. D
 - [`catalog.ts`](./src/shopify/catalog.ts) pins the variant with `@inContext` set to that country code and language code.
 - The CLI accepts only the storefront root URL, so locale routes such as `/en-ca` are not supported. It opens `<origin>/products/<handle>` (or `<origin>/collections/<handle>` for `browse-from-collection`) in a fresh browser profile. It sets no locale cookie, no `--lang` flag, and no market.
 - [`objective.ts`](./src/agent/objective.ts) names the target country name, language name (not the code), and currency in the task. It tells the agent to switch if the store shows another country, language, or currency. The [system prompt](./src/agent/stagehand-agent.ts) tells it to keep the store's country, language, and currency unless the task asks for a change.
-- The status comes from add events, not from the agent's report. Nothing checks the market or the language in the browser, and the cart is not read.
+- The status comes from add events (in `hand-off-to-checkout`, from the checkout navigation and the lines of its cart), not from the agent's report. Nothing checks the market or the language in the browser, and no test reads the cart's market.
 
 The language prompt, with the language's own name, is done (PR review: [target language](https://github.com/Shopify/hydrogen/pull/4357#discussion_r4551172891)). Independent verification of the browser locale is not done.
 

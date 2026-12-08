@@ -106,6 +106,17 @@ const STOPPED_AT_PRODUCT = {
 };
 const BROWSE_PASS =
   "The collection page dispatched shopify:collection:view for the pinned collection, and then the pinned product's page dispatched shopify:product:view.";
+/** The cart token in the checkout URL of the fixture cart. It must never be printed. */
+const CHECKOUT_TOKEN = "fixture-checkout-token";
+/** The path of the checkout page that the fixture cart's Checkout link opens. */
+const CHECKOUT_PATH = `/checkouts/cn/${CHECKOUT_TOKEN}/en-us`;
+/** The `agent` field of a hand-off-to-checkout run that the checkout navigation stopped. */
+const STOPPED_AT_CHECKOUT = {
+  completed: false,
+  reason: "Stopped by the command after the browser navigated to checkout.",
+};
+const CHECKOUT_PASS =
+  "The browser navigated to checkout, and the Storefront API cart of that checkout holds the pinned variant.";
 
 type ApiRequest = { query: string; variables: Record<string, unknown> };
 type CollectionProduct = { handle: string; title: string; availableForSale: boolean };
@@ -168,6 +179,8 @@ let addedVariants: string[];
 let productPageRequests: string[];
 /** The path of each collection page request. */
 let collectionPageRequests: string[];
+/** The path of each checkout page request. */
+let checkoutPageRequests: string[];
 /** The `cookie` header of each product page and add request, in order. */
 let storeCookies: Array<{ path: string; cookie: string | undefined }>;
 /** Each product page sets a new session cookie with this count. */
@@ -218,6 +231,7 @@ beforeEach(async () => {
   addedVariants = [];
   productPageRequests = [];
   collectionPageRequests = [];
+  checkoutPageRequests = [];
   storeCookies = [];
   sessionCookies = 0;
   heldAdds = [];
@@ -905,6 +919,74 @@ describe("main with browse-from-collection", () => {
   });
 });
 
+describe("main with hand-off-to-checkout", () => {
+  const ARGS = () => [origin, "--test", "hand-off-to-checkout", "--json"];
+
+  it("stops the agent when the browser navigates to checkout, reads the cart of its token, and passes", async () => {
+    // After the Checkout click, the script holds the next model request: only the command's stop
+    // can end the run.
+    reply = clickThenHold("button: Add to cart", "link: Checkout");
+
+    await expect(main(ARGS())).resolves.toBe(0);
+
+    expect(results()).toEqual([
+      {
+        test: "hand-off-to-checkout",
+        status: "pass",
+        reason: CHECKOUT_PASS,
+        context: CONTEXT,
+        pinned: PINNED,
+        agent: STOPPED_AT_CHECKOUT,
+      },
+    ]);
+    expect(storeLog).toEqual(["add"]);
+    // The checkout page is not blocked: it loads.
+    expect(checkoutPageRequests).toEqual([CHECKOUT_PATH]);
+    // A planning request and the `act` request of each of the 2 clicks. A next planning request
+    // can start before the stop: it is held, never answered, so only the stop ended the run.
+    expect(modelRequests.length - held.length).toBe(4);
+    expect(held.length).toBeLessThanOrEqual(1);
+    // The pin, then one tokenless cart read by the cart token only.
+    expect(apiRequests.map(({ query }) => /^query (\w+)/.exec(query)?.[1])).toEqual([
+      "AgenticE2ELocalization",
+      "AgenticE2ECatalog",
+      "AgenticE2ECheckoutCart",
+    ]);
+    expect(apiRequests[2]?.variables).toEqual({
+      cartId: `gid://shopify/Cart/${CHECKOUT_TOKEN}`,
+      lines: 100,
+    });
+    const [planning] = modelRequests;
+    expect(planning?.body).toContain(
+      "Then open the cart if it is not open, and go to checkout with the store's Checkout button.",
+    );
+    expect(planning?.body).not.toContain("do not go to checkout");
+    expect(stdout.join("") + stderr.join("")).not.toContain(CHECKOUT_TOKEN);
+    expectStagehandDetached();
+  });
+
+  it("fails when the agent reports done without a checkout navigation", async () => {
+    reply = clickAdd();
+
+    await expect(main(ARGS())).resolves.toBe(1);
+
+    expect(results()).toEqual([
+      {
+        test: "hand-off-to-checkout",
+        status: "fail",
+        reason:
+          "The agent reports that it went to checkout, but the browser did not navigate to a /checkouts/cn/ page within 5000 ms after the agent stopped.",
+        context: CONTEXT,
+        pinned: PINNED,
+        // Nothing stopped the agent: the add does not stop this test.
+        agent: { completed: true, summary: "Added 1 unit." },
+      },
+    ]);
+    expect(storeLog).toEqual(["add"]);
+    expectStagehandDetached();
+  });
+});
+
 describe("main with every test", () => {
   it("runs every test in list order, each in a new browser session, and exits 0", async () => {
     catalog = suiteCatalog();
@@ -913,6 +995,7 @@ describe("main with every test", () => {
       click("button: Large", "button: Add to cart"),
       clickThenHold("button: Add to cart", ...CART_CONTROLS),
       clickThenHold(`link: ${PINNED.productTitle}`),
+      clickThenHold("button: Add to cart", "link: Checkout"),
     );
 
     await expect(main([origin, "--json"])).resolves.toBe(0);
@@ -950,15 +1033,25 @@ describe("main with every test", () => {
         pinned: BROWSE_PINNED,
         agent: STOPPED_AT_PRODUCT,
       },
+      {
+        test: "hand-off-to-checkout",
+        status: "pass",
+        reason: CHECKOUT_PASS,
+        context: CONTEXT,
+        pinned: PINNED,
+        agent: STOPPED_AT_CHECKOUT,
+      },
     ]);
     expect(stderr.filter((line) => line.startsWith("Running test "))).toEqual([
       "Running test add-to-cart\n",
       "Running test choose-a-variant\n",
       "Running test change-quantity-and-remove\n",
       "Running test browse-from-collection\n",
+      "Running test hand-off-to-checkout\n",
     ]);
     // One context read, then the pin requests of each test: the third test reads the catalog,
-    // then checks the stock of its candidate. The fourth reads the collections.
+    // then checks the stock of its candidate. The fourth reads the collections. The fifth reads
+    // the catalog, then the cart of the checkout.
     expect(apiRequests.map(({ query }) => /^(?:query|mutation) (\w+)/.exec(query)?.[1])).toEqual([
       "AgenticE2ELocalization",
       "AgenticE2ECatalog",
@@ -966,8 +1059,15 @@ describe("main with every test", () => {
       "AgenticE2ECatalog",
       "AgenticE2EStockCheck",
       "AgenticE2ECollectionProduct",
+      "AgenticE2ECatalog",
+      "AgenticE2ECheckoutCart",
     ]);
-    expect(addedVariants).toEqual([PINNED.variantId, TEE_PINNED.variantId, PINNED.variantId]);
+    expect(addedVariants).toEqual([
+      PINNED.variantId,
+      TEE_PINNED.variantId,
+      PINNED.variantId,
+      PINNED.variantId,
+    ]);
     // Each test starts from an empty session: its product page request has no cookie, and its add
     // sends only the cookie that its own page set. The fourth test opens the product page from
     // the collection page, which sets no cookie.
@@ -979,12 +1079,16 @@ describe("main with every test", () => {
       { path: "/products/fixture-board", cookie: undefined },
       { path: "/cart/add", cookie: "fixture-session=3" },
       { path: "/products/fixture-board", cookie: undefined },
+      { path: "/products/fixture-board", cookie: undefined },
+      { path: "/cart/add", cookie: "fixture-session=5" },
     ]);
     expect(collectionPageRequests).toEqual(["/collections/fixture-collection"]);
-    expect(createBrowserSession).toHaveBeenCalledTimes(4);
+    expect(checkoutPageRequests).toEqual([CHECKOUT_PATH]);
+    expect(createBrowserSession).toHaveBeenCalledTimes(5);
     // Each test attached Stagehand once and detached it before its browser closed.
-    expect(Stagehand.prototype.init).toHaveBeenCalledTimes(4);
+    expect(Stagehand.prototype.init).toHaveBeenCalledTimes(5);
     expect(stagehandCloses).toEqual([
+      { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
@@ -998,11 +1102,13 @@ describe("main with every test", () => {
     // choose-a-variant: the agent adds the default variant without a selection.
     // change-quantity-and-remove: the agent ends after the plus without a confirmed done.
     // browse-from-collection: the agent opens the other product's page.
+    // hand-off-to-checkout: the agent adds and reports done without going to checkout.
     reply = perRun(
       clickAdd(),
       clickAdd(),
       clickThen(["button: Add to cart", "button: Increase quantity"], () => done(false)),
       clickThenHold(`link: ${TEE_PINNED.productTitle}`),
+      clickAdd(),
     );
 
     await expect(main([origin])).resolves.toBe(1);
@@ -1013,13 +1119,20 @@ describe("main with every test", () => {
         "  fail           choose-a-variant             An add event did not hold exactly 1 unit of the pinned variant.",
         "  indeterminate  change-quantity-and-remove   The cart line went 1, 2 by the time Stagehand was disconnected. Expected 1, 2, 1, removed.",
         "  fail           browse-from-collection       The product page that opened is not the pinned product.",
+        "  fail           hand-off-to-checkout         The agent reports that it went to checkout, but the browser did not navigate to a /checkouts/cn/ page within 5000 ms after the agent stopped.",
         "",
       ].join("\n"),
     );
     expect(stderr).toEqual([]);
-    expect(addedVariants).toEqual([PINNED.variantId, TEE_DEFAULT.id, PINNED.variantId]);
-    expect(createBrowserSession).toHaveBeenCalledTimes(4);
+    expect(addedVariants).toEqual([
+      PINNED.variantId,
+      TEE_DEFAULT.id,
+      PINNED.variantId,
+      PINNED.variantId,
+    ]);
+    expect(createBrowserSession).toHaveBeenCalledTimes(5);
     expect(stagehandCloses).toEqual([
+      { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
@@ -1049,9 +1162,15 @@ describe("main with every test", () => {
           "No collection has a product that is available for sale and has a unique title among its first 50 products (0 collections searched).",
         context: CONTEXT,
       },
+      {
+        test: "hand-off-to-checkout",
+        status: "skipped",
+        reason: "No eligible variant: the catalog was searched to the end.",
+        context: CONTEXT,
+      },
     ]);
     // No candidate: no stock check.
-    expect(apiRequests).toHaveLength(5);
+    expect(apiRequests).toHaveLength(6);
     expectNoBrowser();
   });
 });
@@ -1166,6 +1285,7 @@ function onStoreRequest(request: IncomingMessage, response: ServerResponse) {
   const path = new URL(request.url ?? "/", "http://fixture").pathname;
   if (path.startsWith("/products/")) productPageRequests.push(path);
   if (path.startsWith("/collections/")) collectionPageRequests.push(path);
+  if (path.startsWith("/checkouts/")) checkoutPageRequests.push(path);
   if (path.startsWith("/products/") || path === "/cart/add") {
     storeCookies.push({ path, cookie: request.headers.cookie });
   }
@@ -1187,6 +1307,10 @@ function onStoreRequest(request: IncomingMessage, response: ServerResponse) {
     response
       .writeHead(200, productPageHeaders())
       .end(productPage(TEE_PINNED.productHandle, TEE_PINNED.productTitle, variants));
+  } else if (path === CHECKOUT_PATH) {
+    response
+      .writeHead(200, { "content-type": "text/html" })
+      .end("<!doctype html><title>Checkout</title><h1>Checkout</h1>");
   } else if (path.startsWith("/collections/") && collectionPage(path) !== undefined) {
     response.writeHead(200, { "content-type": "text/html" }).end(collectionPage(path));
   } else if (path === "/cart/add" && request.method === "POST") {
@@ -1292,7 +1416,8 @@ function collectionPage(path: string): string | undefined {
  * rejects on an HTTP error. After the add resolves, a cart opens by itself, like on a Hydrogen
  * storefront, with the line quantity and Increase quantity, Decrease quantity, and Remove buttons.
  * Each button posts the new absolute quantity of the line to `/cart/change` and dispatches one
- * `update` event (`remove` for 0, also for Decrease at 1) with the line ID and the promise.
+ * `update` event (`remove` for 0, also for Decrease at 1) with the line ID and the promise. The
+ * cart's Checkout link opens the fixture checkout page, with a query, as on a Hydrogen storefront.
  * By default, the page dispatches `shopify:product:view` with context "page" on its heading when
  * it loads.
  */
@@ -1372,7 +1497,8 @@ function showCart(result) {
     cart.innerHTML = '<h2>Cart</h2><p id="cart-quantity"></p>' +
       '<button id="increase" type="button">Increase quantity</button>' +
       '<button id="decrease" type="button">Decrease quantity</button>' +
-      '<button id="remove" type="button">Remove</button>';
+      '<button id="remove" type="button">Remove</button>' +
+      '<a id="checkout" href="${CHECKOUT_PATH}?_r=fixture">Checkout</a>';
     document.body.append(cart);
     document.getElementById("increase").addEventListener("click", () => change(quantity + 1));
     document.getElementById("decrease").addEventListener("click", () => change(quantity - 1));
@@ -1412,16 +1538,18 @@ function onApiRequest(request: IncomingMessage, response: ServerResponse) {
             country: { isoCode: "CA", name: "Canada", currency: { isoCode: "CAD" } },
           },
         }
-      : body.query.includes("cartCreate")
-        ? stockCheckAnswer(body.variables)
-        : body.query.includes("collections(")
-          ? { collections: { nodes: collections } }
-          : {
-              products: {
-                pageInfo: { hasNextPage: false, endCursor: null },
-                nodes: catalog.products,
-              },
-            };
+      : body.query.includes("cart(id:")
+        ? checkoutCartAnswer(body.variables)
+        : body.query.includes("cartCreate")
+          ? stockCheckAnswer(body.variables)
+          : body.query.includes("collections(")
+            ? { collections: { nodes: collections } }
+            : {
+                products: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: catalog.products,
+                },
+              };
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data }));
   });
 }
@@ -1440,6 +1568,20 @@ function stockCheckAnswer(variables: Record<string, unknown>) {
       userErrors: [],
     },
   };
+}
+
+/**
+ * The answer of the checkout cart read: for the fixture cart token, the store's cart line (the
+ * variant of the last add, at the current quantity), like the Storefront API. Else no cart.
+ */
+function checkoutCartAnswer(variables: Record<string, unknown>) {
+  const variantId = addedVariants.at(-1);
+  if (variables.cartId !== `gid://shopify/Cart/${CHECKOUT_TOKEN}` || variantId === undefined) {
+    return { cart: null };
+  }
+  const nodes =
+    cartQuantity === 0 ? [] : [{ quantity: cartQuantity, merchandise: { id: variantId } }];
+  return { cart: { lines: { nodes } } };
 }
 
 /** The fixture collection: the board (the browse pin), then the tee. Both are available. */
