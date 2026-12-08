@@ -966,7 +966,7 @@
         "name": "string",
         "value": "string"
       },
-      "value": "export function getHtmlLang(language: ShopifyLanguageCode): string {\n  return (\n    HTML_LANG_SCRIPT_TAGS[language] ??\n    language.toLowerCase().replace(/_(\\w+)$/, (_, region: string) => `-${region.toUpperCase()}`)\n  );\n}",
+      "value": "export function getHtmlLang(language: ShopifyLanguageCode): string {\n  return HTML_LANG_SCRIPT_TAGS[language] ?? getShopifyLocaleTag(language);\n}",
       "examples": [
         {
           "title": "Example",
@@ -5770,7 +5770,7 @@
       "filePath": "src/globals.ts",
       "syntaxKind": "TypeAliasDeclaration",
       "name": "ShopifyGlobal",
-      "value": "{\n  actions: ShopifyStandardActions;\n  analytics?: StorefrontAnalytics;\n  /** The application that rendered the page. */\n  application: {\n    name: \"hydrogen\";\n    /** The `@shopify/hydrogen` release in use. */\n    version: string;\n  };\n  /** The store settings that Shopify's storefront web components read. */\n  components: {\n    config: {\n      storeDomain: string;\n      publicAccessToken?: string;\n      apiVersion?: string;\n      country?: string;\n      language?: string;\n    };\n  };\n  /** The customer's country code. Defaults to `US`. */\n  country: ShopifyCountryCode | string;\n  /** The active currency code, in uppercase. */\n  currency?: {\n    active: string;\n  };\n  /** Shopify's Customer Privacy API, which reads and updates the customer's consent. */\n  customerPrivacy: {\n    config?: {\n      isHeadless?: boolean;\n      asyncConsent?: boolean;\n      asyncVisitorState?: boolean;\n      consentDomain?: string;\n    };\n    consentStatus?: \"loading\" | \"loaded\";\n    currentVisitorConsent: () => Record<string, unknown>;\n    preferencesProcessingAllowed: () => boolean;\n    saleOfDataAllowed: () => boolean;\n    marketingAllowed: () => boolean;\n    analyticsProcessingAllowed: () => boolean;\n    /** Synchronizes consent with Shopify. Await completion before using the updated consent. */\n    setTrackingConsent: (consent: Record<string, unknown>) => Promise<unknown>;\n    shouldShowBanner: () => boolean;\n    shouldShowGDPRBanner: () => boolean;\n  };\n  /** The customer's language code, in lowercase. Defaults to `en`. */\n  locale: Lowercase<ShopifyLanguageCode> | string;\n  /**\n   * Navigates to a storefront URL.\n   * @deprecated Use `Shopify.routes.navigate` instead.\n   */\n  navigate?: (url: string) => void | Promise<void>;\n  /** The storefront's route settings and navigation helper. */\n  routes: {\n    /** The locale path prefix with a trailing slash, or `\"/\"` when the storefront has no prefix. */\n    root: string;\n    /** @private */\n    apiProxyPrefix?: string;\n    /** @private */\n    match?: (url: string) => ShopifyStandardRouteMatch | null;\n    /** @private */\n    resolve?: (url: string) => string;\n    /** Navigates to a storefront URL after resolving it to your app's route. */\n    navigate?: (url: string) => void | Promise<void>;\n    [key: string]: unknown;\n  };\n  /** The shop's permanent `*.myshopify.com` domain. */\n  shop: string;\n  [key: string]: unknown;\n}",
+      "value": "{\n  actions: ShopifyStandardActions;\n  analytics?: StorefrontAnalytics;\n  /** The application that rendered the page. */\n  application: {\n    name: \"hydrogen\";\n    /** The `@shopify/hydrogen` release in use. */\n    version: string;\n  };\n  /** The store settings that Shopify's storefront web components read. */\n  components: {\n    config: {\n      storeDomain: string;\n      publicAccessToken?: string;\n      apiVersion?: string;\n      country?: string;\n      /** The customer's language code in lowercase, such as `en` or `pt_br`. */\n      language?: string;\n    };\n  };\n  /** The customer's country code. Defaults to `US`. */\n  country: ShopifyCountryCode | string;\n  /** The active currency code, in uppercase. */\n  currency?: {\n    active: string;\n  };\n  /** Shopify's Customer Privacy API, which reads and updates the customer's consent. */\n  customerPrivacy: {\n    config?: {\n      isHeadless?: boolean;\n      asyncConsent?: boolean;\n      asyncVisitorState?: boolean;\n      consentDomain?: string;\n    };\n    consentStatus?: \"loading\" | \"loaded\";\n    currentVisitorConsent: () => Record<string, unknown>;\n    preferencesProcessingAllowed: () => boolean;\n    saleOfDataAllowed: () => boolean;\n    marketingAllowed: () => boolean;\n    analyticsProcessingAllowed: () => boolean;\n    /** Synchronizes consent with Shopify. Await completion before using the updated consent. */\n    setTrackingConsent: (consent: Record<string, unknown>) => Promise<unknown>;\n    shouldShowBanner: () => boolean;\n    shouldShowGDPRBanner: () => boolean;\n  };\n  /**\n   * The customer's language, as the BCP 47 tag that Liquid storefronts use: `en`, `fr`, `pt-BR`,\n   * `zh-TW`. Defaults to `en`.\n   */\n  locale: ShopifyLocaleTag | string;\n  /**\n   * Navigates to a storefront URL.\n   * @deprecated Use `Shopify.routes.navigate` instead.\n   */\n  navigate?: (url: string) => void | Promise<void>;\n  /** The storefront's route settings and navigation helper. */\n  routes: {\n    /** The locale path prefix with a trailing slash, or `\"/\"` when the storefront has no prefix. */\n    root: string;\n    /** @private */\n    apiProxyPrefix?: string;\n    /** @private */\n    match?: (url: string) => ShopifyStandardRouteMatch | null;\n    /** @private */\n    resolve?: (url: string) => string;\n    /** Navigates to a storefront URL after resolving it to your app's route. */\n    navigate?: (url: string) => void | Promise<void>;\n    [key: string]: unknown;\n  };\n  /** The shop's permanent `*.myshopify.com` domain. */\n  shop: string;\n  [key: string]: unknown;\n}",
       "description": "The `window.Shopify` object that Shopify's scripts and Hydrogen share in the browser.",
       "isPublicDocs": true,
       "members": [
@@ -5829,8 +5829,8 @@
           "filePath": "src/globals.ts",
           "syntaxKind": "PropertySignature",
           "name": "locale",
-          "value": "Lowercase<ShopifyLanguageCode> | string",
-          "description": "The customer's language code, in lowercase. Defaults to `en`."
+          "value": "ShopifyLocaleTag | string",
+          "description": "The customer's language, as the BCP 47 tag that Liquid storefronts use: `en`, `fr`, `pt-BR`, `zh-TW`. Defaults to `en`."
         },
         {
           "filePath": "src/globals.ts",
@@ -5865,6 +5865,15 @@
       "name": "AccessToken",
       "value": "string | null | undefined",
       "description": "A Customer Account API access token, or `null` or `undefined` when the customer has none."
+    }
+  },
+  "ShopifyLocaleTag": {
+    "src/core/i18n/types.ts": {
+      "filePath": "src/core/i18n/types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "ShopifyLocaleTag",
+      "value": "TLanguage extends `${infer TBase}_${infer TRegion}`\n    ? `${Lowercase<TBase>}-${Uppercase<TRegion>}`\n    : Lowercase<TLanguage>",
+      "description": "A Shopify language code as the BCP 47 tag that Liquid storefronts write to `window.Shopify.locale`: the language in lowercase and, for a regional code, a hyphen and the region in uppercase. `EN` is `en`, `PT_BR` is `pt-BR` and `ZH_TW` is `zh-TW`."
     }
   },
   "ShopifyStandardRouteMatch": {

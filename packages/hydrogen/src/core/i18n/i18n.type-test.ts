@@ -9,6 +9,8 @@ import {
   type ShopifyMatchedLocale,
   type ShopifySupportedLocale,
 } from "./index";
+import { getShopifyLocaleTag } from "./locale";
+import type { ShopifyLocaleTag } from "./types";
 
 const EN_US = { language: "EN", country: "US" } as const;
 const FR_CA = { language: "FR", country: "CA" } as const;
@@ -85,5 +87,16 @@ describe("ShopifyMatchedLocale", () => {
     expectTypeOf<ShopifyMatchedLocale<typeof pathnameI18n>>().toEqualTypeOf<typeof matched>();
     expectTypeOf<Extract<typeof matched, { currency: "BRL" }>["currency"]>().toEqualTypeOf<"BRL">();
     expectTypeOf<Extract<typeof matched, { pathSegment: string }>>().toBeNever();
+  });
+});
+
+describe("ShopifyLocaleTag", () => {
+  it("writes a regional code with a hyphen and the region in uppercase", () => {
+    expectTypeOf<ShopifyLocaleTag<"EN">>().toEqualTypeOf<"en">();
+    expectTypeOf<ShopifyLocaleTag<"PT_BR">>().toEqualTypeOf<"pt-BR">();
+    expectTypeOf<ShopifyLocaleTag<"ZH_TW">>().toEqualTypeOf<"zh-TW">();
+    expectTypeOf<"pt-PT" | "zh-CN">().toExtend<ShopifyLocaleTag>();
+    expectTypeOf<"pt_br">().not.toExtend<ShopifyLocaleTag>();
+    expectTypeOf(getShopifyLocaleTag("PT_BR")).toEqualTypeOf<ShopifyLocaleTag>();
   });
 });
