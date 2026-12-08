@@ -222,6 +222,16 @@ describe("createCartServerHandlers", () => {
       expect(cartHandlers.post.method).toBe("POST");
     });
 
+    it("throws for a cart fragment with @defer, which the cart routes can't stream", () => {
+      const deferredFragment = gql(
+        `fragment CartFragment on Cart { __typename ... @defer { asyncCost: cost { totalAmount { amount } } } }`,
+      );
+
+      expect(() => createCartServerHandlers({ fragment: deferredFragment })).toThrow(
+        "createCartServerHandlers doesn't stream @defer",
+      );
+    });
+
     it("returns cart data objects directly from get", async () => {
       mockFetch.mockResolvedValueOnce(mockGqlResponse({ cart: MOCK_CART }));
       const request = createGetRequest("cart=123");

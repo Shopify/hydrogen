@@ -129,6 +129,8 @@ export type PredictiveSearchDataFromHandlers<
  * Route path, custom fragments, and default search settings for the predictive search route.
  *
  * A request overrides a default search setting with a URL parameter of the same name.
+ * `createPredictiveSearchServerHandlers` throws for `fragments` with `@defer`, which the route can't
+ * stream.
  */
 export interface CreatePredictiveSearchServerHandlersOptions extends CreatePredictiveSearchQueriesOptions {
   /** Route path that the GET handler serves. Defaults to `/api/predictive-search`. */
@@ -175,6 +177,12 @@ export function createPredictiveSearchServerHandlers(
   const queries = options.fragments
     ? makePredictiveSearchQueries(options)
     : predictiveSearchQueries;
+  // The route answers with JSON, which can't carry a deferred field's promise.
+  if (queries.predictiveSearch.includes("@defer")) {
+    throw new Error(
+      "createPredictiveSearchServerHandlers doesn't stream @defer: the route answers with JSON, so a deferred field would reach the browser empty. Remove @defer from the fragments.",
+    );
+  }
   const handler = createCallableRouteHandler(
     options.path ?? PREDICTIVE_SEARCH_API_PATH,
     PREDICTIVE_SEARCH_GET_METHOD,

@@ -76,6 +76,7 @@ export type {
   StorefrontApi,
   StorefrontClient,
   StorefrontClientOptions,
+  StorefrontDeferredResult,
   StorefrontGraphql,
   StorefrontGraphqlOptions,
   StorefrontGraphqlResult,

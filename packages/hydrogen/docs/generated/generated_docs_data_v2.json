@@ -1570,108 +1570,6 @@
       "description": ""
     }
   },
-  "InferResult": {
-    "src/graphql/type-resolver.ts": {
-      "filePath": "src/graphql/type-resolver.ts",
-      "syntaxKind": "TypeAliasDeclaration",
-      "name": "InferResult",
-      "value": "InferResult<T>",
-      "description": "The result type of a Storefront API query string, from Hydrogen's bundled schema.\n\nUse the type for a result shape outside a GraphQL call, such as a component prop type. Pass the query text as a string literal type. For a `gql` document, use `StorefrontApi.ResultOf`. The type resolves to `never` for a `gql` document.",
-      "isPublicDocs": true
-    }
-  },
-  "InferVariables": {
-    "src/graphql/type-resolver.ts": {
-      "filePath": "src/graphql/type-resolver.ts",
-      "syntaxKind": "TypeAliasDeclaration",
-      "name": "InferVariables",
-      "value": "InferVariables<T>",
-      "description": "The variables type of a Storefront API query string, from Hydrogen's bundled schema.\n\nUse the type for a variables shape outside a GraphQL call, such as a loader parameter type. Pass the query text as a string literal type. For a `gql` document, use `StorefrontApi.VariablesOf`. The type resolves to `never` for a `gql` document.",
-      "isPublicDocs": true
-    }
-  },
-  "ComposedSource": {
-    "src/graphql/graphql.ts": {
-      "filePath": "src/graphql/graphql.ts",
-      "syntaxKind": "TypeAliasDeclaration",
-      "name": "ComposedSource",
-      "value": "ComposedSource<Source, Fragments>",
-      "description": "The combined query text of a document and its fragments, which keeps the inferred types of composed documents."
-    }
-  },
-  "StorefrontGqlForDocs": {
-    "src/graphql/graphql.ts": {
-      "filePath": "src/graphql/graphql.ts",
-      "name": "StorefrontGqlForDocs",
-      "description": "Writes a typed Storefront API query, mutation, or fragment. At runtime, the function returns the query text with each fragment appended once.\n\nTypeScript infers the result and variables types from Hydrogen's bundled Storefront API schema, even when the client targets another `apiVersion`. Read the types with `StorefrontApi.ResultOf` and `StorefrontApi.VariablesOf`. To type a fragment on its own, compose the fragment into a query and read the type from the query. The `FragmentOf` helper from `gql`.tada doesn't accept `gql` documents.",
-      "isPublicDocs": true,
-      "params": [
-        {
-          "name": "source",
-          "description": "The Storefront API query, mutation, or fragment source text.",
-          "value": "string",
-          "filePath": "src/graphql/graphql.ts"
-        },
-        {
-          "name": "fragments",
-          "description": "The `gql` fragments that the query text spreads.",
-          "value": "readonly AnyStorefrontQueryString[]",
-          "isOptional": true,
-          "filePath": "src/graphql/graphql.ts"
-        }
-      ],
-      "returns": {
-        "filePath": "src/graphql/graphql.ts",
-        "description": "A typed document to pass to the client's `graphql()` method.",
-        "name": "AnyStorefrontQueryString",
-        "value": "AnyStorefrontQueryString"
-      },
-      "value": "(source: string, fragments?: readonly AnyStorefrontQueryString[]) => AnyStorefrontQueryString"
-    }
-  },
-  "AnyStorefrontQueryString": {
-    "src/graphql/graphql.ts": {
-      "filePath": "src/graphql/graphql.ts",
-      "syntaxKind": "TypeAliasDeclaration",
-      "name": "AnyStorefrontQueryString",
-      "value": "string & StorefrontQueryMetadata",
-      "description": "Any `gql` document, whatever its result and variables types. Use the type to accept any Storefront API document."
-    }
-  },
-  "StorefrontQueryMetadata": {
-    "src/graphql/graphql.ts": {
-      "filePath": "src/graphql/graphql.ts",
-      "syntaxKind": "TypeAliasDeclaration",
-      "name": "StorefrontQueryMetadata",
-      "value": "{\n  /** Marks a string that `gql` returns. The property exists only in types. */\n  readonly __hydrogenQueryBrand: true;\n  /** The document's query text, which TypeScript reads to infer types. The property exists only in types. */\n  readonly __hydrogenQuerySource?: Source;\n  /** The operation text followed by each distinct fragment text the document appends. The property exists only in types. */\n  readonly __hydrogenQueryParts?: Parts;\n}",
-      "description": "Type-only properties that mark a string as a `gql` document.",
-      "members": [
-        {
-          "filePath": "src/graphql/graphql.ts",
-          "syntaxKind": "PropertySignature",
-          "name": "__hydrogenQueryBrand",
-          "value": "true",
-          "description": "Marks a string that `gql` returns. The property exists only in types."
-        },
-        {
-          "filePath": "src/graphql/graphql.ts",
-          "syntaxKind": "PropertySignature",
-          "name": "__hydrogenQueryParts",
-          "value": "Parts",
-          "description": "The operation text followed by each distinct fragment text the document appends. The property exists only in types.",
-          "isOptional": true
-        },
-        {
-          "filePath": "src/graphql/graphql.ts",
-          "syntaxKind": "PropertySignature",
-          "name": "__hydrogenQuerySource",
-          "value": "Source",
-          "description": "The document's query text, which TypeScript reads to infer types. The property exists only in types.",
-          "isOptional": true
-        }
-      ]
-    }
-  },
   "StorefrontClientOptions": {
     "src/client/types.ts": {
       "filePath": "src/client/types.ts",
@@ -1919,6 +1817,57 @@
       ]
     }
   },
+  "StorefrontDeferredResult": {
+    "src/client/types.ts": {
+      "filePath": "src/client/types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "StorefrontDeferredResult",
+      "value": "{ data: T; errors?: undefined } | { data: T | null; errors: GraphQLFormattedError[] }",
+      "description": "The result of a deferred field. The Storefront API sends each deferred fragment in a later part of the response, with its own GraphQL errors.\n\nWithout errors, `data` holds the field's value. With errors, `data` is `null` when the whole fragment failed. Otherwise, `data` holds a partial value, and `null` replaces each failed field or its nearest nullable parent.",
+      "isPublicDocs": true
+    }
+  },
+  "GraphQLFormattedError": {
+    "src/client/types.ts": {
+      "filePath": "src/client/types.ts",
+      "name": "GraphQLFormattedError",
+      "description": "A GraphQL error from the Storefront API. The result of a GraphQL call lists GraphQL errors in its `errors` field.",
+      "members": [
+        {
+          "filePath": "src/client/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "extensions",
+          "value": "Record<string, unknown>",
+          "description": "Extra details that the Storefront API adds to the error.",
+          "isOptional": true
+        },
+        {
+          "filePath": "src/client/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "locations",
+          "value": "ReadonlyArray<{ line: number; column: number }>",
+          "description": "The lines and columns in the query where the error occurs.",
+          "isOptional": true
+        },
+        {
+          "filePath": "src/client/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "message",
+          "value": "string",
+          "description": "The error message."
+        },
+        {
+          "filePath": "src/client/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "path",
+          "value": "ReadonlyArray<string | number>",
+          "description": "The path to the response field that failed.",
+          "isOptional": true
+        }
+      ],
+      "value": "export interface GraphQLFormattedError {\n  /** The error message. */\n  readonly message: string;\n  /** The lines and columns in the query where the error occurs. */\n  readonly locations?: ReadonlyArray<{ line: number; column: number }>;\n  /** The path to the response field that failed. */\n  readonly path?: ReadonlyArray<string | number>;\n  /** Extra details that the Storefront API adds to the error. */\n  readonly extensions?: Record<string, unknown>;\n}"
+    }
+  },
   "StorefrontGraphql": {
     "src/client/types.ts": {
       "filePath": "src/client/types.ts",
@@ -1929,7 +1878,7 @@
         {
           "name": "doc",
           "description": "The `gql` document or query string to run.",
-          "value": "Doc extends string | DocLike",
+          "value": "Doc & DeferRuleGuard<Doc>",
           "filePath": "src/client/types.ts"
         },
         {
@@ -1945,16 +1894,493 @@
         "name": "interface Promise<T> {\n    /**\n     * Attaches callbacks for the resolution and/or rejection of the Promise.\n     * @param onfulfilled The callback to execute when the Promise is resolved.\n     * @param onrejected The callback to execute when the Promise is rejected.\n     * @returns A Promise for the completion of which ever callback is executed.\n     */\n    then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | undefined | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | undefined | null): Promise<TResult1 | TResult2>;\n\n    /**\n     * Attaches a callback for only the rejection of the Promise.\n     * @param onrejected The callback to execute when the Promise is rejected.\n     * @returns A Promise for the completion of the callback.\n     */\n    catch<TResult = never>(onrejected?: ((reason: any) => TResult | PromiseLike<TResult>) | undefined | null): Promise<T | TResult>;\n}, interface Promise<T> {}, Promise: PromiseConstructor, interface Promise<T> {\n    readonly [Symbol.toStringTag]: string;\n}, interface Promise<T> {\n    /**\n     * Attaches a callback that is invoked when the Promise is settled (fulfilled or rejected). The\n     * resolved value cannot be modified from the callback.\n     * @param onfinally The callback to execute when the Promise is settled (fulfilled or rejected).\n     * @returns A Promise for the completion of the callback.\n     */\n    finally(onfinally?: (() => void) | undefined | null): Promise<T>;\n}",
         "value": "interface Promise<T> {\n    /**\n     * Attaches callbacks for the resolution and/or rejection of the Promise.\n     * @param onfulfilled The callback to execute when the Promise is resolved.\n     * @param onrejected The callback to execute when the Promise is rejected.\n     * @returns A Promise for the completion of which ever callback is executed.\n     */\n    then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | undefined | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | undefined | null): Promise<TResult1 | TResult2>;\n\n    /**\n     * Attaches a callback for only the rejection of the Promise.\n     * @param onrejected The callback to execute when the Promise is rejected.\n     * @returns A Promise for the completion of the callback.\n     */\n    catch<TResult = never>(onrejected?: ((reason: any) => TResult | PromiseLike<TResult>) | undefined | null): Promise<T | TResult>;\n}, interface Promise<T> {}, Promise: PromiseConstructor, interface Promise<T> {\n    readonly [Symbol.toStringTag]: string;\n}, interface Promise<T> {\n    /**\n     * Attaches a callback that is invoked when the Promise is settled (fulfilled or rejected). The\n     * resolved value cannot be modified from the callback.\n     * @param onfinally The callback to execute when the Promise is settled (fulfilled or rejected).\n     * @returns A Promise for the completion of the callback.\n     */\n    finally(onfinally?: (() => void) | undefined | null): Promise<T>;\n}"
       },
-      "value": "<const Doc extends DocLike | string>(\n    doc: Doc,\n    ...options: GqlRestParam<ResolveDoc<Doc>>\n  ) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>"
+      "value": "<const Doc extends DocLike | string>(\n    doc: Doc & DeferRuleGuard<Doc>,\n    ...options: GqlRestParam<ResolveDoc<Doc>>\n  ) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>"
     }
   },
-  "DocLike": {
+  "DeferRuleGuard": {
     "src/client/types.ts": {
       "filePath": "src/client/types.ts",
       "syntaxKind": "TypeAliasDeclaration",
-      "name": "DocLike",
-      "value": "TadaDocumentNode<any, any> | AnyStorefrontQueryString",
-      "description": "A document that the client's GraphQL method accepts, from `gql` or from `gql`.tada."
+      "name": "DeferRuleGuard",
+      "value": "[InferDeferRuleViolation<SourceText<Doc>>] extends [never]\n  ? unknown\n  : { readonly \"@defer\": InferDeferRuleViolation<SourceText<Doc>> }",
+      "description": "Rejects a document with a `@defer` that the client can't stream, and names the rule it breaks."
+    }
+  },
+  "InferDeferRuleViolation": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "InferDeferRuleViolation",
+      "value": "T extends `${string}@defer${string}`\n  ? parseDocument<T> extends { definitions: infer Defs extends readonly unknown[] }\n    ? DefinitionViolation<Defs[number], Defs[number]>\n    : never\n  : never",
+      "description": "The message for each `@defer` in a query string that the Storefront API client can't stream safely, or `never` when every `@defer` follows the rules. The messages name the rules: a deferred fragment is inline, without a type condition, `if`, `@include`, or `@skip`, and selects exactly one field whose response key no other field in the selection uses. No inline fragment or field around it has `@include` or `@skip`, and a typed fragment that holds it, at any depth, selects `__typename` and is on an object type."
+    }
+  },
+  "DefinitionViolation": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "DefinitionViolation",
+      "value": "Def extends {\n  selectionSet: { selections: infer Selections };\n}\n  ? DeferViolationInSelections<Selections, FragmentScope<Def, UntypedScope>, Definitions>\n  : never",
+      "description": "The violations of each definition, checked one at a time. A fragment definition's type condition scopes its selections; an operation has none."
+    }
+  },
+  "DeferViolationInSelections": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "DeferViolationInSelections",
+      "value": "Selections extends readonly [infer Node, ...infer Rest]\n  ?\n      | (Node extends { kind: \"FragmentSpread\" }\n          ? IsDeferred<Node> extends true\n            ? \"`@defer` isn't supported on fragment spreads. Use an inline fragment, such as `... @defer { field }`.\"\n            : never\n          : Node extends { selectionSet: { selections: infer Inner } }\n            ? Node extends { kind: \"InlineFragment\" }\n              ? IsDeferred<Node> extends true\n                ? InlineDeferViolation<Node, Inner, Scope, Siblings, Fragments>\n                : DeferViolationInSelections<\n                    Inner,\n                    FragmentScope<\n                      Node,\n                      Scope,\n                      FragmentOuterKeys<Node, [...Before, ...Rest], Scope, Fragments>\n                    >,\n                    Fragments\n                  >\n              : FieldViolation<Node, Inner, Scope, Fragments>\n            : never)\n      | DeferViolationInSelections<Rest, Scope, Fragments, Siblings, [...Before, Node]>\n  : never",
+      "description": ""
+    }
+  },
+  "IsDeferred": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "IsDeferred",
+      "value": "Node extends { directives: any[] }\n  ? Node[\"directives\"][number][\"name\"][\"value\"] & \"defer\" extends never\n    ? false\n    : true\n  : false",
+      "description": ""
+    }
+  },
+  "InlineDeferViolation": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "InlineDeferViolation",
+      "value": "Node extends {\n  typeCondition: { kind: \"NamedType\" };\n}\n  ? \"A deferred fragment can't have a type condition. Put `... @defer { field }` inside the typed fragment instead.\"\n  : IsConditionalNode<Node> extends true\n    ? ConditionalDeferViolation\n    : \"if\" extends DeferDirectiveArgumentNames<Node>\n      ? \"`@defer` doesn't support the `if` argument. Write two documents instead.\"\n      : Selections extends readonly [infer Field extends { kind: \"Field\" }]\n        ?\n            | DeferredFieldViolation<Field, Scope, Siblings>\n            // The deferred field's own selections start a new object, with the same rules.\n            | (Field extends { selectionSet: { selections: infer Inner } }\n                ? DeferViolationInSelections<Inner, UntypedScope, Fragments>\n                : never)\n        : \"A deferred fragment must select exactly one field, such as `... @defer { cart { id } }`.\"",
+      "description": ""
+    }
+  },
+  "IsConditionalNode": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "IsConditionalNode",
+      "value": "(\"include\" | \"skip\") & DirectiveNames<Node> extends never\n  ? false\n  : true",
+      "description": ""
+    }
+  },
+  "DirectiveNames": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "DirectiveNames",
+      "value": "Node extends { directives: readonly (infer Directive)[] }\n  ? Directive extends { name: { value: infer Name } }\n    ? Name\n    : never\n  : never",
+      "description": ""
+    }
+  },
+  "ConditionalDeferViolation": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "ConditionalDeferViolation",
+      "value": "\"`@include` and `@skip` aren't supported on a deferred fragment or on any selection around one. Write two documents instead.\"",
+      "description": ""
+    }
+  },
+  "DeferDirectiveArgumentNames": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "DeferDirectiveArgumentNames",
+      "value": "Node extends { directives: readonly (infer Directive)[] }\n  ? Directive extends { name: { value: \"defer\" }; arguments: readonly (infer Argument)[] }\n    ? Argument extends { name: { value: infer Name } }\n      ? Name\n      : never\n    : never\n  : never",
+      "description": ""
+    }
+  },
+  "DeferredFieldViolation": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "DeferredFieldViolation",
+      "value": "IsConditionalNode<Field> extends true\n    ? ConditionalDeferViolation\n    : Scope[\"conditional\"] extends true\n      ? ConditionalDeferViolation\n      : [TypedScopeViolation<Scope>] extends [never]\n        ? KeyUsedTwice<Siblings, FieldAlias<Field>> extends true\n          ? KeyClashViolation\n          : true extends OuterKeyClash<FieldAlias<Field>, Scope[\"outerKeys\"], Scope[\"condition\"]>\n            ? KeyClashViolation\n            : never\n        : TypedScopeViolation<Scope>",
+      "description": ""
+    }
+  },
+  "Scope": {
+    "src/client/deferred-plan.ts": {
+      "filePath": "src/client/deferred-plan.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "Scope",
+      "value": "{\n  /** The type condition of the nearest fragment with one, if any. */\n  typeCondition?: string;\n  /** The object types the selection can apply to, narrowed by every fragment on the way. */\n  types: ObjectTypes;\n  /** Whether that fragment selects `__typename`, which tells the client the object's type. */\n  selectsTypename: boolean;\n  /** Whether an inline fragment on the way has `@include` or `@skip`. */\n  conditional: boolean;\n}",
+      "description": "The fragment that a selection sits in, for the object that the selection reads.",
+      "members": [
+        {
+          "filePath": "src/client/deferred-plan.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "conditional",
+          "value": "boolean",
+          "description": "Whether an inline fragment on the way has `@include` or `@skip`."
+        },
+        {
+          "filePath": "src/client/deferred-plan.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "selectsTypename",
+          "value": "boolean",
+          "description": "Whether that fragment selects `__typename`, which tells the client the object's type."
+        },
+        {
+          "filePath": "src/client/deferred-plan.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "typeCondition",
+          "value": "string",
+          "description": "The type condition of the nearest fragment with one, if any.",
+          "isOptional": true
+        },
+        {
+          "filePath": "src/client/deferred-plan.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "types",
+          "value": "ObjectTypes",
+          "description": "The object types the selection can apply to, narrowed by every fragment on the way."
+        }
+      ]
+    }
+  },
+  "ObjectTypes": {
+    "src/client/deferred-plan.ts": {
+      "filePath": "src/client/deferred-plan.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "ObjectTypes",
+      "value": "readonly string[] | undefined",
+      "description": "The object types that a selection can apply to, from the type conditions of the fragments around it: each fragment narrows the set. `undefined` means any type."
+    }
+  },
+  "TypedScopeViolation": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "TypedScopeViolation",
+      "value": "Scope[\"condition\"] extends string\n  ? Scope[\"selectsTypename\"] extends false\n    ? TypenameViolation\n    : IsAbstractType<Scope[\"condition\"]> extends true\n      ? AbstractTypeViolation\n      : never\n  : never",
+      "description": "The violation of a typed scope that holds a `@defer`, if any."
+    }
+  },
+  "TypenameViolation": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "TypenameViolation",
+      "value": "\"A typed fragment that holds a `@defer`, at any depth, needs `__typename` in that fragment, so the client knows which objects it applies to.\"",
+      "description": ""
+    }
+  },
+  "IsAbstractType": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "IsAbstractType",
+      "value": "Name extends keyof StorefrontSchema[\"types\"]\n  ? StorefrontSchema[\"types\"][Name] extends { kind: \"INTERFACE\" | \"UNION\" }\n    ? true\n    : false\n  : false",
+      "description": ""
+    }
+  },
+  "StorefrontSchema": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "StorefrontSchema",
+      "value": "GraphQLSchemaFor<introspection, StorefrontScalars>",
+      "description": "",
+      "members": [
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "mutation",
+          "value": "'Mutation'",
+          "description": ""
+        },
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "name",
+          "value": "'storefront'",
+          "description": ""
+        },
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "query",
+          "value": "'QueryRoot'",
+          "description": ""
+        },
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "subscription",
+          "value": "never",
+          "description": ""
+        },
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "types",
+          "value": "ScalarMap<StringScalarTypes<{ readonly Color: \"string\"; readonly DateTime: \"string\"; readonly Decimal: \"string\"; readonly HTML: \"string\"; readonly JSON: \"string\"; readonly URL: \"string\"; readonly UnsignedInt64: \"string\"; }>> & introspection_types",
+          "description": ""
+        }
+      ]
+    }
+  },
+  "ScalarMap": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "ScalarMap",
+      "value": "{\n  [P in keyof CustomScalars | keyof DefaultScalars]: {\n    name: P;\n    type: P extends keyof CustomScalars\n      ? CustomScalars[P]\n      : P extends keyof DefaultScalars\n        ? DefaultScalars[P]\n        : never;\n  };\n}",
+      "description": ""
+    }
+  },
+  "DefaultScalars": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "DefaultScalars",
+      "value": "{\n  readonly ID: string;\n  readonly Boolean: boolean;\n  readonly String: string;\n  readonly Float: number;\n  readonly Int: number;\n}",
+      "description": "",
+      "members": [
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "Boolean",
+          "value": "boolean",
+          "description": ""
+        },
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "Float",
+          "value": "number",
+          "description": ""
+        },
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "ID",
+          "value": "string",
+          "description": ""
+        },
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "Int",
+          "value": "number",
+          "description": ""
+        },
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "String",
+          "value": "string",
+          "description": ""
+        }
+      ]
+    }
+  },
+  "StringScalarTypes": {
+    "src/graphql/scalars.ts": {
+      "filePath": "src/graphql/scalars.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "StringScalarTypes",
+      "value": "{\n  [Scalar in keyof Scalars]: string;\n}",
+      "description": ""
+    }
+  },
+  "AbstractTypeViolation": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "AbstractTypeViolation",
+      "value": "\"A `@defer` can't sit in a fragment on an interface or union. Use a fragment on an object type, such as `... on Product`.\"",
+      "description": ""
+    }
+  },
+  "KeyUsedTwice": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "KeyUsedTwice",
+      "value": "Siblings extends readonly [\n  infer Selection,\n  ...infer Rest,\n]\n  ? [Key] extends [SelectionKey<Selection>]\n    ? Seen extends true\n      ? true\n      : KeyUsedTwice<Rest, Key, true>\n    : KeyUsedTwice<Rest, Key, Seen>\n  : false",
+      "description": "Whether more than one of `Siblings`, the deferred field's own fragment included, uses `Key`."
+    }
+  },
+  "SelectionKey": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "SelectionKey",
+      "value": "Selection extends { kind: \"Field\" }\n  ? FieldAlias<Selection>\n  : IsDeferred<Selection> extends true\n    ? Selection extends { selectionSet: { selections: readonly [infer Field] } }\n      ? FieldAlias<Field>\n      : never\n    : never",
+      "description": "The response key of a field, or of a deferred fragment's field."
+    }
+  },
+  "FieldAlias": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "FieldAlias",
+      "value": "Node extends { alias: undefined; name: any }\n  ? Node[\"name\"][\"value\"]\n  : Node extends { alias: any }\n    ? Node[\"alias\"][\"value\"]\n    : never",
+      "description": ""
+    }
+  },
+  "KeyClashViolation": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "KeyClashViolation",
+      "value": "\"A deferred field shares its response key with another field. Give one of them an alias.\"",
+      "description": ""
+    }
+  },
+  "OuterKeyClash": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "OuterKeyClash",
+      "value": "OuterKeys extends readonly [Key, infer Where]\n  ? ConditionsOverlap<Where, Condition>\n  : never",
+      "description": "`true` when an outer key is `Key` and its fragment can match an object under `Condition`."
+    }
+  },
+  "ConditionsOverlap": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "ConditionsOverlap",
+      "value": "A extends string\n  ? B extends string\n    ? [PossibleTypes<A> & PossibleTypes<B>] extends [never]\n      ? false\n      : true\n    : true\n  : true",
+      "description": "Whether one object can match both type conditions. `undefined` stands for no condition."
+    }
+  },
+  "PossibleTypes": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "PossibleTypes",
+      "value": "Name extends keyof StorefrontSchema[\"types\"]\n  ? StorefrontSchema[\"types\"][Name] extends { possibleTypes: infer Types }\n    ? Types\n    : Name\n  : Name",
+      "description": "The object type names of a type: itself for an object type, its possible types otherwise."
+    }
+  },
+  "UntypedScope": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "UntypedScope",
+      "value": "{\n  condition: undefined;\n  selectsTypename: false;\n  conditional: false;\n  outerKeys: never;\n}",
+      "description": "",
+      "members": [
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "condition",
+          "value": "undefined",
+          "description": ""
+        },
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "conditional",
+          "value": "false",
+          "description": ""
+        },
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "outerKeys",
+          "value": "never",
+          "description": ""
+        },
+        {
+          "filePath": "src/graphql/type-resolver.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "selectsTypename",
+          "value": "false",
+          "description": ""
+        }
+      ]
+    }
+  },
+  "FragmentScope": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "FragmentScope",
+      "value": "Node extends {\n  typeCondition: { name: { value: infer Condition extends string } };\n  selectionSet: { selections: infer Selections };\n}\n  ? {\n      condition: Condition;\n      selectsTypename: SelectsTypename<Selections>;\n      conditional: IsConditionalNode<Node> extends true ? true : Scope[\"conditional\"];\n      outerKeys: Scope[\"outerKeys\"] | OuterKeys;\n    }\n  : {\n      condition: Scope[\"condition\"];\n      selectsTypename: Scope[\"selectsTypename\"];\n      conditional: IsConditionalNode<Node> extends true ? true : Scope[\"conditional\"];\n      outerKeys: Scope[\"outerKeys\"] | OuterKeys;\n    }",
+      "description": ""
+    }
+  },
+  "SelectsTypename": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "SelectsTypename",
+      "value": "Selections extends readonly (infer Selection)[]\n  ? [TypenameField<Selection>] extends [never]\n    ? false\n    : true\n  : false",
+      "description": ""
+    }
+  },
+  "TypenameField": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "TypenameField",
+      "value": "Selection extends { kind: \"Field\"; name: { value: \"__typename\" } }\n  ? FieldAlias<Selection> extends \"__typename\"\n    ? IsConditionalNode<Selection> extends true\n      ? never\n      : true\n    : never\n  : never",
+      "description": "`true` for a field that always reads `__typename` into the `__typename` key, aliased or not. A field with `@include` or `@skip` doesn't count: when it's skipped, the client can't tell the object's type."
+    }
+  },
+  "FragmentOuterKeys": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "FragmentOuterKeys",
+      "value": "Node extends {\n  typeCondition: { name: { value: infer Condition } };\n}\n  ? ObjectKeys<Others, Condition, Fragments, Scope[\"condition\"]>\n  : ObjectKeys<Others, Scope[\"condition\"], Fragments, Scope[\"condition\"]>",
+      "description": "For an inline fragment, the keys that the other selections of its object fill, such as `... on Node { id }` next to `... on Product { … }`, or `name` next to `... { … }`. A typed fragment collects the keys under its own type condition, an untyped one under the enclosing one."
+    }
+  },
+  "ObjectKeys": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "ObjectKeys",
+      "value": "Selections extends readonly (infer Selection)[]\n  ? SelectionObjectKeys<Selection, Condition, Fragments, Where, Seen>\n  : never",
+      "description": "The response keys of the fields that `Selections` fill on an object under `Condition`, outside deferred fragments, each with `Where`: the type condition of the fragment that holds its field. A typed fragment counts when its type condition can match the same object. `Seen` stops at a fragment cycle, which a document can hold while it's being edited."
+    }
+  },
+  "SelectionObjectKeys": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "SelectionObjectKeys",
+      "value": "Selection extends { kind: \"Field\" }\n  ? readonly [FieldAlias<Selection>, Where]\n  : IsDeferred<Selection> extends true\n    ? never\n    : Selection extends { selectionSet: { selections: infer Inner } }\n      ? Selection extends { typeCondition: { name: { value: infer Own } } }\n        ? ConditionsOverlap<Own, Condition> extends true\n          ? ObjectKeys<Inner, Condition, Fragments, Own, Seen>\n          : never\n        : ObjectKeys<Inner, Condition, Fragments, Where, Seen>\n      : Selection extends { kind: \"FragmentSpread\"; name: { value: infer Name extends string } }\n        ? [Name] extends [Seen]\n          ? never\n          : Extract<Fragments, { name: { value: Name }; typeCondition: unknown }> extends {\n                typeCondition: { name: { value: infer Own } };\n                selectionSet: { selections: infer Inner };\n              }\n            ? ConditionsOverlap<Own, Condition> extends true\n              ? ObjectKeys<Inner, Condition, Fragments, Own, Seen | Name>\n              : never\n            : never\n        : never",
+      "description": ""
+    }
+  },
+  "FieldViolation": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "FieldViolation",
+      "value": "DeferViolationInSelections<Inner, UntypedScope, Fragments> | (true extends ContainsDefer<Inner, Fragments>\n      ? Scope[\"conditional\"] extends true\n        ? ConditionalDeferViolation\n        : IsConditionalNode<Field> extends true\n          ? ConditionalDeferViolation\n          : TypedScopeViolation<Scope>\n      : never)",
+      "description": "A field's selections start a new object; a typed scope around a nested `@defer` needs `__typename`."
+    }
+  },
+  "ContainsDefer": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "ContainsDefer",
+      "value": "Selections extends readonly [infer Node, ...infer Rest]\n  ? IsDeferred<Node> extends true\n    ? true\n    : // `true extends`: a union of results holds a `@defer` when any member does.\n      true extends (\n          Node extends { selectionSet: { selections: infer Inner } }\n            ? ContainsDefer<Inner, Fragments, Seen>\n            : SpreadContainsDefer<Node, Fragments, Seen>\n        )\n      ? true\n      : ContainsDefer<Rest, Fragments, Seen>\n  : false",
+      "description": "Whether `Selections` holds a `@defer` at any depth, through fragment spreads too."
+    }
+  },
+  "SpreadContainsDefer": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "SpreadContainsDefer",
+      "value": "Node extends {\n  kind: \"FragmentSpread\";\n  name: { value: infer Name extends string };\n}\n  ? [Name] extends [Seen]\n    ? false\n    : Extract<Fragments, { name: { value: Name }; typeCondition: unknown }> extends {\n          selectionSet: { selections: infer Inner };\n        }\n      ? ContainsDefer<Inner, Fragments, Seen | Name>\n      : false\n  : false",
+      "description": "Whether a fragment spread's fragment holds a `@defer`. `Fragments` is the union of the document's definitions, and `Seen` stops at a fragment cycle."
+    }
+  },
+  "SourceText": {
+    "src/client/types.ts": {
+      "filePath": "src/client/types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "SourceText",
+      "value": "[SourceOf<Doc>] extends [never]\n  ? Doc extends string\n    ? Doc\n    : never\n  : SourceOf<Doc>",
+      "description": "The query text of a document as a string literal type. A plain string resolves to itself."
     }
   },
   "GqlRestParam": {
@@ -1999,8 +2425,8 @@
       "filePath": "src/client/types.ts",
       "syntaxKind": "TypeAliasDeclaration",
       "name": "GraphqlExtraOptionsForDoc",
-      "value": "OperationKindOfDoc<Doc> extends \"query\" ? Extra : Omit<Extra, \"cache\">",
-      "description": "Offers the `cache` option only for documents that TypeScript recognizes as queries."
+      "value": "OperationKindOfDoc<Doc> extends \"query\"\n    ? IsDeferredDoc<Doc> extends true\n      ? Omit<Extra, \"cache\">\n      : Extra\n    : Omit<Extra, \"cache\">",
+      "description": "Offers the `cache` option only for queries that TypeScript recognizes and that don't use `@defer`."
     }
   },
   "OperationKindOfDoc": {
@@ -2010,15 +2436,6 @@
       "name": "OperationKindOfDoc",
       "value": "[SourceText<Doc>] extends [never]\n  ? \"unknown\"\n  : string extends SourceText<Doc>\n    ? \"unknown\"\n    : InferOperationKind<SourceText<Doc>>",
       "description": "The operation kind of a document, such as `query`. Resolves to `unknown` when the query text isn't a string literal type."
-    }
-  },
-  "SourceText": {
-    "src/client/types.ts": {
-      "filePath": "src/client/types.ts",
-      "syntaxKind": "TypeAliasDeclaration",
-      "name": "SourceText",
-      "value": "[SourceOf<Doc>] extends [never]\n  ? Doc extends string\n    ? Doc\n    : never\n  : SourceOf<Doc>",
-      "description": "The query text of a document as a string literal type. A plain string resolves to itself."
     }
   },
   "InferOperationKind": {
@@ -2039,6 +2456,15 @@
       "override": "The operation kind of a parsed GraphQL document with one operation, such as `\"query\"` or `\"mutation\"`. Any other document gets `\"unknown\"`."
     }
   },
+  "IsDeferredDoc": {
+    "src/client/types.ts": {
+      "filePath": "src/client/types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "IsDeferredDoc",
+      "value": "SourceText<Doc> extends `${string}@defer${string}` ? true : false",
+      "description": "Resolves to `true` when the query text contains `@defer`, even in a comment, which only takes away the `cache` option."
+    }
+  },
   "ResolveDoc": {
     "src/client/types.ts": {
       "filePath": "src/client/types.ts",
@@ -2046,6 +2472,58 @@
       "name": "ResolveDoc",
       "value": "D extends DocLike ? D : D extends string ? InferredDoc<D> : never",
       "description": "The typed document for a GraphQL call. Hydrogen infers the types when you pass a plain query string."
+    }
+  },
+  "DocLike": {
+    "src/client/types.ts": {
+      "filePath": "src/client/types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "DocLike",
+      "value": "TadaDocumentNode<any, any> | AnyStorefrontQueryString",
+      "description": "A document that the client's GraphQL method accepts, from `gql` or from `gql`.tada."
+    }
+  },
+  "AnyStorefrontQueryString": {
+    "src/graphql/graphql.ts": {
+      "filePath": "src/graphql/graphql.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "AnyStorefrontQueryString",
+      "value": "string & StorefrontQueryMetadata",
+      "description": "Any `gql` document, whatever its result and variables types. Use the type to accept any Storefront API document."
+    }
+  },
+  "StorefrontQueryMetadata": {
+    "src/graphql/graphql.ts": {
+      "filePath": "src/graphql/graphql.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "StorefrontQueryMetadata",
+      "value": "{\n  /** Marks a string that `gql` returns. The property exists only in types. */\n  readonly __hydrogenQueryBrand: true;\n  /** The document's query text, which TypeScript reads to infer types. The property exists only in types. */\n  readonly __hydrogenQuerySource?: Source;\n  /** The operation text followed by each distinct fragment text the document appends. The property exists only in types. */\n  readonly __hydrogenQueryParts?: Parts;\n}",
+      "description": "Type-only properties that mark a string as a `gql` document.",
+      "members": [
+        {
+          "filePath": "src/graphql/graphql.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "__hydrogenQueryBrand",
+          "value": "true",
+          "description": "Marks a string that `gql` returns. The property exists only in types."
+        },
+        {
+          "filePath": "src/graphql/graphql.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "__hydrogenQueryParts",
+          "value": "Parts",
+          "description": "The operation text followed by each distinct fragment text the document appends. The property exists only in types.",
+          "isOptional": true
+        },
+        {
+          "filePath": "src/graphql/graphql.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "__hydrogenQuerySource",
+          "value": "Source",
+          "description": "The document's query text, which TypeScript reads to infer types. The property exists only in types.",
+          "isOptional": true
+        }
+      ]
     }
   },
   "InferredDoc": {
@@ -2087,8 +2565,8 @@
           "filePath": "src/client/types.ts",
           "syntaxKind": "PropertySignature",
           "name": "graphql",
-          "value": "<const Doc extends DocLike | string>(doc: Doc, ...options: GqlRestParam<ResolveDoc<Doc>, Extra>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
-          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer."
+          "value": "<const Doc extends DocLike | string>(doc: Doc & DeferRuleGuard<Doc>, ...options: GqlRestParam<ResolveDoc<Doc>, Extra>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
+          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer.\n\nWith `@defer`, the method resolves as soon as the first part of the response arrives. Each deferred fragment selects exactly one field, and that field holds a promise of a `StorefrontDeferredResult` that resolves when its part arrives. Return the promise from a loader to stream it to the page. The promise rejects with the error that the method would throw when the request fails or times out before the part arrives, and with a `StorefrontApiError` when the response ends without it. The timeout covers the whole response. A query with `@defer` can't pass a `cache` strategy. The method throws before it sends a `@defer` that the client can't stream, and a catch block for `StorefrontApiError` doesn't catch that error either."
         },
         {
           "filePath": "src/client/types.ts",
@@ -2164,45 +2642,30 @@
       "override": "A GraphQL document that `gql` returns. At runtime, the document is the plain query text. The document's type carries the query's result and variables types, which `StorefrontApi.ResultOf` and `StorefrontApi.VariablesOf` read."
     }
   },
-  "GraphQLFormattedError": {
-    "src/client/types.ts": {
-      "filePath": "src/client/types.ts",
-      "name": "GraphQLFormattedError",
-      "description": "A GraphQL error from the Storefront API. The result of a GraphQL call lists GraphQL errors in its `errors` field.",
+  "Result": {
+    "src/client/deferred.ts": {
+      "filePath": "src/client/deferred.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "Result",
+      "value": "{ data: unknown; errors?: GraphQLFormattedError[] }",
+      "description": "",
       "members": [
         {
-          "filePath": "src/client/types.ts",
+          "filePath": "src/client/deferred.ts",
           "syntaxKind": "PropertySignature",
-          "name": "extensions",
-          "value": "Record<string, unknown>",
-          "description": "Extra details that the Storefront API adds to the error.",
-          "isOptional": true
+          "name": "data",
+          "value": "unknown",
+          "description": ""
         },
         {
-          "filePath": "src/client/types.ts",
+          "filePath": "src/client/deferred.ts",
           "syntaxKind": "PropertySignature",
-          "name": "locations",
-          "value": "ReadonlyArray<{ line: number; column: number }>",
-          "description": "The lines and columns in the query where the error occurs.",
-          "isOptional": true
-        },
-        {
-          "filePath": "src/client/types.ts",
-          "syntaxKind": "PropertySignature",
-          "name": "message",
-          "value": "string",
-          "description": "The error message."
-        },
-        {
-          "filePath": "src/client/types.ts",
-          "syntaxKind": "PropertySignature",
-          "name": "path",
-          "value": "ReadonlyArray<string | number>",
-          "description": "The path to the response field that failed.",
+          "name": "errors",
+          "value": "GraphQLFormattedError[]",
+          "description": "",
           "isOptional": true
         }
-      ],
-      "value": "export interface GraphQLFormattedError {\n  /** The error message. */\n  readonly message: string;\n  /** The lines and columns in the query where the error occurs. */\n  readonly locations?: ReadonlyArray<{ line: number; column: number }>;\n  /** The path to the response field that failed. */\n  readonly path?: ReadonlyArray<string | number>;\n  /** Extra details that the Storefront API adds to the error. */\n  readonly extensions?: Record<string, unknown>;\n}"
+      ]
     }
   },
   "PrivateStorefrontClient": {
@@ -2225,8 +2688,8 @@
           "filePath": "src/client/types.ts",
           "syntaxKind": "PropertySignature",
           "name": "graphql",
-          "value": "<const Doc extends DocLike | string>(doc: Doc, ...options: GqlRestParam<ResolveDoc<Doc>, Extra>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
-          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer."
+          "value": "<const Doc extends DocLike | string>(doc: Doc & DeferRuleGuard<Doc>, ...options: GqlRestParam<ResolveDoc<Doc>, Extra>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
+          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer.\n\nWith `@defer`, the method resolves as soon as the first part of the response arrives. Each deferred fragment selects exactly one field, and that field holds a promise of a `StorefrontDeferredResult` that resolves when its part arrives. Return the promise from a loader to stream it to the page. The promise rejects with the error that the method would throw when the request fails or times out before the part arrives, and with a `StorefrontApiError` when the response ends without it. The timeout covers the whole response. A query with `@defer` can't pass a `cache` strategy. The method throws before it sends a `@defer` that the client can't stream, and a catch block for `StorefrontApiError` doesn't catch that error either."
         },
         {
           "filePath": "src/client/types.ts",
@@ -2295,8 +2758,8 @@
           "filePath": "src/client/types.ts",
           "syntaxKind": "PropertySignature",
           "name": "graphql",
-          "value": "<const Doc extends DocLike | string>(doc: Doc, ...options: GqlRestParam<ResolveDoc<Doc>, Extra>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
-          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer."
+          "value": "<const Doc extends DocLike | string>(doc: Doc & DeferRuleGuard<Doc>, ...options: GqlRestParam<ResolveDoc<Doc>, Extra>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
+          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer.\n\nWith `@defer`, the method resolves as soon as the first part of the response arrives. Each deferred fragment selects exactly one field, and that field holds a promise of a `StorefrontDeferredResult` that resolves when its part arrives. Return the promise from a loader to stream it to the page. The promise rejects with the error that the method would throw when the request fails or times out before the part arrives, and with a `StorefrontApiError` when the response ends without it. The timeout covers the whole response. A query with `@defer` can't pass a `cache` strategy. The method throws before it sends a `@defer` that the client can't stream, and a catch block for `StorefrontApiError` doesn't catch that error either."
         },
         {
           "filePath": "src/client/types.ts",
@@ -2365,8 +2828,8 @@
           "filePath": "src/client/types.ts",
           "syntaxKind": "PropertySignature",
           "name": "graphql",
-          "value": "<const Doc extends DocLike | string>(doc: Doc, ...options: GqlRestParam<ResolveDoc<Doc>, Extra>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
-          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer."
+          "value": "<const Doc extends DocLike | string>(doc: Doc & DeferRuleGuard<Doc>, ...options: GqlRestParam<ResolveDoc<Doc>, Extra>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
+          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer.\n\nWith `@defer`, the method resolves as soon as the first part of the response arrives. Each deferred fragment selects exactly one field, and that field holds a promise of a `StorefrontDeferredResult` that resolves when its part arrives. Return the promise from a loader to stream it to the page. The promise rejects with the error that the method would throw when the request fails or times out before the part arrives, and with a `StorefrontApiError` when the response ends without it. The timeout covers the whole response. A query with `@defer` can't pass a `cache` strategy. The method throws before it sends a `@defer` that the client can't stream, and a catch block for `StorefrontApiError` doesn't catch that error either."
         },
         {
           "filePath": "src/client/types.ts",
@@ -2415,6 +2878,65 @@
       ]
     }
   },
+  "InferResult": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "InferResult",
+      "value": "InferResult<T>",
+      "description": "The result type of a Storefront API query string, from Hydrogen's bundled schema.\n\nUse the type for a result shape outside a GraphQL call, such as a component prop type. Pass the query text as a string literal type. For a `gql` document, use `StorefrontApi.ResultOf`. The type resolves to `never` for a `gql` document.",
+      "isPublicDocs": true
+    }
+  },
+  "InferVariables": {
+    "src/graphql/type-resolver.ts": {
+      "filePath": "src/graphql/type-resolver.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "InferVariables",
+      "value": "InferVariables<T>",
+      "description": "The variables type of a Storefront API query string, from Hydrogen's bundled schema.\n\nUse the type for a variables shape outside a GraphQL call, such as a loader parameter type. Pass the query text as a string literal type. For a `gql` document, use `StorefrontApi.VariablesOf`. The type resolves to `never` for a `gql` document.",
+      "isPublicDocs": true
+    }
+  },
+  "ComposedSource": {
+    "src/graphql/graphql.ts": {
+      "filePath": "src/graphql/graphql.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "ComposedSource",
+      "value": "ComposedSource<Source, Fragments>",
+      "description": "The combined query text of a document and its fragments, which keeps the inferred types of composed documents."
+    }
+  },
+  "StorefrontGqlForDocs": {
+    "src/graphql/graphql.ts": {
+      "filePath": "src/graphql/graphql.ts",
+      "name": "StorefrontGqlForDocs",
+      "description": "Writes a typed Storefront API query, mutation, or fragment. At runtime, the function returns the query text with each fragment appended once.\n\nTypeScript infers the result and variables types from Hydrogen's bundled Storefront API schema, even when the client targets another `apiVersion`. Read the types with `StorefrontApi.ResultOf` and `StorefrontApi.VariablesOf`. To type a fragment on its own, compose the fragment into a query and read the type from the query. The `FragmentOf` helper from `gql`.tada doesn't accept `gql` documents.",
+      "isPublicDocs": true,
+      "params": [
+        {
+          "name": "source",
+          "description": "The Storefront API query, mutation, or fragment source text.",
+          "value": "string",
+          "filePath": "src/graphql/graphql.ts"
+        },
+        {
+          "name": "fragments",
+          "description": "The `gql` fragments that the query text spreads.",
+          "value": "readonly AnyStorefrontQueryString[]",
+          "isOptional": true,
+          "filePath": "src/graphql/graphql.ts"
+        }
+      ],
+      "returns": {
+        "filePath": "src/graphql/graphql.ts",
+        "description": "A typed document to pass to the client's `graphql()` method.",
+        "name": "AnyStorefrontQueryString",
+        "value": "AnyStorefrontQueryString"
+      },
+      "value": "(source: string, fragments?: readonly AnyStorefrontQueryString[]) => AnyStorefrontQueryString"
+    }
+  },
   "CreateStorefrontClientGeneratedType": {
     "src/client/client.ts": {
       "filePath": "src/client/client.ts",
@@ -2435,7 +2957,7 @@
         "name": "StorefrontClient",
         "value": "StorefrontClient"
       },
-      "value": "export function createStorefrontClient(args: CreateStorefrontClientArgs): StorefrontClient {\n  const { config, requestContext, type: clientType } = args;\n\n  if (!config.storeDomain) {\n    throw new Error(\"storeDomain is required and must be non-empty\");\n  }\n\n  const storeUrl = normalizeStoreDomain(config.storeDomain);\n  const apiVersion = config.apiVersion ?? STOREFRONT_API_VERSION;\n  const apiUrl = `${storeUrl}/api/${apiVersion}/graphql.json`;\n\n  const originFetch = config.fetch ?? globalThis.fetch;\n  if (typeof originFetch !== \"function\") {\n    throw new Error(\n      \"No fetch function available. Pass a fetch option or ensure globalThis.fetch exists.\",\n    );\n  }\n  const resolvedFetch = config.cache\n    ? createFetchWithCache({\n        cache: config.cache,\n        waitUntil: config.waitUntil,\n        fetch: originFetch as typeof globalThis.fetch,\n      })\n    : originFetch;\n\n  const timeoutInMs = config.defaultTimeoutInMs ?? DEFAULT_TIMEOUT_IN_MS;\n  if (timeoutInMs < 0 || Number.isNaN(timeoutInMs)) {\n    throw new Error(\"defaultTimeoutInMs must be a non-negative number\");\n  }\n\n  const staticHeaders: Record<string, string> = {\n    \"content-type\": \"application/json\",\n  };\n  // Browsers drop a script-set User-Agent or send a CORS preflight for it.\n  if (typeof document === \"undefined\") {\n    staticHeaders[\"user-agent\"] = HYDROGEN_USER_AGENT;\n  }\n  if (config.storefrontId) {\n    staticHeaders[STOREFRONT_ID_HEADER] = config.storefrontId;\n  }\n\n  switch (clientType) {\n    case \"private\":\n    case \"private_no_buyer_context\":\n      if (typeof document !== \"undefined\") {\n        throw new Error(\n          \"private storefront tokens cannot be used in a browser context. Use a publicStorefrontToken instead.\",\n        );\n      }\n      if (!config.privateStorefrontToken) {\n        throw new Error(\"privateStorefrontToken is required\");\n      }\n      staticHeaders[STOREFRONT_PRIVATE_TOKEN_HEADER] = config.privateStorefrontToken;\n      break;\n    case \"public\":\n      if (config.publicStorefrontToken !== undefined && !config.publicStorefrontToken) {\n        throw new Error(\"publicStorefrontToken must be non-empty when provided\");\n      }\n      if (config.publicStorefrontToken) {\n        staticHeaders[STOREFRONT_ACCESS_TOKEN_HEADER] = config.publicStorefrontToken;\n      }\n      break;\n    default:\n      clientType satisfies never;\n      throw new Error(`Unsupported client type: ${clientType}`);\n  }\n\n  const locale = requestContext.locale;\n  const requestHeaders = new Headers(staticHeaders);\n  requestContext.applyStorefrontRequestHeaders(requestHeaders);\n\n  if (clientType === \"private\") {\n    const { buyerIp } = requestContext;\n    if (!buyerIp) {\n      throw new TypeError(\"requestContext.buyerIp is required for private Storefront API clients\");\n    }\n    requestHeaders.set(STOREFRONT_BUYER_IP_HEADER, buyerIp);\n  }\n\n  async function graphql(\n    doc: DocLike | string,\n    ...rest: [options?: Record<string, unknown>]\n  ): Promise<StorefrontGraphqlResult<DocLike>> {\n    const opts = (rest[0] ?? {}) as {\n      variables?: Record<string, unknown>;\n      signal?: AbortSignal;\n      cache?: CachingStrategy;\n      [SHOULD_CACHE_RESULT]?: ShouldCacheResult;\n      [API_VERSION]?: string;\n    };\n    const requestUrl = opts[API_VERSION]\n      ? `${storeUrl}/api/${opts[API_VERSION]}/graphql.json`\n      : apiUrl;\n\n    const queryText = typeof doc === \"string\" ? doc : (doc as unknown as string);\n    if (typeof queryText !== \"string\") {\n      throw new StorefrontApiError(\n        \"Expected gql() to return a string at runtime. Check gql.tada version compatibility.\",\n      );\n    }\n\n    if (opts.cache && !config.cache) {\n      throw new StorefrontCacheConfigError(\n        \"Storefront API cache options require a cache configured in createStorefrontClient().\",\n      );\n    }\n\n    if (opts.cache?.mode === \"private\") {\n      throw new StorefrontCacheConfigError(\n        \"Storefront API cache mode 'private' is not supported yet. Use Cache() without private mode, or cache buyer-specific work with createRunWithCache() and an explicit private key.\",\n      );\n    }\n\n    const variables = buildVariables(queryText, opts.variables, locale);\n    const externalSignals = [requestContext.signal, opts.signal].filter(\n      (signal): signal is AbortSignal => Boolean(signal),\n    );\n\n    const earlyAbortSignal = externalSignals.find((signal) => signal.aborted);\n    if (earlyAbortSignal) {\n      throw (\n        earlyAbortSignal.reason ??\n        new DOMException(\"signal is aborted without reason\", \"AbortError\")\n      );\n    }\n\n    let requestId: string | undefined;\n    let responseHeaders: Headers;\n    let responseText: string;\n    let status: number;\n    let timeoutSignal: AbortSignal | undefined;\n\n    if (timeoutInMs > 0) {\n      timeoutSignal = AbortSignal.timeout(timeoutInMs);\n      externalSignals.push(timeoutSignal);\n    }\n\n    try {\n      const init: PlainRequestInit = {\n        method: \"POST\",\n        headers: new Headers(requestHeaders),\n        body: JSON.stringify({ query: queryText, variables }),\n        // Never follow redirects: runtimes forward custom Shopify credential headers across\n        // origins, so a 3xx fails closed through the redirect check below.\n        redirect: \"manual\",\n        signal: externalSignals.length > 0 ? AbortSignal.any(externalSignals) : undefined,\n      };\n\n      const cacheOptions = createStorefrontCacheOptions(\n        requestUrl,\n        init,\n        queryText,\n        opts.cache,\n        opts[SHOULD_CACHE_RESULT],\n        timeoutInMs > 0 ? timeoutInMs : DEFAULT_TIMEOUT_IN_MS,\n      );\n      const response = await (resolvedFetch as ResolvedStorefrontFetch)(\n        requestUrl,\n        init,\n        cacheOptions,\n      );\n\n      responseHeaders = response.headers;\n      requestId = responseHeaders.get(\"x-request-id\") ?? undefined;\n      status = response.status;\n\n      // Reject redirects before capturing headers so a rejected response can't set cookies.\n      // Browsers hide a manual redirect's status behind an opaque response, so leave it out.\n      const isOpaqueRedirect = response.type === \"opaqueredirect\";\n      if (isOpaqueRedirect || REDIRECT_STATUSES.has(status)) {\n        // Don't await: a cancel waits on any unread clone (tee) a custom fetch kept.\n        void response.body?.cancel().catch(() => {});\n        // Name only the target origin, which diagnoses a misconfigured `storeDomain` (e.g. an\n        // `http://` domain redirected to https) without logging the target's path or query.\n        const locationOrigin = getLocationOrigin(responseHeaders.get(\"location\"), requestUrl);\n        throw new StorefrontApiError(\n          isOpaqueRedirect\n            ? \"SFAPI responded with a redirect; redirects are not followed\"\n            : `SFAPI responded with a redirect (${status}${locationOrigin ? ` to ${locationOrigin}` : \"\"}); redirects are not followed`,\n          { status: isOpaqueRedirect ? undefined : status, requestId, queryText, variables },\n        );\n      }\n\n      const hydrogenCacheStatus = getHydrogenCacheStatus(responseHeaders);\n      if (hydrogenCacheStatus !== \"hit\") {\n        requestContext.captureSubrequestHeaders(responseHeaders);\n      }\n      if (isPrivateResponse(responseHeaders)) {\n        requestContext.markResponseAsPersonalized(\n          STOREFRONT_PRIVATE_RESPONSE_PERSONALIZATION_REASON,\n        );\n      }\n\n      if (!response.ok) {\n        const retryAfter = responseHeaders.get(\"retry-after\") ?? undefined;\n        // `applyResponseHeaders()` adds the value when the app answers this error with a `429`.\n        if (status === RATE_LIMITED_STATUS) requestContext.captureStorefrontRateLimit?.(retryAfter);\n        const bodyHint = await response.text().catch(() => \"\");\n        throw new StorefrontApiError(\n          `SFAPI responded with ${status}${bodyHint ? `: ${bodyHint.slice(0, 200)}` : \"\"}`,\n          { status, requestId, retryAfter, queryText, variables },\n        );\n      }\n\n      responseText = await response.text();\n    } catch (error) {\n      if (error instanceof StorefrontApiError) throw error;\n      if (error instanceof StorefrontTimeoutError) throw error;\n      if (error instanceof StorefrontCacheConfigError) throw error;\n      if (\n        error instanceof DOMException &&\n        error.name === \"TimeoutError\" &&\n        timeoutSignal?.aborted\n      ) {\n        throw new StorefrontTimeoutError(timeoutInMs);\n      }\n      if (error instanceof DOMException && error.name === \"AbortError\") {\n        throw error;\n      }\n      throw new StorefrontApiError(\"SFAPI request failed\", { cause: error });\n    }\n\n    let json: unknown;\n    try {\n      json = JSON.parse(responseText);\n    } catch (cause) {\n      throw new StorefrontApiError(\n        `Failed to parse SFAPI response as JSON (${requestUrl}, status ${status})` +\n          (responseText ? `: ${responseText.slice(0, 200)}` : \"\"),\n        { status, requestId, cause, queryText, variables },\n      );\n    }\n\n    if (typeof json !== \"object\" || json === null || Array.isArray(json)) {\n      throw new StorefrontApiError(\n        `SFAPI returned unexpected JSON type: ${Array.isArray(json) ? \"array\" : typeof json}`,\n        { status, requestId, queryText, variables },\n      );\n    }\n\n    const body = json as { data?: unknown; errors?: GraphQLFormattedError[] };\n    // Branch to populate the two arms of the StorefrontGraphqlResult union: callers\n    // narrowing on `errors` get a non-null `data` only when no errors are present.\n    if (body.errors) {\n      return {\n        data: body.data ?? null,\n        errors: body.errors,\n        headers: responseHeaders,\n      };\n    }\n    return {\n      data: body.data,\n      headers: responseHeaders,\n    };\n  }\n\n  const client: StorefrontClient = {\n    type: clientType,\n    i18n: locale,\n    locale,\n    graphql: graphql as StorefrontClient[\"graphql\"],\n    apiUrl,\n    storeUrl,\n    storefrontId: config.storefrontId,\n    requestContext,\n  };\n\n  if (config.cache) CACHE_ENABLED_GRAPHQL_CLIENTS.add(client.graphql);\n\n  return client;\n}"
+      "value": "export function createStorefrontClient(args: CreateStorefrontClientArgs): StorefrontClient {\n  const { config, requestContext, type: clientType } = args;\n\n  if (!config.storeDomain) {\n    throw new Error(\"storeDomain is required and must be non-empty\");\n  }\n\n  const storeUrl = normalizeStoreDomain(config.storeDomain);\n  const apiVersion = config.apiVersion ?? STOREFRONT_API_VERSION;\n  const apiUrl = `${storeUrl}/api/${apiVersion}/graphql.json`;\n\n  const originFetch = config.fetch ?? globalThis.fetch;\n  if (typeof originFetch !== \"function\") {\n    throw new Error(\n      \"No fetch function available. Pass a fetch option or ensure globalThis.fetch exists.\",\n    );\n  }\n  const resolvedFetch = config.cache\n    ? createFetchWithCache({\n        cache: config.cache,\n        waitUntil: config.waitUntil,\n        fetch: originFetch as typeof globalThis.fetch,\n      })\n    : originFetch;\n\n  const timeoutInMs = config.defaultTimeoutInMs ?? DEFAULT_TIMEOUT_IN_MS;\n  if (timeoutInMs < 0 || Number.isNaN(timeoutInMs)) {\n    throw new Error(\"defaultTimeoutInMs must be a non-negative number\");\n  }\n\n  const staticHeaders: Record<string, string> = {\n    \"content-type\": \"application/json\",\n  };\n  // Browsers drop a script-set User-Agent or send a CORS preflight for it.\n  if (typeof document === \"undefined\") {\n    staticHeaders[\"user-agent\"] = HYDROGEN_USER_AGENT;\n  }\n  if (config.storefrontId) {\n    staticHeaders[STOREFRONT_ID_HEADER] = config.storefrontId;\n  }\n\n  switch (clientType) {\n    case \"private\":\n    case \"private_no_buyer_context\":\n      if (typeof document !== \"undefined\") {\n        throw new Error(\n          \"private storefront tokens cannot be used in a browser context. Use a publicStorefrontToken instead.\",\n        );\n      }\n      if (!config.privateStorefrontToken) {\n        throw new Error(\"privateStorefrontToken is required\");\n      }\n      staticHeaders[STOREFRONT_PRIVATE_TOKEN_HEADER] = config.privateStorefrontToken;\n      break;\n    case \"public\":\n      if (config.publicStorefrontToken !== undefined && !config.publicStorefrontToken) {\n        throw new Error(\"publicStorefrontToken must be non-empty when provided\");\n      }\n      if (config.publicStorefrontToken) {\n        staticHeaders[STOREFRONT_ACCESS_TOKEN_HEADER] = config.publicStorefrontToken;\n      }\n      break;\n    default:\n      clientType satisfies never;\n      throw new Error(`Unsupported client type: ${clientType}`);\n  }\n\n  const locale = requestContext.locale;\n  const requestHeaders = new Headers(staticHeaders);\n  requestContext.applyStorefrontRequestHeaders(requestHeaders);\n\n  if (clientType === \"private\") {\n    const { buyerIp } = requestContext;\n    if (!buyerIp) {\n      throw new TypeError(\"requestContext.buyerIp is required for private Storefront API clients\");\n    }\n    requestHeaders.set(STOREFRONT_BUYER_IP_HEADER, buyerIp);\n  }\n\n  async function graphql(\n    doc: DocLike | string,\n    ...rest: [options?: Record<string, unknown>]\n  ): Promise<StorefrontGraphqlResult<DocLike>> {\n    const opts = (rest[0] ?? {}) as {\n      variables?: Record<string, unknown>;\n      signal?: AbortSignal;\n      cache?: CachingStrategy;\n      [SHOULD_CACHE_RESULT]?: ShouldCacheResult;\n      [API_VERSION]?: string;\n    };\n    const requestUrl = opts[API_VERSION]\n      ? `${storeUrl}/api/${opts[API_VERSION]}/graphql.json`\n      : apiUrl;\n\n    const queryText = typeof doc === \"string\" ? doc : (doc as unknown as string);\n    if (typeof queryText !== \"string\") {\n      throw new StorefrontApiError(\n        \"Expected gql() to return a string at runtime. Check gql.tada version compatibility.\",\n      );\n    }\n\n    if (opts.cache && !config.cache) {\n      throw new StorefrontCacheConfigError(\n        \"Storefront API cache options require a cache configured in createStorefrontClient().\",\n      );\n    }\n\n    // Loaded on demand, so only documents with `@defer` load the streaming code and its parser.\n    const deferredQuery = queryText.includes(\"@defer\")\n      ? (await import(\"./deferred\")).createDeferredQuery(queryText)\n      : undefined;\n    if (deferredQuery && opts.cache) {\n      throw new StorefrontCacheConfigError(\n        \"A query with @defer can't pass a cache strategy: the client can't cache a streamed response.\",\n      );\n    }\n\n    if (opts.cache?.mode === \"private\") {\n      throw new StorefrontCacheConfigError(\n        \"Storefront API cache mode 'private' is not supported yet. Use Cache() without private mode, or cache buyer-specific work with createRunWithCache() and an explicit private key.\",\n      );\n    }\n\n    const variables = buildVariables(queryText, opts.variables, locale);\n    const externalSignals = [requestContext.signal, opts.signal].filter(\n      (signal): signal is AbortSignal => Boolean(signal),\n    );\n\n    const earlyAbortSignal = externalSignals.find((signal) => signal.aborted);\n    if (earlyAbortSignal) {\n      throw (\n        earlyAbortSignal.reason ??\n        new DOMException(\"signal is aborted without reason\", \"AbortError\")\n      );\n    }\n\n    let requestId: string | undefined;\n    let responseHeaders: Headers;\n    let responseText: string;\n    let status: number;\n    let timeoutSignal: AbortSignal | undefined;\n\n    if (timeoutInMs > 0) {\n      timeoutSignal = AbortSignal.timeout(timeoutInMs);\n      externalSignals.push(timeoutSignal);\n    }\n\n    const toRequestError = (error: unknown): Error => {\n      if (error instanceof StorefrontApiError) return error;\n      if (\n        error instanceof DOMException &&\n        error.name === \"TimeoutError\" &&\n        timeoutSignal?.aborted\n      ) {\n        return new StorefrontTimeoutError(timeoutInMs);\n      }\n      if (error instanceof DOMException && error.name === \"AbortError\") return error;\n      return new StorefrontApiError(\"SFAPI request failed\", { cause: error });\n    };\n\n    const headers = new Headers(requestHeaders);\n    if (deferredQuery) headers.set(\"accept\", deferredQuery.accept);\n\n    try {\n      const init: PlainRequestInit = {\n        method: \"POST\",\n        headers,\n        body: JSON.stringify({ query: queryText, variables }),\n        // Never follow redirects: runtimes forward custom Shopify credential headers across\n        // origins, so a 3xx fails closed through the redirect check below.\n        redirect: \"manual\",\n        signal: externalSignals.length > 0 ? AbortSignal.any(externalSignals) : undefined,\n      };\n\n      const cacheOptions = createStorefrontCacheOptions(\n        requestUrl,\n        init,\n        queryText,\n        opts.cache,\n        opts[SHOULD_CACHE_RESULT],\n        timeoutInMs > 0 ? timeoutInMs : DEFAULT_TIMEOUT_IN_MS,\n      );\n      const response = await (resolvedFetch as ResolvedStorefrontFetch)(\n        requestUrl,\n        init,\n        cacheOptions,\n      );\n\n      responseHeaders = response.headers;\n      requestId = responseHeaders.get(\"x-request-id\") ?? undefined;\n      status = response.status;\n\n      // Reject redirects before capturing headers so a rejected response can't set cookies.\n      // Browsers hide a manual redirect's status behind an opaque response, so leave it out.\n      const isOpaqueRedirect = response.type === \"opaqueredirect\";\n      if (isOpaqueRedirect || REDIRECT_STATUSES.has(status)) {\n        // Don't await: a cancel waits on any unread clone (tee) a custom fetch kept.\n        void response.body?.cancel().catch(() => {});\n        // Name only the target origin, which diagnoses a misconfigured `storeDomain` (e.g. an\n        // `http://` domain redirected to https) without logging the target's path or query.\n        const locationOrigin = getLocationOrigin(responseHeaders.get(\"location\"), requestUrl);\n        throw new StorefrontApiError(\n          isOpaqueRedirect\n            ? \"SFAPI responded with a redirect; redirects are not followed\"\n            : `SFAPI responded with a redirect (${status}${locationOrigin ? ` to ${locationOrigin}` : \"\"}); redirects are not followed`,\n          { status: isOpaqueRedirect ? undefined : status, requestId, queryText, variables },\n        );\n      }\n\n      const hydrogenCacheStatus = getHydrogenCacheStatus(responseHeaders);\n      if (hydrogenCacheStatus !== \"hit\") {\n        requestContext.captureSubrequestHeaders(responseHeaders);\n      }\n      if (isPrivateResponse(responseHeaders)) {\n        requestContext.markResponseAsPersonalized(\n          STOREFRONT_PRIVATE_RESPONSE_PERSONALIZATION_REASON,\n        );\n      }\n\n      if (!response.ok) {\n        const retryAfter = responseHeaders.get(\"retry-after\") ?? undefined;\n        // `applyResponseHeaders()` adds the value when the app answers this error with a `429`.\n        if (status === RATE_LIMITED_STATUS) requestContext.captureStorefrontRateLimit?.(retryAfter);\n        const bodyHint = await response.text().catch(() => \"\");\n        throw new StorefrontApiError(\n          `SFAPI responded with ${status}${bodyHint ? `: ${bodyHint.slice(0, 200)}` : \"\"}`,\n          { status, requestId, retryAfter, queryText, variables },\n        );\n      }\n\n      const contentType = responseHeaders.get(\"content-type\")?.toLowerCase();\n      if (deferredQuery && contentType?.includes(\"multipart/mixed\")) {\n        const result = await deferredQuery.readResponse(response, {\n          toRequestError,\n          errorOptions: { status, requestId, queryText, variables },\n        });\n        return result.errors\n          ? { data: result.data, errors: result.errors, headers: responseHeaders }\n          : { data: result.data, headers: responseHeaders };\n      }\n\n      responseText = await response.text();\n    } catch (error) {\n      throw toRequestError(error);\n    }\n\n    let json: unknown;\n    try {\n      json = JSON.parse(responseText);\n    } catch (cause) {\n      throw new StorefrontApiError(\n        `Failed to parse SFAPI response as JSON (${requestUrl}, status ${status})` +\n          (responseText ? `: ${responseText.slice(0, 200)}` : \"\"),\n        { status, requestId, cause, queryText, variables },\n      );\n    }\n\n    if (typeof json !== \"object\" || json === null || Array.isArray(json)) {\n      throw new StorefrontApiError(\n        `SFAPI returned unexpected JSON type: ${Array.isArray(json) ? \"array\" : typeof json}`,\n        { status, requestId, queryText, variables },\n      );\n    }\n\n    const body = json as { data?: unknown; errors?: GraphQLFormattedError[] };\n    // The Storefront API can answer deferred fragments inline, in one JSON body.\n    deferredQuery?.resolveInline(body, { status, requestId, queryText, variables });\n    // Branch to populate the two arms of the StorefrontGraphqlResult union: callers\n    // narrowing on `errors` get a non-null `data` only when no errors are present.\n    if (body.errors) {\n      return {\n        data: body.data ?? null,\n        errors: body.errors,\n        headers: responseHeaders,\n      };\n    }\n    return {\n      data: body.data,\n      headers: responseHeaders,\n    };\n  }\n\n  const client: StorefrontClient = {\n    type: clientType,\n    i18n: locale,\n    locale,\n    graphql: graphql as StorefrontClient[\"graphql\"],\n    apiUrl,\n    storeUrl,\n    storefrontId: config.storefrontId,\n    requestContext,\n  };\n\n  if (config.cache) CACHE_ENABLED_GRAPHQL_CLIENTS.add(client.graphql);\n\n  return client;\n}"
     }
   },
   "CreateStorefrontClientArgs": {
@@ -2452,7 +2974,7 @@
       "filePath": "src/client/types.ts",
       "syntaxKind": "TypeAliasDeclaration",
       "name": "StorefrontClient",
-      "value": "{\n  /** The client type that you passed to `createStorefrontClient`. */\n  type: Type;\n  /** The locale resolved for this request. The client sends its country and language for `$country` and `$language` variables. */\n  locale: RequestContext[\"locale\"];\n  /**\n   * The locale resolved for this request.\n   * @deprecated Use `locale` instead. Removed in the next major release.\n   */\n  i18n: RequestContext[\"i18n\"];\n  /**\n   * Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a\n   * plain query string. When the operation declares `$country: CountryCode` or\n   * `$language: LanguageCode`, the client sets the variable from the request context and overrides\n   * any value you pass. Variables with other types stay caller-owned.\n   *\n   * The method throws an error when a query passes a `cache` strategy and the client has no cache,\n   * or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch\n   * this configuration error. To cache customer-specific data, use `createRunWithCache` with a key\n   * unique to the customer.\n   */\n  graphql: <const Doc extends DocLike | string>(\n    doc: Doc,\n    ...options: GqlRestParam<ResolveDoc<Doc>, Extra>\n  ) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>;\n  /** The Storefront API GraphQL endpoint that the client calls. */\n  apiUrl: string;\n  /** Your store's URL with its protocol, such as `https://my-store.myshopify.com`. */\n  storeUrl: string;\n  /** The storefront ID from the client options. */\n  storefrontId?: string;\n  /** The request context that you passed to `createStorefrontClient`. */\n  requestContext: RequestContext;\n}",
+      "value": "{\n  /** The client type that you passed to `createStorefrontClient`. */\n  type: Type;\n  /** The locale resolved for this request. The client sends its country and language for `$country` and `$language` variables. */\n  locale: RequestContext[\"locale\"];\n  /**\n   * The locale resolved for this request.\n   * @deprecated Use `locale` instead. Removed in the next major release.\n   */\n  i18n: RequestContext[\"i18n\"];\n  /**\n   * Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a\n   * plain query string. When the operation declares `$country: CountryCode` or\n   * `$language: LanguageCode`, the client sets the variable from the request context and overrides\n   * any value you pass. Variables with other types stay caller-owned.\n   *\n   * The method throws an error when a query passes a `cache` strategy and the client has no cache,\n   * or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch\n   * this configuration error. To cache customer-specific data, use `createRunWithCache` with a key\n   * unique to the customer.\n   *\n   * With `@defer`, the method resolves as soon as the first part of the response arrives. Each\n   * deferred fragment selects exactly one field, and that field holds a promise of a\n   * `StorefrontDeferredResult` that resolves when its part arrives. Return the promise from a loader\n   * to stream it to the page. The promise rejects with the error that the method would throw when\n   * the request fails or times out before the part arrives, and with a `StorefrontApiError` when\n   * the response ends without it. The timeout covers the whole response. A query with `@defer`\n   * can't pass a `cache` strategy. The method throws before it sends a `@defer` that the client\n   * can't stream, and a catch block for `StorefrontApiError` doesn't catch that error either.\n   */\n  graphql: <const Doc extends DocLike | string>(\n    doc: Doc & DeferRuleGuard<Doc>,\n    ...options: GqlRestParam<ResolveDoc<Doc>, Extra>\n  ) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>;\n  /** The Storefront API GraphQL endpoint that the client calls. */\n  apiUrl: string;\n  /** Your store's URL with its protocol, such as `https://my-store.myshopify.com`. */\n  storeUrl: string;\n  /** The storefront ID from the client options. */\n  storefrontId?: string;\n  /** The request context that you passed to `createStorefrontClient`. */\n  requestContext: RequestContext;\n}",
       "description": "A Storefront API client. Call `graphql()` with a document to run a query or mutation and get a typed result.",
       "members": [
         {
@@ -2466,8 +2988,8 @@
           "filePath": "src/client/types.ts",
           "syntaxKind": "PropertySignature",
           "name": "graphql",
-          "value": "<const Doc extends DocLike | string>(doc: Doc, ...options: GqlRestParam<ResolveDoc<Doc>, Extra>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
-          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer."
+          "value": "<const Doc extends DocLike | string>(doc: Doc & DeferRuleGuard<Doc>, ...options: GqlRestParam<ResolveDoc<Doc>, Extra>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
+          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer.\n\nWith `@defer`, the method resolves as soon as the first part of the response arrives. Each deferred fragment selects exactly one field, and that field holds a promise of a `StorefrontDeferredResult` that resolves when its part arrives. Return the promise from a loader to stream it to the page. The promise rejects with the error that the method would throw when the request fails or times out before the part arrives, and with a `StorefrontApiError` when the response ends without it. The timeout covers the whole response. A query with `@defer` can't pass a `cache` strategy. The method throws before it sends a `@defer` that the client can't stream, and a catch block for `StorefrontApiError` doesn't catch that error either."
         },
         {
           "filePath": "src/client/types.ts",
@@ -3899,8 +4421,8 @@
           "filePath": "src/core/cart/get-cart.ts",
           "syntaxKind": "PropertySignature",
           "name": "graphql",
-          "value": "<const Doc extends DocLike | string>(doc: Doc, ...options: GqlRestParam<ResolveDoc<Doc>, {}>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
-          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer."
+          "value": "<const Doc extends DocLike | string>(doc: Doc & DeferRuleGuard<Doc>, ...options: GqlRestParam<ResolveDoc<Doc>, {}>) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>",
+          "description": "Runs a Storefront API query or mutation and returns a typed result. Pass a `gql` document or a plain query string. When the operation declares `$country: CountryCode` or `$language: LanguageCode`, the client sets the variable from the request context and overrides any value you pass. Variables with other types stay caller-owned.\n\nThe method throws an error when a query passes a `cache` strategy and the client has no cache, or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch this configuration error. To cache customer-specific data, use `createRunWithCache` with a key unique to the customer.\n\nWith `@defer`, the method resolves as soon as the first part of the response arrives. Each deferred fragment selects exactly one field, and that field holds a promise of a `StorefrontDeferredResult` that resolves when its part arrives. Return the promise from a loader to stream it to the page. The promise rejects with the error that the method would throw when the request fails or times out before the part arrives, and with a `StorefrontApiError` when the response ends without it. The timeout covers the whole response. A query with `@defer` can't pass a `cache` strategy. The method throws before it sends a `@defer` that the client can't stream, and a catch block for `StorefrontApiError` doesn't catch that error either."
         }
       ]
     }
@@ -8504,7 +9026,7 @@
         "name": "CartServerHandlers | CartServerHandlersWithCustomerSession",
         "value": "CartServerHandlers | CartServerHandlersWithCustomerSession"
       },
-      "value": "export function createCartServerHandlers(\n  options?: CreateCartServerHandlersOptions,\n): CartServerHandlers | CartServerHandlersWithCustomerSession {\n  const queries = options?.fragment\n    ? makeCartQueries({ fragment: options.fragment } as CreateCartQueriesOptions)\n    : cartQueries;\n  const runtimeQueries = queries as RuntimeCartQueries;\n  const customerSession = options?.customerSession;\n\n  const handlers = {\n    get: createCallableRouteHandler(\n      CART_API_PATH,\n      CART_GET_METHOD,\n      (context: CartGetHandlerContext & Partial<CartCustomerSessionReadContext>) =>\n        handleGet(context, runtimeQueries, customerSession),\n    ),\n    post: createCallableRouteHandler(\n      CART_API_PATH,\n      CART_POST_METHOD,\n      (context: CartPostHandlerContext & Partial<CartCustomerSessionWriteContext>) =>\n        handlePost(context, runtimeQueries, customerSession, options?.rateLimitHandling),\n    ),\n  };\n\n  Object.defineProperty(handlers, cartServerHandlersCartQuery, { value: queries.cart });\n  if (customerSession) {\n    // Symbol-keyed and non-enumerable so the capability never registers as a\n    // route in handleShopifyRoutes and stays uncallable outside Hydrogen wiring.\n    Object.defineProperty(handlers, cartBuyerIdentitySync, {\n      value: createCartBuyerIdentitySync(runtimeQueries),\n    });\n  }\n  return handlers as CartServerHandlers | CartServerHandlersWithCustomerSession;\n}",
+      "value": "export function createCartServerHandlers(\n  options?: CreateCartServerHandlersOptions,\n): CartServerHandlers | CartServerHandlersWithCustomerSession {\n  // The cart routes answer with JSON, which can't carry a deferred field's promise.\n  if (options?.fragment?.includes(\"@defer\") === true) {\n    throw new Error(\n      \"createCartServerHandlers doesn't stream @defer: the cart routes answer with JSON, so a deferred field would reach the browser empty. Remove @defer from the cart fragment.\",\n    );\n  }\n  const queries = options?.fragment\n    ? makeCartQueries({ fragment: options.fragment } as CreateCartQueriesOptions)\n    : cartQueries;\n  const runtimeQueries = queries as RuntimeCartQueries;\n  const customerSession = options?.customerSession;\n\n  const handlers = {\n    get: createCallableRouteHandler(\n      CART_API_PATH,\n      CART_GET_METHOD,\n      (context: CartGetHandlerContext & Partial<CartCustomerSessionReadContext>) =>\n        handleGet(context, runtimeQueries, customerSession),\n    ),\n    post: createCallableRouteHandler(\n      CART_API_PATH,\n      CART_POST_METHOD,\n      (context: CartPostHandlerContext & Partial<CartCustomerSessionWriteContext>) =>\n        handlePost(context, runtimeQueries, customerSession, options?.rateLimitHandling),\n    ),\n  };\n\n  Object.defineProperty(handlers, cartServerHandlersCartQuery, { value: queries.cart });\n  if (customerSession) {\n    // Symbol-keyed and non-enumerable so the capability never registers as a\n    // route in handleShopifyRoutes and stays uncallable outside Hydrogen wiring.\n    Object.defineProperty(handlers, cartBuyerIdentitySync, {\n      value: createCartBuyerIdentitySync(runtimeQueries),\n    });\n  }\n  return handlers as CartServerHandlers | CartServerHandlersWithCustomerSession;\n}",
       "examples": [
         {
           "title": "Example",
@@ -8546,7 +9068,7 @@
           "syntaxKind": "PropertySignature",
           "name": "fragment",
           "value": "TCartFragment",
-          "description": "A cart fragment that adds fields to the cart in every cart query and mutation response. Name the fragment `CartFragment` on the `Cart` type.\n\n`createCartServerHandlers` throws for any other fragment name or type.",
+          "description": "A cart fragment that adds fields to the cart in every cart query and mutation response. Name the fragment `CartFragment` on the `Cart` type.\n\n`createCartServerHandlers` throws for any other fragment name or type, and for a fragment with `@defer`, which the cart routes can't stream.",
           "isOptional": true
         },
         {
@@ -8633,7 +9155,7 @@
           "syntaxKind": "PropertySignature",
           "name": "fragment",
           "value": "TCartFragment",
-          "description": "A cart fragment that adds fields to the cart in every cart query and mutation response. Name the fragment `CartFragment` on the `Cart` type.\n\n`createCartServerHandlers` throws for any other fragment name or type.",
+          "description": "A cart fragment that adds fields to the cart in every cart query and mutation response. Name the fragment `CartFragment` on the `Cart` type.\n\n`createCartServerHandlers` throws for any other fragment name or type, and for a fragment with `@defer`, which the cart routes can't stream.",
           "isOptional": true
         },
         {
@@ -11469,14 +11991,14 @@
         "name": "PredictiveSearchServerHandlers<CreatePredictiveSearchServerHandlersOptions>",
         "value": "PredictiveSearchServerHandlers<CreatePredictiveSearchServerHandlersOptions>"
       },
-      "value": "export function createPredictiveSearchServerHandlers(\n  options: CreatePredictiveSearchServerHandlersOptions = {},\n): PredictiveSearchServerHandlers<CreatePredictiveSearchServerHandlersOptions> {\n  const queries = options.fragments\n    ? makePredictiveSearchQueries(options)\n    : predictiveSearchQueries;\n  const handler = createCallableRouteHandler(\n    options.path ?? PREDICTIVE_SEARCH_API_PATH,\n    PREDICTIVE_SEARCH_GET_METHOD,\n    (context: PredictiveSearchHandlerContext) => handleGet(context, options, queries),\n  );\n  return { get: handler };\n}"
+      "value": "export function createPredictiveSearchServerHandlers(\n  options: CreatePredictiveSearchServerHandlersOptions = {},\n): PredictiveSearchServerHandlers<CreatePredictiveSearchServerHandlersOptions> {\n  const queries = options.fragments\n    ? makePredictiveSearchQueries(options)\n    : predictiveSearchQueries;\n  // The route answers with JSON, which can't carry a deferred field's promise.\n  if (queries.predictiveSearch.includes(\"@defer\")) {\n    throw new Error(\n      \"createPredictiveSearchServerHandlers doesn't stream @defer: the route answers with JSON, so a deferred field would reach the browser empty. Remove @defer from the fragments.\",\n    );\n  }\n  const handler = createCallableRouteHandler(\n    options.path ?? PREDICTIVE_SEARCH_API_PATH,\n    PREDICTIVE_SEARCH_GET_METHOD,\n    (context: PredictiveSearchHandlerContext) => handleGet(context, options, queries),\n  );\n  return { get: handler };\n}"
     }
   },
   "CreatePredictiveSearchServerHandlersOptions": {
     "src/core/predictive-search/server-handlers.ts": {
       "filePath": "src/core/predictive-search/server-handlers.ts",
       "name": "CreatePredictiveSearchServerHandlersOptions",
-      "description": "Route path, custom fragments, and default search settings for the predictive search route.\n\nA request overrides a default search setting with a URL parameter of the same name.",
+      "description": "Route path, custom fragments, and default search settings for the predictive search route.\n\nA request overrides a default search setting with a URL parameter of the same name. `createPredictiveSearchServerHandlers` throws for `fragments` with `@defer`, which the route can't stream.",
       "members": [
         {
           "filePath": "src/core/predictive-search/server-handlers.ts",
