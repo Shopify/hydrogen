@@ -7,7 +7,7 @@ import type {
   SearchableField,
 } from "../../graphql/generated/storefront-api-types";
 import { getLogger } from "../logging";
-import { createProxyResponseHeaders } from "../request-routing/interceptors/proxy";
+import { createStorefrontRouteResponseHeaders } from "../request-routing/interceptors/proxy";
 import {
   RATE_LIMITED_STATUS,
   createRateLimitResponseHeaders,
@@ -159,7 +159,7 @@ export interface CreatePredictiveSearchServerHandlersOptions extends CreatePredi
  * An invalid setting value or a failed Storefront API query returns HTTP status `400` with a JSON body of `{error: {code, message}}`. The `code` value is `invalid_predictive_search_request`.
  * With `rateLimitHandling: "response"`, Storefront API rate limits return status `429` with the same error code, `Cache-Control: no-store`, and a valid `Retry-After` header. The body never includes the upstream response.
  * The route logs the original error of a failed Storefront API query once, at `error` level through Hydrogen's logger. An invalid setting value isn't logged.
- * A successful response forwards the Storefront API response headers except the content encoding, content length, and server timing headers.
+ * A successful response forwards the Storefront API response headers except the content encoding, content length, server timing, and `Set-Cookie` headers. Storefront API cookies reach the browser only through `requestContext.applyResponseHeaders()`, which keeps them off `GET` responses.
  *
  * @publicDocs
  */
@@ -212,7 +212,7 @@ async function handleGet(
     return {
       type: "json",
       data: result.data,
-      headers: createProxyResponseHeaders(result.headers),
+      headers: createStorefrontRouteResponseHeaders(result.headers),
     };
   } catch (error) {
     // The route returns these failures as results, so the framework's error reporting never sees

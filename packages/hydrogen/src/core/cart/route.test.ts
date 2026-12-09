@@ -415,6 +415,25 @@ describe("createCartServerHandlers", () => {
       expect(headers.get("custom-storefront-request-group-id")).toBeTruthy();
     });
 
+    it("keeps Shopify cookies off a cart read", async () => {
+      const headers = new Headers();
+      headers.append(
+        "set-cookie",
+        "_shopify_essential=refreshed-session; Path=/; HttpOnly; Secure",
+      );
+      mockFetch.mockResolvedValueOnce(mockGqlResponse({ cart: MOCK_CART }, headers));
+
+      const result = await handleCartRequest(
+        createGetRequest("cart=123; _shopify_essential=existing-session"),
+        defaultConfig,
+      );
+
+      assert(result, "expected a response");
+      expect(result.status).toBe(200);
+      expect((await result.json()).cart.id).toBe(MOCK_CART.id);
+      expect(result.headers.getSetCookie()).toEqual([]);
+    });
+
     it("passes configured market context when loading a cart", async () => {
       mockFetch.mockResolvedValueOnce(mockGqlResponse({ cart: MOCK_CART }));
 
@@ -1245,12 +1264,12 @@ describe("createCartServerHandlers", () => {
       ]);
     });
 
-    it("strips SFAPI server-timing and forwards Shopify cookies", async () => {
+    it("strips SFAPI server-timing and keeps Shopify cookies off a write without a Shopify session", async () => {
       const headers = new Headers({
         "server-timing": '_y;desc="unique", _s;desc="visit"',
       });
-      headers.append("set-cookie", "_shopify_y=unique; Path=/; Secure");
-      headers.append("set-cookie", "_shopify_s=visit; Path=/; Secure");
+      headers.append("set-cookie", "_shopify_essential=new-session; Path=/; HttpOnly; Secure");
+      headers.append("set-cookie", "_shopify_analytics=new-analytics; Path=/; HttpOnly; Secure");
 
       mockFetch.mockResolvedValueOnce(
         mockGqlResponse({ cartCreate: { cart: MOCK_CART, userErrors: [] } }, headers),
@@ -1265,10 +1284,33 @@ describe("createCartServerHandlers", () => {
 
       assert(result, "expected a response");
       expect(result.headers.get("server-timing")).toBeNull();
-      const cookie = result.headers.get("set-cookie");
-      expect(cookie).toContain("_shopify_y=unique");
-      expect(cookie).toContain("_shopify_s=visit");
-      expect(cookie).toContain("cart=");
+      const cookies = result.headers.getSetCookie();
+      expect(cookies.some((cookie) => cookie.startsWith("cart="))).toBe(true);
+      expect(cookies.filter((cookie) => cookie.startsWith("_shopify_"))).toEqual([]);
+    });
+
+    it("replays Shopify cookies once on a write from a buyer with a Shopify session", async () => {
+      const headers = new Headers();
+      headers.append("set-cookie", "_shopify_analytics=refreshed; Path=/; HttpOnly; Secure");
+
+      mockFetch.mockResolvedValueOnce(
+        mockGqlResponse({ cartCreate: { cart: MOCK_CART, userErrors: [] } }, headers),
+      );
+
+      const result = await handleCartRequest(
+        createJsonPostRequest(
+          { lines: [{ merchandiseId: "gid://shopify/ProductVariant/1", quantity: 1 }] },
+          "_shopify_essential=existing-session",
+        ),
+        defaultConfig,
+      );
+
+      assert(result, "expected a response");
+      const cookies = result.headers.getSetCookie();
+      expect(cookies.filter((cookie) => cookie.startsWith("_shopify_"))).toEqual([
+        "_shopify_analytics=refreshed; Path=/; HttpOnly; Secure",
+      ]);
+      expect(cookies.some((cookie) => cookie.startsWith("cart="))).toBe(true);
     });
 
     it("adds to existing cart when cookie is present", async () => {
@@ -1927,8 +1969,35 @@ describe("createCartServerHandlers", () => {
 
       assert(result, "expected a response");
       expect(result.status).toBe(303);
-      expect(result.headers.get("set-cookie")).toContain("cart=");
-      expect(result.headers.get("set-cookie")).toContain("_shopify_y=unique");
+      const cookies = result.headers.getSetCookie();
+      expect(cookies.some((cookie) => cookie.startsWith("cart="))).toBe(true);
+      expect(cookies.some((cookie) => cookie.startsWith("_shopify_y="))).toBe(false);
+    });
+
+    it("replays Shopify cookies on a FormData add from a buyer with a Shopify session", async () => {
+      mockFetch.mockResolvedValueOnce(
+        mockGqlResponse(
+          { cartCreate: { cart: MOCK_CART, userErrors: [] } },
+          { "set-cookie": "_shopify_analytics=refreshed; Path=/; HttpOnly; Secure" },
+        ),
+      );
+
+      const result = await handleCartRequest(
+        createFormPostRequest(
+          { merchandiseId: "gid://shopify/ProductVariant/42", quantity: "1" },
+          {
+            cookies: "_shopify_essential=existing-session",
+            referer: "https://my-app.com/products/widget",
+          },
+        ),
+        defaultConfig,
+      );
+
+      assert(result, "expected a response");
+      expect(result.status).toBe(303);
+      expect(
+        result.headers.getSetCookie().filter((cookie) => cookie.startsWith("_shopify_")),
+      ).toEqual(["_shopify_analytics=refreshed; Path=/; HttpOnly; Secure"]);
     });
 
     it("FormData intent=add without cart cookie creates cart and sets cookie", async () => {
