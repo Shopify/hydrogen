@@ -639,7 +639,7 @@ function AddToCart({
 
   return (
     <>
-      <form {...formProps({ afterSubmit: openCartDrawer })}>
+      <form {...formProps({ beforeSubmit: openCartDrawer })}>
         <div className="mt-6 mb-10 flex items-center gap-4">
           <QuantitySelector quantity={quantity} setQuantity={setQuantity} />
         </div>
