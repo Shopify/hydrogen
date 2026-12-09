@@ -44,6 +44,11 @@ jobs:
             package: "@shopify/hydrogen-example-nuxt"
             port: 4203
             startCommand: "PORT=4203 pnpm --filter @shopify/hydrogen-example-nuxt start"
+          - name: Astro
+            directory: examples/astro
+            package: "@shopify/hydrogen-example-astro"
+            port: 4205
+            startCommand: "HOST=localhost PORT=4205 pnpm --filter @shopify/hydrogen-example-astro start"
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
@@ -87,7 +92,8 @@ jobs:
         run: pnpm run build:pkgs
 
       - name: Configure ${{ matrix.template.name }}
-        if: matrix.template.directory != 'examples/nuxt'
+        # Nuxt and Astro have no .env.example: with no token, they read mock.shop.
+        if: matrix.template.directory != 'examples/nuxt' && matrix.template.directory != 'examples/astro'
         run: cp ${{ matrix.template.directory }}/.env.example ${{ matrix.template.directory }}/.env
 
       - name: Build ${{ matrix.template.name }}
