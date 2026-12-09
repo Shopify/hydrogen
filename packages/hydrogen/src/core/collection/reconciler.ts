@@ -3,7 +3,12 @@ import type {
   CollectionHistoryStrategy,
   CollectionStore,
 } from "./collection";
-import { collectionSearchEqual, mergeCollectionParams, normalizeCollectionSearch } from "./url";
+import {
+  collectionSearchEqual,
+  hasPaginationCursor,
+  mergeCollectionParams,
+  normalizeCollectionSearch,
+} from "./url";
 
 /**
  * Functions that connect a collection reconciler to your router and your collection store.
@@ -37,10 +42,11 @@ export type CollectionReconciler = {
    * The strategy is `replace` when the new filters and sort match the current URL and the URL has no pagination cursor, such as after a filter is turned on and off before the URL changes, also when the store action set `history: "push"`. Otherwise, the strategy is the `history` option when the store action set it, `replace` when the current URL has search params, and `push` when it has none.
    *
    * The new search string keeps every URL param that the store doesn't manage and drops the `before` and `after` pagination cursors.
+   * When the new filters and sort match the current URL and the last `dataSearch`, such as after a filter is turned on and off before the URL changes, and the URL has no pagination cursor, the method also settles the store.
    */
   handleBrowseChange(options?: CollectionActionOptions): void;
   /**
-   * Clears pending navigation. Call the method when you replace the store.
+   * Clears pending navigation and the last `dataSearch`. Call the method when you replace the store.
    * @param newPrevUrlSearch - Current URL search string, which the next `reconcile()` call compares against.
    */
   reset(newPrevUrlSearch: string): void;
@@ -66,6 +72,8 @@ export function createCollectionReconciler(
   let pendingFilter: string | null = null;
   let pendingUrls = new Set<string>();
   let prevUrlSearch = initialPrevUrlSearch;
+  // The `dataSearch` of the last `reconcile()` call.
+  let lastDataSearch: string | null = null;
 
   return {
     handleBrowseChange(options) {
@@ -73,8 +81,24 @@ export function createCollectionReconciler(
       const urlSearch = callbacks.readUrlSearch();
       const merged = mergeCollectionParams(new URLSearchParams(urlSearch), store.getState());
       const searchString = merged.toString();
-      pendingFilter = searchString;
-      pendingUrls.add(searchString);
+      // A change back to the current URL, such as a filter turned on and off before the URL
+      // changed, gives no new URL or data, so no `reconcile()` call settles the store. The loaded
+      // data already matches, so settle now. The navigation still runs, to cancel the pending one.
+      // The new search string has no pagination cursor, so a URL with a cursor shows another page:
+      // wait for the first page's data instead.
+      if (
+        lastDataSearch !== null &&
+        !hasPaginationCursor(urlSearch) &&
+        collectionSearchEqual(searchString, urlSearch) &&
+        collectionSearchEqual(lastDataSearch, urlSearch)
+      ) {
+        pendingFilter = null;
+        pendingUrls.clear();
+        store.settle();
+      } else {
+        pendingFilter = searchString;
+        pendingUrls.add(searchString);
+      }
       callbacks.emitChange(
         searchString ? `?${searchString}` : "",
         getHistoryStrategy(searchString, urlSearch, options),
@@ -85,6 +109,8 @@ export function createCollectionReconciler(
       pendingFilter = null;
       pendingUrls = new Set();
       prevUrlSearch = newPrevUrlSearch;
+      // The data of the old store doesn't settle the new one.
+      lastDataSearch = null;
     },
 
     // State machine — four states:
@@ -112,6 +138,7 @@ export function createCollectionReconciler(
     // pendingFilter tracks the latest target; pendingUrls tracks every URL
     // dispatched in the chain so intermediates can be distinguished from external navs.
     reconcile(urlSearch: string, dataSearch: string) {
+      lastDataSearch = dataSearch;
       const store = callbacks.getStore();
 
       const pendingSearchEquals = (search: string): boolean =>
@@ -218,12 +245,7 @@ function getHistoryStrategy(
 ): CollectionHistoryStrategy {
   // A navigation back to the URL that the browser already shows, such as after a filter is turned
   // on and off before the URL changes, must not add a duplicate history entry.
-  const urlParams = new URLSearchParams(normalizeCollectionSearch(urlSearch));
-  if (
-    !urlParams.has("before") &&
-    !urlParams.has("after") &&
-    collectionSearchEqual(searchString, urlSearch)
-  ) {
+  if (!hasPaginationCursor(urlSearch) && collectionSearchEqual(searchString, urlSearch)) {
     return "replace";
   }
   // `reset` used as a click handler gets a DOM event as `options`, so check the value.

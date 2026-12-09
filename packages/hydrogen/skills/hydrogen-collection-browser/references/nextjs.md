@@ -56,7 +56,13 @@ export function CollectionBrowser(props: Props) {
     <CollectionProvider
       // dataSearch is the server-committed search string for the loaded products.
       // urlSearch is the live browser URL and can be ahead during transitions.
-      data={{ handle: props.handle, dataSearch: props.dataSearch }}
+      // productsCount is the number of products that the page shows.
+      data={{
+        id: props.id,
+        handle: props.handle,
+        productsCount: props.products.length,
+        dataSearch: props.dataSearch,
+      }}
       urlSearch={urlSearch}
       onChange={(search, strategy) => {
         const href = `${pathname}${search}`;
@@ -109,7 +115,7 @@ For search forms:
 
 ## Links And Clear URLs
 
-Use `next/link` for clear links and active filter chips. If a removal URL is `"?"`, link to the base pathname. For search pages, preserve `q` when removing filters.
+Use `next/link` for clear links and active filter chips. If a removal URL is `"?"`, link to the base pathname. For search pages, preserve `q` when removing filters. On a plain click, run the store action as the chip rule in SKILL.md says (see `ActiveFilterChip` in the React reference).
 
 ## Gotchas
 

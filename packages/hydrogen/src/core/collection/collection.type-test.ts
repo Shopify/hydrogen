@@ -1,6 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest";
 
 import type { CollectionViewCollection, CollectionViewOptions } from "./collection-view";
+import type { CollectionControllerStore } from "./controller";
 import type { AvailableFilter, AvailableFilterValue } from "./state";
 
 type BaseFilterValue = {
@@ -45,5 +46,14 @@ describe("collection view types", () => {
   it("requires the collection ID", () => {
     // @ts-expect-error a query that forgets `id` must fail typechecking.
     expectTypeOf<{ handle: string }>().toMatchTypeOf<CollectionViewCollection>();
+  });
+});
+
+describe("collection controller types", () => {
+  it("hides the store methods that the controller calls", () => {
+    expectTypeOf<CollectionControllerStore>().not.toHaveProperty("settle");
+    expectTypeOf<CollectionControllerStore>().not.toHaveProperty("syncFromParams");
+    expectTypeOf<CollectionControllerStore>().not.toHaveProperty("matchesParams");
+    expectTypeOf<CollectionControllerStore>().not.toHaveProperty("setOnBrowseChange");
   });
 });

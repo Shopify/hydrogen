@@ -87,6 +87,9 @@ export function serializeCollectionParams(
   return params;
 }
 
+/** The filters and sort of a store. */
+type BrowseState = Pick<CollectionState, "filters" | "sortKey" | "reverse">;
+
 /** Returns `true` when the param key is owned by the collection store. */
 function isStoreOwnedParam(key: string): boolean {
   return key === "sort_by" || key.startsWith("filter.");
@@ -111,7 +114,7 @@ export function normalizeCollectionSearch(search: string): string {
  */
 export function mergeCollectionParams(
   existing: URLSearchParams,
-  state: Pick<CollectionState, "filters" | "sortKey" | "reverse">,
+  state: BrowseState,
 ): URLSearchParams {
   const merged = new URLSearchParams(existing);
 
@@ -132,28 +135,23 @@ export function mergeCollectionParams(
 
 /** Returns `true` when two router search strings describe the same collection filters and sort. */
 export function collectionSearchEqual(a: string, b: string): boolean {
-  const parsedA = parseCollectionParams(new URLSearchParams(normalizeCollectionSearch(a)));
-  const parsedB = parseCollectionParams(new URLSearchParams(normalizeCollectionSearch(b)));
-
-  return (
-    parsedA.sortKey === parsedB.sortKey &&
-    parsedA.reverse === parsedB.reverse &&
-    filtersEqual(parsedA.filters, parsedB.filters)
+  return browseStateEqual(
+    parseCollectionParams(new URLSearchParams(normalizeCollectionSearch(a))),
+    parseCollectionParams(new URLSearchParams(normalizeCollectionSearch(b))),
   );
 }
 
 /** Returns `true` when URL params and collection browse state describe the same filters and sort. */
 export function collectionParamsMatchState(
   searchParams: URLSearchParams,
-  state: Pick<CollectionState, "filters" | "sortKey" | "reverse">,
+  state: BrowseState,
 ): boolean {
-  const parsed = parseCollectionParams(searchParams);
+  return browseStateEqual(parseCollectionParams(searchParams), state);
+}
 
-  return (
-    parsed.sortKey === state.sortKey &&
-    parsed.reverse === state.reverse &&
-    filtersEqual(parsed.filters, state.filters)
-  );
+/** Returns `true` when two browse states have the same filters and sort. */
+export function browseStateEqual(a: BrowseState, b: BrowseState): boolean {
+  return a.sortKey === b.sortKey && a.reverse === b.reverse && filtersEqual(a.filters, b.filters);
 }
 
 /**
@@ -414,6 +412,12 @@ function clearPaginationCursors(params: URLSearchParams): void {
   for (const key of PAGINATION_CURSOR_PARAMS) {
     params.delete(key);
   }
+}
+
+/** Returns `true` when the search string has a `before` or `after` pagination cursor. */
+export function hasPaginationCursor(search: string): boolean {
+  const params = new URLSearchParams(normalizeCollectionSearch(search));
+  return PAGINATION_CURSOR_PARAMS.some((key) => params.has(key));
 }
 
 /**
