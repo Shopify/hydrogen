@@ -24,8 +24,9 @@ import { getOptionalPrivateStorefrontToken } from "./env";
 
 export const MOCK_SHOP_DOMAIN = "mock.shop";
 
+// Matches the whole hostname, so a value with a path, query or fragment does not pass as mock.shop.
 export function isMockShopDomain(domain: string): boolean {
-  return domain === MOCK_SHOP_DOMAIN || domain.endsWith(`.${MOCK_SHOP_DOMAIN}`);
+  return /^(?:[a-z0-9-]+\.)*mock\.shop$/i.test(domain);
 }
 
 const SESSION_SECRET_MIN_LENGTH = 32;

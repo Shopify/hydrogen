@@ -1,17 +1,14 @@
-import { getBuyerIp } from "@shared/buyer-ip";
-import { i18n, storefrontConfig } from "@shared/config";
-import { getPrivateStorefrontToken } from "@shared/private-env";
+import { getRuntimeEnv } from "@shared/private-env";
+import { createRequestSessionManager } from "@shared/request-session";
+import { createRequestStorefront } from "@shared/request-storefront";
 import {
   STOREFRONT_CACHE_MAX_ENTRIES,
   createStorefrontCacheAdapter,
 } from "@shared/storefront-cache";
 import {
   createCartServerHandlers,
-  createStorefrontClient,
-  createShopifyRequestContext,
   handleShopifyRedirects,
   handleShopifyRoutes,
-  type ShopifyRequestContextWithBuyerIp,
 } from "@shopify/hydrogen";
 import { defineMiddleware } from "astro:middleware";
 import { LRUCache } from "lru-cache";
@@ -24,15 +21,24 @@ const storefrontCache = createStorefrontCacheAdapter(
   new LRUCache<string, object>({ max: STOREFRONT_CACHE_MAX_ENTRIES }),
 );
 
+// A production build keeps a private `.env` value only in a module that names its key, and
+// `pnpm start` does not load `.env`. So name each key that the storefront mode reads here.
+// A value from the runtime environment still wins.
+const buildEnv: Record<string, string | undefined> = {
+  MOCK_SHOP: import.meta.env.MOCK_SHOP,
+  PRIVATE_STOREFRONT_API_TOKEN: import.meta.env.PRIVATE_STOREFRONT_API_TOKEN,
+  PUBLIC_STORE_DOMAIN: import.meta.env.PUBLIC_STORE_DOMAIN,
+};
+
 export const onRequest = defineMiddleware(async ({ locals, request }, next) => {
-  const buyerIp = getBuyerIp(request.headers);
-  const requestContext = createShopifyRequestContext({
+  const { requestContext, storefrontClient, storefront } = createRequestStorefront({
+    env: { ...buildEnv, ...getRuntimeEnv() },
     request,
-    i18n,
-    buyerIp,
+    cache: storefrontCache,
   });
-  const storefrontClient = createPrivateStorefrontClient(requestContext);
-  const sessionManager = await createCustomerSessionManager(request);
+  const sessionManager = storefront.customerAccountsEnabled
+    ? await createCustomerSessionManager(request)
+    : createRequestSessionManager(request);
 
   const shopifyRoute = handleShopifyRoutes({
     request,
@@ -40,10 +46,13 @@ export const onRequest = defineMiddleware(async ({ locals, request }, next) => {
     sessionManager,
     storefrontClient,
     routeTemplates,
-    handlers: [cartHandlers, customerSessionHandlers],
+    handlers: storefront.customerAccountsEnabled
+      ? [cartHandlers, customerSessionHandlers]
+      : [cartHandlers],
   });
   if (shopifyRoute) return shopifyRoute;
 
+  locals.storefront = storefront;
   locals.shopifyRequestContext = requestContext;
   locals.storefrontClient = storefrontClient;
 
@@ -72,15 +81,3 @@ export const onRequest = defineMiddleware(async ({ locals, request }, next) => {
   }
   return finalResponse;
 });
-
-function createPrivateStorefrontClient(requestContext: ShopifyRequestContextWithBuyerIp) {
-  return createStorefrontClient({
-    type: "private",
-    requestContext,
-    config: {
-      storeDomain: storefrontConfig.storeDomain,
-      privateStorefrontToken: getPrivateStorefrontToken(),
-      cache: storefrontCache,
-    },
-  });
-}
