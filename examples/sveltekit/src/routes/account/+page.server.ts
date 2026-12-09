@@ -1,5 +1,6 @@
-import { getCustomerAccountPageData } from "$lib/customer-account";
 import { redirect } from "@sveltejs/kit";
+
+import { getCustomerAccountPageData } from "#lib/customer-account.ts";
 
 import type { PageServerLoad } from "./$types";
 

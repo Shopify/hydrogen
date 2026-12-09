@@ -1,6 +1,6 @@
 <script lang="ts">
-	import CollectionBrowser from '$lib/components/CollectionBrowser.svelte';
-	import { getAnalytics, AnalyticsEvent } from '$lib/analytics';
+	import CollectionBrowser from '#lib/components/CollectionBrowser.svelte';
+	import { getAnalytics, AnalyticsEvent } from '#lib/analytics.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();

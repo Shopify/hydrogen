@@ -3,7 +3,7 @@
 > Development example for exercising Hydrogen APIs in SvelteKit. This is not a starter template.
 > See [`../README.md`](../README.md) for context.
 
-Port of the canonical `examples/core` design to [SvelteKit 2](https://svelte.dev/docs/kit) with [Svelte 5](https://svelte.dev/docs/svelte) (runes mode).
+Port of the canonical `examples/core` design to [SvelteKit 3](https://svelte.dev/docs/kit) with [Svelte 5](https://svelte.dev/docs/svelte) (runes mode).
 
 ## What this demonstrates
 
