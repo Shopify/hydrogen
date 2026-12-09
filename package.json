@@ -64,13 +64,15 @@
       "tsup@8>esbuild": "^0.28.1",
       "@shopify/cli@3>esbuild": "^0.28.1",
       "@mapbox/node-pre-gyp@2>tar": "^8.0.2",
-      "js-beautify@1>glob": "^14.0.6",
-      "editorconfig@1>minimatch": "^11.0.10",
+      "js-beautify@2>glob": "^14.0.6",
+      "editorconfig@3>minimatch": "^11.0.10",
       "graphql-config@5>minimatch": "^11.0.10",
       "readdir-glob@3>minimatch": "^11.0.10",
       "miniflare@4>undici@>=7 <7.30.2": "7.30.2",
       "miniflare@4>sharp@>=0.35 <0.35.5": "0.35.5",
-      "miniflare@4>ws@>=8 <8.23.1": "8.23.1"
+      "miniflare@4>ws@>=8 <8.23.1": "8.23.1",
+      "@graphql-tools/url-loader>@graphql-tools/wrap": "11.2.4",
+      "@graphql-tools/wrap>@graphql-tools/delegate": "12.3.2"
     },
     "onlyBuiltDependencies": [
       "lefthook"
