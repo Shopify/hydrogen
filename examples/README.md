@@ -4,7 +4,7 @@ These projects are development examples for exercising Hydrogen across framework
 
 ## Example projects
 
-- `astro/` — Astro 6 with `@astrojs/node` SSR and frontmatter data fetching.
+- `astro/` — Astro 7 with `@astrojs/node` SSR and frontmatter data fetching.
 - `nuxt/` — Nuxt 3 using Hydrogen's Vue binding layer.
 - `solid-start/` — SolidStart v1 with `query`, `createAsync`, and signal-driven product state.
 - `sveltekit/` — SvelteKit 2 and Svelte 5 with server `load`.
