@@ -23,9 +23,14 @@ import {
   type MoneyV2,
   type ProductFilter,
 } from "@shopify/hydrogen";
-import { CollectionProvider, useCollection, useCollectionForm } from "@shopify/hydrogen/react";
+import {
+  CollectionProvider,
+  useCollection,
+  useCollectionActions,
+  useCollectionForm,
+} from "@shopify/hydrogen/react";
 import type { ProductFilter as StorefrontApiProductFilter } from "@shopify/hydrogen/storefront-api-types";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type MouseEvent } from "react";
 ```
 
 Use `getSortByValue(...)` for option values so the `sort_by` query param round-trips through `parseCollectionParams()`:
@@ -93,7 +98,7 @@ shop { paymentSettings { currencyCode } }
 
 ## Provider
 
-Wrap the browse UI in `CollectionProvider` and let it own filter/sort intent:
+Wrap the browse UI in `CollectionProvider` and let it own filter/sort intent. With `id` and `productsCount`, it also sends the collection view and update events:
 
 ```tsx
 export default function CollectionRoute({ loaderData }: Route.ComponentProps) {
@@ -102,7 +107,13 @@ export default function CollectionRoute({ loaderData }: Route.ComponentProps) {
 
   return (
     <CollectionProvider
-      data={{ handle: loaderData.collection.handle, dataSearch: loaderData.dataSearch }}
+      data={{
+        id: loaderData.collection.id,
+        handle: loaderData.collection.handle,
+        // The products that the page shows, from the same data as the results.
+        productsCount: loaderData.products.length,
+        dataSearch: loaderData.dataSearch,
+      }}
       urlSearch={searchParams.toString()}
       onChange={(search, strategy) =>
         navigate({ search }, { replace: strategy === "replace", preventScrollReset: true })
@@ -380,18 +391,35 @@ function chipLabel(filter: ProductFilter, availableFilters: AvailableFilter[]): 
   return describeFilter(filter);
 }
 
+// The link still works without JavaScript and for clicks with a modifier key or another button.
+function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
+  return (
+    event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+  );
+}
+
 function ActiveFilterChip({ availableFilters, collectionPath, filter, state }: Props) {
+  const { toggleFilter } = useCollectionActions();
   const currentParams = serializeCollectionParams(state);
   const removal = getFilterRemovalUrl(currentParams, filter);
   const href = removal === "?" ? collectionPath : `${collectionPath}${removal}`;
 
   return (
-    <a href={href}>
+    <a
+      href={href}
+      onClick={(event) => {
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        toggleFilter(filter, { history: "push" });
+      }}
+    >
       {chipLabel(filter, availableFilters)}
     </a>
   );
 }
 ```
+
+On a plain click, the chip runs the store action instead of following the link, so the provider sends the update event. Render clear-all the same way: a link for no-JS and modified clicks, and `reset({ history: "push" })` from `useCollectionActions()` on a plain click.
 
 When passing `browse.filters` into a `gql()` query variable typed from Storefront API introspection, match the app's established pattern. The Hydrogen examples cast the parsed filters to the generated Storefront API `ProductFilter` type at the query variable boundary:
 

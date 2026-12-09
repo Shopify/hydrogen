@@ -218,6 +218,12 @@ export {
 } from "./collection";
 export { getCollectionViewAttributes } from "./collection";
 export type { CollectionViewCollection, CollectionViewOptions } from "./collection";
+export { createCollectionController } from "./collection";
+export type {
+  CollectionController,
+  CollectionControllerStore,
+  CreateCollectionControllerOptions,
+} from "./collection";
 
 export {
   canAddToCart,

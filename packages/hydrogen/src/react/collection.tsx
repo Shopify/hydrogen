@@ -15,23 +15,24 @@ import {
 } from "react";
 
 import {
-  createCollectionStore,
-  createCollectionReconciler,
+  createCollectionController,
   type CollectionActions,
+  type CollectionControllerStore,
   type CollectionData,
   type CollectionHistoryStrategy,
-  type CollectionReconciler,
-  type CollectionStore,
 } from "../core/collection";
 import type { CollectionState } from "../core/collection";
 
-const CollectionContext = createContext<CollectionStore | null>(null);
+// The store and the loader data are separate, so a new `data` object re-renders only the
+// `CollectionView`, not every store consumer.
+const CollectionContext = createContext<CollectionControllerStore | null>(null);
+const CollectionDataContext = createContext<CollectionData | null>(null);
 
 /**
  * Props for `CollectionProvider`.
  */
 export interface CollectionProviderProps {
-  /** The collection handle and the search string that your loader fetched products for. */
+  /** The collection and the search string that your loader fetched products for. */
   data: CollectionData;
   /**
    * Current URL search string from your router, with or without a leading `?`. Defaults to an empty string.
@@ -55,6 +56,12 @@ export interface CollectionProviderProps {
  *
  * The provider sets the status back to `idle` when your loader data matches the URL. When the collection handle changes, such as on navigation to a different collection, the provider reads the filters and sort from the URL again.
  *
+ * With `id` and `productsCount` in `data`, the provider sends Shopify's `shopify:collection:view` event on mount and for each new handle, and the `shopify:collection:update` event for each filter or sort change. The update promise resolves with the `productsCount` of the new data. A `CollectionView` inside the provider sends the view event in place of the provider. Without `ShopifyScripts`, which registers the view element, the provider sends no view event. The view event uses the `data` at mount and at each new handle, so render the provider after your data arrives.
+ *
+ * The events start at the submitted form while it is on the page, and at the document otherwise. See `createCollectionController` for when the promises reject.
+ *
+ * In development, React StrictMode can send the view event twice on a client navigation. Production sends it once.
+ *
  * @param props - The collection data, the URL search string, the change callback, and the content that uses the collection hooks.
  * @returns A provider for the collection hooks.
  * @publicDocs
@@ -68,50 +75,52 @@ export function CollectionProvider({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
-  const urlSearchRef = useRef(urlSearch);
-  urlSearchRef.current = urlSearch;
-
-  const dataRef = useRef(data);
-  dataRef.current = data;
-
-  const { handle: collectionHandle, dataSearch } = data;
-
-  const store = useMemo(
-    () => createCollectionStore({ data, urlSearch }),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- store recreated only when collection handle changes
-    [data.handle],
+  const controller = useMemo(
+    () =>
+      createCollectionController({
+        data,
+        urlSearch,
+        navigate: (search, strategy) => onChangeRef.current?.(search, strategy),
+      }),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `update()` gives the controller new data
+    [],
   );
 
-  const reconcilerRef = useRef<CollectionReconciler | null>(null);
-
   useLayoutEffect(() => {
-    reconcilerRef.current = createCollectionReconciler(
-      {
-        getStore: () => store,
-        readUrlSearch: () => urlSearchRef.current,
-        emitChange: (s, strategy) => onChangeRef.current?.(s, strategy),
-      },
-      urlSearchRef.current,
-    );
-    store.setOnBrowseChange((options) => reconcilerRef.current?.handleBrowseChange(options));
-    return () => {
-      store.setOnBrowseChange(null);
-    };
-  }, [store]);
+    controller.update({ urlSearch, data });
+  });
 
-  useLayoutEffect(() => {
-    reconcilerRef.current?.reconcile(urlSearch, dataRef.current.dataSearch);
-  }, [urlSearch, store, collectionHandle, dataSearch]);
+  // Also runs when an <Activity> hides the provider. The next `update()` starts the events again.
+  useLayoutEffect(() => () => controller.destroy(), [controller]);
 
-  return createElement(CollectionContext.Provider, { value: store }, children);
+  return createElement(
+    CollectionContext.Provider,
+    { value: controller.store },
+    createElement(CollectionDataContext.Provider, { value: data }, children),
+  );
 }
 
-function useRequiredStore(hookName: string): CollectionStore {
+function useRequiredStore(hookName: string): CollectionControllerStore {
   const store = useContext(CollectionContext);
   if (!store) {
     throw new Error(`${hookName} must be used inside a <CollectionProvider>.`);
   }
   return store;
+}
+
+/**
+ * Returns the store and the loader data of the nearest `CollectionProvider`, or `null` outside a
+ * provider. Only `CollectionView` reads the data.
+ *
+ * @internal
+ */
+export function useOptionalCollection(): {
+  store: CollectionControllerStore;
+  data: CollectionData;
+} | null {
+  const store = useContext(CollectionContext);
+  const data = useContext(CollectionDataContext);
+  return store && data ? { store, data } : null;
 }
 
 /**

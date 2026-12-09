@@ -9864,7 +9864,7 @@
         "name": "CollectionStore",
         "value": "CollectionStore"
       },
-      "value": "export function createCollectionStore(options: CreateCollectionStoreOptions): CollectionStore {\n  const initialState = buildInitialState(options);\n\n  const context: CollectionStoreContext = {\n    observable: createObservable<CollectionState>(initialState),\n    handle: options.data.handle,\n    onBrowseChange: options.onBrowseChange ?? null,\n  };\n\n  return {\n    getState: () => context.observable.state,\n    subscribe: (listener) => context.observable.subscribe(listener),\n    setFilters: (filters) => applyBrowseChange(context, { filters: normalizeFilters(filters) }),\n    toggleFilter: (filter, actionOptions) => toggleFilter(context, filter, actionOptions),\n    setSortKey: (sortKey, reverse) =>\n      applyBrowseChange(context, { sortKey, reverse: reverse ?? false }),\n    reset: (actionOptions?: CollectionActionOptions) => resetStore(context, actionOptions),\n    matchesParams: (searchParams) => matchesParams(context, searchParams),\n    syncFromParams: (searchParams) => syncFromParams(context, searchParams),\n    settle: () => settleStore(context),\n    serializeToParams: () => serializeCollectionParams(context.observable.state),\n    getFilterRemovalUrl: (filter) =>\n      getFilterRemovalUrl(serializeCollectionParams(context.observable.state), filter),\n    handleFormSubmit: (event) => handleFormSubmit(context, event),\n    setOnBrowseChange: (callback) => {\n      context.onBrowseChange = callback;\n    },\n    toggleFilterInput: (input) => toggleFilterInput(context, input),\n    setSortByValue: (sortByValue) => setSortByValue(context, sortByValue),\n  };\n}",
+      "value": "export function createCollectionStore(options: CreateCollectionStoreOptions): CollectionStore {\n  return createStoreFromContext(createContext(options));\n}",
       "examples": [
         {
           "title": "Example",
@@ -9918,8 +9918,8 @@
       "filePath": "src/core/collection/collection.ts",
       "syntaxKind": "TypeAliasDeclaration",
       "name": "CollectionData",
-      "value": "{\n  /**\n   * Collection handle, such as `shoes`.\n   *\n   * On search pages, pass a handle such as `search:${term}` to keep separate filter and sort state for each search term. When the handle changes, the collection provider reads the filters and sort from the URL again.\n   */\n  handle: string;\n  /**\n   * Search string that your loader used for the Storefront API query, with or without a leading `?`.\n   *\n   * Pass the exact string. The status stays `loading` until this string and the URL search hold the same filters, sort key, and sort direction.\n   */\n  dataSearch: string;\n}",
-      "description": "The collection handle and the search string that your loader fetched products for.",
+      "value": "{\n  /**\n   * Collection handle, such as `shoes`.\n   *\n   * On search pages, pass a handle such as `search:${term}` to keep separate filter and sort state for each search term. When the handle changes, the collection provider reads the filters and sort from the URL again.\n   */\n  handle: string;\n  /**\n   * Search string that your loader used for the Storefront API query, with or without a leading `?`.\n   *\n   * Pass the exact string. The status stays `loading` until this string and the URL search hold the same filters, sort key, and sort direction.\n   */\n  dataSearch: string;\n  /**\n   * Collection ID, or `null` for a page without a collection record, such as an all-products page.\n   * Pass it with `productsCount` to send the `shopify:collection:view` and `shopify:collection:update` events.\n   */\n  id?: string | null;\n  /**\n   * Number of products that the page shows, from the same data as the results. The Storefront API has no product total for a collection.\n   */\n  productsCount?: number;\n}",
+      "description": "The collection and the search string that your loader fetched products for.",
       "members": [
         {
           "filePath": "src/core/collection/collection.ts",
@@ -9934,6 +9934,22 @@
           "name": "handle",
           "value": "string",
           "description": "Collection handle, such as `shoes`.\n\nOn search pages, pass a handle such as `search:${term}` to keep separate filter and sort state for each search term. When the handle changes, the collection provider reads the filters and sort from the URL again."
+        },
+        {
+          "filePath": "src/core/collection/collection.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "id",
+          "value": "string | null",
+          "description": "Collection ID, or `null` for a page without a collection record, such as an all-products page. Pass it with `productsCount` to send the `shopify:collection:view` and `shopify:collection:update` events.",
+          "isOptional": true
+        },
+        {
+          "filePath": "src/core/collection/collection.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "productsCount",
+          "value": "number",
+          "description": "Number of products that the page shows, from the same data as the results. The Storefront API has no product total for a collection.",
+          "isOptional": true
         }
       ]
     }
@@ -10110,7 +10126,7 @@
         "name": "CollectionReconciler",
         "value": "CollectionReconciler"
       },
-      "value": "export function createCollectionReconciler(\n  callbacks: ReconcilerCallbacks,\n  initialPrevUrlSearch = \"\",\n): CollectionReconciler {\n  let pendingFilter: string | null = null;\n  let pendingUrls = new Set<string>();\n  let prevUrlSearch = initialPrevUrlSearch;\n\n  return {\n    handleBrowseChange(options) {\n      const store = callbacks.getStore();\n      const urlSearch = callbacks.readUrlSearch();\n      const merged = mergeCollectionParams(new URLSearchParams(urlSearch), store.getState());\n      const searchString = merged.toString();\n      pendingFilter = searchString;\n      pendingUrls.add(searchString);\n      callbacks.emitChange(\n        searchString ? `?${searchString}` : \"\",\n        getHistoryStrategy(searchString, urlSearch, options),\n      );\n    },\n\n    reset(newPrevUrlSearch: string) {\n      pendingFilter = null;\n      pendingUrls = new Set();\n      prevUrlSearch = newPrevUrlSearch;\n    },\n\n    // State machine — four states:\n    //\n    //   ┌─────────────────────────────────────────────────────────────────────┐\n    //   │ State A: No pending navigation (pendingFilter === null)            │\n    //   │  • URL matches store → try settle if server data caught up         │\n    //   │  • URL differs from store → syncFromParams, then try settle        │\n    //   ├─────────────────────────────────────────────────────────────────────┤\n    //   │ State B: Pending — URL matches target (pendingTargetMatchesUrl)    │\n    //   │  • Server data matches URL → settle, clear pending state           │\n    //   │  • Server data stale (intermediate) → re-dispatch to target        │\n    //   │  • Server data not yet arrived → wait (keep pending set)           │\n    //   ├─────────────────────────────────────────────────────────────────────┤\n    //   │ State C: Pending — URL is intermediate (in pendingUrls)            │\n    //   │  • Ignore URL change; if router settled here with server data      │\n    //   │    confirming the intermediate, re-dispatch to the real target     │\n    //   ├─────────────────────────────────────────────────────────────────────┤\n    //   │ State D: Pending — URL is unknown (not in pendingUrls)             │\n    //   │  • External navigation (back/forward, <Link>)                     │\n    //   │  • Abandon pending state, fall through to State A                  │\n    //   └─────────────────────────────────────────────────────────────────────┘\n    //\n    // Rapid toggles (A on → B on → A off) produce multiple in-flight navigations.\n    // pendingFilter tracks the latest target; pendingUrls tracks every URL\n    // dispatched in the chain so intermediates can be distinguished from external navs.\n    reconcile(urlSearch: string, dataSearch: string) {\n      const store = callbacks.getStore();\n\n      const pendingSearchEquals = (search: string): boolean =>\n        [...pendingUrls].some((pending) => collectionSearchEqual(pending, search));\n\n      const pendingTargetMatchesUrl =\n        pendingFilter != null && collectionSearchEqual(pendingFilter, urlSearch);\n\n      const trySettleFromServer = (): boolean => {\n        if (store.getState().status !== \"loading\") return false;\n        if (!collectionSearchEqual(dataSearch, urlSearch)) return false;\n\n        const incomingParams = new URLSearchParams(urlSearch);\n        if (!store.matchesParams(incomingParams)) {\n          store.syncFromParams(incomingParams);\n        }\n\n        store.settle();\n        return true;\n      };\n\n      const clearPendingIfSettled = (): boolean => {\n        if (!trySettleFromServer()) return false;\n        pendingFilter = null;\n        pendingUrls.clear();\n        return true;\n      };\n\n      if (clearPendingIfSettled()) return;\n\n      const normalizedUrlSearch = normalizeCollectionSearch(urlSearch);\n      const normalizedPrevUrlSearch = normalizeCollectionSearch(prevUrlSearch);\n      const urlSearchChanged = normalizedUrlSearch !== normalizedPrevUrlSearch;\n      prevUrlSearch = urlSearch;\n\n      const reDispatchToPendingTarget = () => {\n        if (pendingFilter == null) return;\n        callbacks.emitChange(pendingFilter ? `?${pendingFilter}` : \"\", \"replace\");\n      };\n\n      const routerSettledOnIntermediateWithStaleTarget =\n        pendingFilter != null &&\n        pendingSearchEquals(urlSearch) &&\n        !pendingTargetMatchesUrl &&\n        collectionSearchEqual(dataSearch, urlSearch);\n\n      const serverConfirmedIntermediateWhileTargeting =\n        pendingFilter != null &&\n        pendingSearchEquals(dataSearch) &&\n        !collectionSearchEqual(dataSearch, pendingFilter) &&\n        !collectionSearchEqual(dataSearch, urlSearch);\n\n      if (pendingTargetMatchesUrl) {\n        if (trySettleFromServer()) {\n          pendingFilter = null;\n          pendingUrls.clear();\n        } else if (\n          store.getState().status === \"loading\" &&\n          serverConfirmedIntermediateWhileTargeting\n        ) {\n          reDispatchToPendingTarget();\n        }\n        return;\n      }\n\n      if (pendingFilter != null) {\n        if (!urlSearchChanged) {\n          if (clearPendingIfSettled()) return;\n          if (routerSettledOnIntermediateWithStaleTarget) {\n            reDispatchToPendingTarget();\n          }\n          return;\n        }\n\n        if (pendingSearchEquals(urlSearch)) {\n          if (clearPendingIfSettled()) return;\n          if (routerSettledOnIntermediateWithStaleTarget) {\n            reDispatchToPendingTarget();\n          }\n          return;\n        }\n\n        pendingFilter = null;\n        pendingUrls.clear();\n      }\n\n      const incomingParams = new URLSearchParams(urlSearch);\n\n      if (store.matchesParams(incomingParams)) {\n        trySettleFromServer();\n        return;\n      }\n\n      store.syncFromParams(incomingParams);\n      trySettleFromServer();\n    },\n  };\n}"
+      "value": "export function createCollectionReconciler(\n  callbacks: ReconcilerCallbacks,\n  initialPrevUrlSearch = \"\",\n): CollectionReconciler {\n  let pendingFilter: string | null = null;\n  let pendingUrls = new Set<string>();\n  let prevUrlSearch = initialPrevUrlSearch;\n  // The `dataSearch` of the last `reconcile()` call.\n  let lastDataSearch: string | null = null;\n\n  return {\n    handleBrowseChange(options) {\n      const store = callbacks.getStore();\n      const urlSearch = callbacks.readUrlSearch();\n      const merged = mergeCollectionParams(new URLSearchParams(urlSearch), store.getState());\n      const searchString = merged.toString();\n      // A change back to the current URL, such as a filter turned on and off before the URL\n      // changed, gives no new URL or data, so no `reconcile()` call settles the store. The loaded\n      // data already matches, so settle now. The navigation still runs, to cancel the pending one.\n      // The new search string has no pagination cursor, so a URL with a cursor shows another page:\n      // wait for the first page's data instead.\n      if (\n        lastDataSearch !== null &&\n        !hasPaginationCursor(urlSearch) &&\n        collectionSearchEqual(searchString, urlSearch) &&\n        collectionSearchEqual(lastDataSearch, urlSearch)\n      ) {\n        pendingFilter = null;\n        pendingUrls.clear();\n        store.settle();\n      } else {\n        pendingFilter = searchString;\n        pendingUrls.add(searchString);\n      }\n      callbacks.emitChange(\n        searchString ? `?${searchString}` : \"\",\n        getHistoryStrategy(searchString, urlSearch, options),\n      );\n    },\n\n    reset(newPrevUrlSearch: string) {\n      pendingFilter = null;\n      pendingUrls = new Set();\n      prevUrlSearch = newPrevUrlSearch;\n      // The data of the old store doesn't settle the new one.\n      lastDataSearch = null;\n    },\n\n    // State machine — four states:\n    //\n    //   ┌─────────────────────────────────────────────────────────────────────┐\n    //   │ State A: No pending navigation (pendingFilter === null)            │\n    //   │  • URL matches store → try settle if server data caught up         │\n    //   │  • URL differs from store → syncFromParams, then try settle        │\n    //   ├─────────────────────────────────────────────────────────────────────┤\n    //   │ State B: Pending — URL matches target (pendingTargetMatchesUrl)    │\n    //   │  • Server data matches URL → settle, clear pending state           │\n    //   │  • Server data stale (intermediate) → re-dispatch to target        │\n    //   │  • Server data not yet arrived → wait (keep pending set)           │\n    //   ├─────────────────────────────────────────────────────────────────────┤\n    //   │ State C: Pending — URL is intermediate (in pendingUrls)            │\n    //   │  • Ignore URL change; if router settled here with server data      │\n    //   │    confirming the intermediate, re-dispatch to the real target     │\n    //   ├─────────────────────────────────────────────────────────────────────┤\n    //   │ State D: Pending — URL is unknown (not in pendingUrls)             │\n    //   │  • External navigation (back/forward, <Link>)                     │\n    //   │  • Abandon pending state, fall through to State A                  │\n    //   └─────────────────────────────────────────────────────────────────────┘\n    //\n    // Rapid toggles (A on → B on → A off) produce multiple in-flight navigations.\n    // pendingFilter tracks the latest target; pendingUrls tracks every URL\n    // dispatched in the chain so intermediates can be distinguished from external navs.\n    reconcile(urlSearch: string, dataSearch: string) {\n      lastDataSearch = dataSearch;\n      const store = callbacks.getStore();\n\n      const pendingSearchEquals = (search: string): boolean =>\n        [...pendingUrls].some((pending) => collectionSearchEqual(pending, search));\n\n      const pendingTargetMatchesUrl =\n        pendingFilter != null && collectionSearchEqual(pendingFilter, urlSearch);\n\n      const trySettleFromServer = (): boolean => {\n        if (store.getState().status !== \"loading\") return false;\n        if (!collectionSearchEqual(dataSearch, urlSearch)) return false;\n\n        const incomingParams = new URLSearchParams(urlSearch);\n        if (!store.matchesParams(incomingParams)) {\n          store.syncFromParams(incomingParams);\n        }\n\n        store.settle();\n        return true;\n      };\n\n      const clearPendingIfSettled = (): boolean => {\n        if (!trySettleFromServer()) return false;\n        pendingFilter = null;\n        pendingUrls.clear();\n        return true;\n      };\n\n      if (clearPendingIfSettled()) return;\n\n      const normalizedUrlSearch = normalizeCollectionSearch(urlSearch);\n      const normalizedPrevUrlSearch = normalizeCollectionSearch(prevUrlSearch);\n      const urlSearchChanged = normalizedUrlSearch !== normalizedPrevUrlSearch;\n      prevUrlSearch = urlSearch;\n\n      const reDispatchToPendingTarget = () => {\n        if (pendingFilter == null) return;\n        callbacks.emitChange(pendingFilter ? `?${pendingFilter}` : \"\", \"replace\");\n      };\n\n      const routerSettledOnIntermediateWithStaleTarget =\n        pendingFilter != null &&\n        pendingSearchEquals(urlSearch) &&\n        !pendingTargetMatchesUrl &&\n        collectionSearchEqual(dataSearch, urlSearch);\n\n      const serverConfirmedIntermediateWhileTargeting =\n        pendingFilter != null &&\n        pendingSearchEquals(dataSearch) &&\n        !collectionSearchEqual(dataSearch, pendingFilter) &&\n        !collectionSearchEqual(dataSearch, urlSearch);\n\n      if (pendingTargetMatchesUrl) {\n        if (trySettleFromServer()) {\n          pendingFilter = null;\n          pendingUrls.clear();\n        } else if (\n          store.getState().status === \"loading\" &&\n          serverConfirmedIntermediateWhileTargeting\n        ) {\n          reDispatchToPendingTarget();\n        }\n        return;\n      }\n\n      if (pendingFilter != null) {\n        if (!urlSearchChanged) {\n          if (clearPendingIfSettled()) return;\n          if (routerSettledOnIntermediateWithStaleTarget) {\n            reDispatchToPendingTarget();\n          }\n          return;\n        }\n\n        if (pendingSearchEquals(urlSearch)) {\n          if (clearPendingIfSettled()) return;\n          if (routerSettledOnIntermediateWithStaleTarget) {\n            reDispatchToPendingTarget();\n          }\n          return;\n        }\n\n        pendingFilter = null;\n        pendingUrls.clear();\n      }\n\n      const incomingParams = new URLSearchParams(urlSearch);\n\n      if (store.matchesParams(incomingParams)) {\n        trySettleFromServer();\n        return;\n      }\n\n      store.syncFromParams(incomingParams);\n      trySettleFromServer();\n    },\n  };\n}"
     }
   },
   "ReconcilerCallbacks": {
@@ -10150,7 +10166,7 @@
       "filePath": "src/core/collection/reconciler.ts",
       "syntaxKind": "TypeAliasDeclaration",
       "name": "CollectionReconciler",
-      "value": "{\n  /**\n   * Brings the store in line with the URL. Call the method each time the URL search or the `dataSearch` string changes.\n   *\n   * The method settles the store when your loader data matches the URL. During rapid filter changes, the method skips intermediate URLs. A URL that the reconciler didn't request counts as external navigation, such as back or forward.\n   */\n  reconcile(urlSearch: string, dataSearch: string): void;\n  /**\n   * Builds the next search string from the store's filters and sort, and passes the string and a history strategy to `emitChange`. Register the method as the store's browse change callback, and pass it the options that the store gives to the callback.\n   *\n   * The strategy is `replace` when the new filters and sort match the current URL and the URL has no pagination cursor, such as after a filter is turned on and off before the URL changes, also when the store action set `history: \"push\"`. Otherwise, the strategy is the `history` option when the store action set it, `replace` when the current URL has search params, and `push` when it has none.\n   *\n   * The new search string keeps every URL param that the store doesn't manage and drops the `before` and `after` pagination cursors.\n   */\n  handleBrowseChange(options?: CollectionActionOptions): void;\n  /**\n   * Clears pending navigation. Call the method when you replace the store.\n   * @param newPrevUrlSearch - Current URL search string, which the next `reconcile()` call compares against.\n   */\n  reset(newPrevUrlSearch: string): void;\n}",
+      "value": "{\n  /**\n   * Brings the store in line with the URL. Call the method each time the URL search or the `dataSearch` string changes.\n   *\n   * The method settles the store when your loader data matches the URL. During rapid filter changes, the method skips intermediate URLs. A URL that the reconciler didn't request counts as external navigation, such as back or forward.\n   */\n  reconcile(urlSearch: string, dataSearch: string): void;\n  /**\n   * Builds the next search string from the store's filters and sort, and passes the string and a history strategy to `emitChange`. Register the method as the store's browse change callback, and pass it the options that the store gives to the callback.\n   *\n   * The strategy is `replace` when the new filters and sort match the current URL and the URL has no pagination cursor, such as after a filter is turned on and off before the URL changes, also when the store action set `history: \"push\"`. Otherwise, the strategy is the `history` option when the store action set it, `replace` when the current URL has search params, and `push` when it has none.\n   *\n   * The new search string keeps every URL param that the store doesn't manage and drops the `before` and `after` pagination cursors.\n   * When the new filters and sort match the current URL and the last `dataSearch`, such as after a filter is turned on and off before the URL changes, and the URL has no pagination cursor, the method also settles the store.\n   */\n  handleBrowseChange(options?: CollectionActionOptions): void;\n  /**\n   * Clears pending navigation and the last `dataSearch`. Call the method when you replace the store.\n   * @param newPrevUrlSearch - Current URL search string, which the next `reconcile()` call compares against.\n   */\n  reset(newPrevUrlSearch: string): void;\n}",
       "description": "Keeps the URL, your loader data, and a collection store in sync while the customer changes filters and sort.",
       "members": [
         {
@@ -10158,7 +10174,7 @@
           "syntaxKind": "MethodSignature",
           "name": "handleBrowseChange",
           "value": "(options?: CollectionActionOptions) => void",
-          "description": "Builds the next search string from the store's filters and sort, and passes the string and a history strategy to `emitChange`. Register the method as the store's browse change callback, and pass it the options that the store gives to the callback.\n\nThe strategy is `replace` when the new filters and sort match the current URL and the URL has no pagination cursor, such as after a filter is turned on and off before the URL changes, also when the store action set `history: \"push\"`. Otherwise, the strategy is the `history` option when the store action set it, `replace` when the current URL has search params, and `push` when it has none.\n\nThe new search string keeps every URL param that the store doesn't manage and drops the `before` and `after` pagination cursors."
+          "description": "Builds the next search string from the store's filters and sort, and passes the string and a history strategy to `emitChange`. Register the method as the store's browse change callback, and pass it the options that the store gives to the callback.\n\nThe strategy is `replace` when the new filters and sort match the current URL and the URL has no pagination cursor, such as after a filter is turned on and off before the URL changes, also when the store action set `history: \"push\"`. Otherwise, the strategy is the `history` option when the store action set it, `replace` when the current URL has search params, and `push` when it has none.\n\nThe new search string keeps every URL param that the store doesn't manage and drops the `before` and `after` pagination cursors. When the new filters and sort match the current URL and the last `dataSearch`, such as after a filter is turned on and off before the URL changes, and the URL has no pagination cursor, the method also settles the store."
         },
         {
           "filePath": "src/core/collection/reconciler.ts",
@@ -10172,7 +10188,7 @@
           "syntaxKind": "MethodSignature",
           "name": "reset",
           "value": "(newPrevUrlSearch: string) => void",
-          "description": "Clears pending navigation. Call the method when you replace the store."
+          "description": "Clears pending navigation and the last `dataSearch`. Call the method when you replace the store."
         }
       ]
     }
@@ -10254,6 +10270,191 @@
         }
       ],
       "value": "export interface CollectionViewCollection {\n  /** Collection ID, or `null` for a page without a collection record, such as an all-products page. */\n  id: string | null;\n  /** Collection handle. The bindings send the event again when it changes. */\n  handle: string;\n}"
+    }
+  },
+  "CreateCollectionControllerGeneratedType": {
+    "src/core/collection/controller.ts": {
+      "filePath": "src/core/collection/controller.ts",
+      "name": "CreateCollectionControllerGeneratedType",
+      "description": "Creates the collection store of a collection page, and keeps it in sync with the URL and your loader data. Use it on a framework without a Hydrogen binding. In React and Vue, `CollectionProvider` uses it for you.\n\nThe controller sends Shopify's Standard Events from the document, or from the submitted form while the form is on the page:\n- On a collection page with `id` and `productsCount` in `data`: `shopify:collection:view` on the   first `update()` and for each new handle, and `shopify:collection:update` for each filter or\n  sort change of the customer. The update promise resolves with the `productsCount` of the new\n  data. Without `initializeShopifyScripts`, which registers the view element, the controller\n  sends no view event.\n\nA change from the URL, such as on back or forward navigation, sends no event and rejects the pending promises with an `AbortError`. A promise rejects with a `TimeoutError` after 30 seconds.",
+      "isPublicDocs": true,
+      "params": [
+        {
+          "name": "input1",
+          "description": "The loader data, the current URL search string, and the navigate function.",
+          "value": "CreateCollectionControllerOptions",
+          "filePath": "src/core/collection/controller.ts"
+        }
+      ],
+      "returns": {
+        "filePath": "src/core/collection/controller.ts",
+        "description": "The controller with the store, `update()`, and `destroy()`.",
+        "name": "CollectionController",
+        "value": "CollectionController"
+      },
+      "value": "export function createCollectionController({\n  data,\n  urlSearch,\n  navigate,\n}: CreateCollectionControllerOptions): CollectionController {\n  // A copy, so a caller that changes its data object in place, such as a Vue reactive object,\n  // doesn't also change the data that `update()` compares with.\n  let current = { ...data };\n  let currentUrlSearch = urlSearch;\n  let connected = false;\n  // Changes on each start and stop, so a view event that waits for the module checks it.\n  let generation = 0;\n  const suppression = { count: 0 };\n  let warnedPartialData = false;\n  // The filters and sort of the last change.\n  let lastChange: BrowseState;\n  const updates = createUpdateEvents(collectionUpdateSpec);\n\n  const { store, reinit } = createControlledStore(data, urlSearch, (state, source, form) =>\n    guard(() => {\n      if (source === \"settle\") return settle();\n      if (browseStateEqual(state, lastChange)) return;\n      lastChange = state;\n      const payload = connected && source === \"action\" && createPayload(state);\n      if (!payload) return updates.abort();\n      updates.send(payload, () => (form?.isConnected ? form : document));\n    }),\n  );\n  lastChange = store.getState();\n  viewSuppressions.set(store, suppression);\n\n  const reconciler = createCollectionReconciler(\n    { getStore: () => store, readUrlSearch: () => currentUrlSearch, emitChange: navigate },\n    urlSearch,\n  );\n  store.setOnBrowseChange(reconciler.handleBrowseChange);\n\n  const createPayload = (state: BrowseState) => {\n    const { id, handle, productsCount } = current;\n    if (id === undefined || productsCount === undefined) return undefined;\n    return createCollectionUpdatePayload({ id, handle, productsCount }, state);\n  };\n\n  const settle = () => {\n    const count = current.productsCount;\n    // The store is idle after this settle, so no later data resolves the pending updates.\n    if (count === undefined) return updates.abort();\n    updates.resolve({ productsCount: count });\n  };\n\n  const sendView = () => {\n    if (typeof customElements === \"undefined\") return;\n    const { id, handle, productsCount } = current;\n    if (id === undefined || productsCount === undefined) return;\n    const viewGeneration = generation;\n    // Waits like a view element: `ShopifyScripts` defines the element after `DOMContentLoaded` and\n    // after it starts the page view events. Without `ShopifyScripts`, no view event is sent.\n    Promise.all([loadStandardEvents(), customElements.whenDefined(VIEW_EVENT_TAG_NAME)]).then(\n      ([{ CollectionViewEvent }]) =>\n        guard(() => {\n          if (viewGeneration !== generation || suppression.count > 0) return;\n          document.dispatchEvent(\n            new CollectionViewEvent({ collection: { id, handle, productsCount } }),\n          );\n        }),\n      () => {},\n    );\n  };\n\n  const warnOnPartialData = (next: CollectionData) => {\n    if (warnedPartialData) return;\n    if ((next.id === undefined) === (next.productsCount === undefined)) return;\n    warnedPartialData = true;\n    log.warn(\n      \"The collection data has only one of `id` and `productsCount`, so no collection events are sent. Pass both to send `shopify:collection:view` and `shopify:collection:update`, or neither.\",\n    );\n  };\n\n  const start = () => {\n    connected = true;\n    generation++;\n    sendView();\n  };\n\n  return {\n    store,\n    update(input) {\n      if (__DEV__) warnOnPartialData(input.data);\n      const previous = current;\n      const previousUrlSearch = currentUrlSearch;\n      current = { ...input.data };\n      currentUrlSearch = input.urlSearch;\n      const newCollection = input.data.handle !== previous.handle;\n      if (newCollection) {\n        updates.abort();\n        reinit(input.data.handle, input.urlSearch);\n        lastChange = store.getState();\n        reconciler.reset(input.urlSearch);\n        generation++;\n        if (connected) sendView();\n      }\n      const starting = !connected;\n      if (starting) start();\n      if (\n        starting ||\n        newCollection ||\n        input.urlSearch !== previousUrlSearch ||\n        input.data.dataSearch !== previous.dataSearch\n      ) {\n        reconciler.reconcile(input.urlSearch, input.data.dataSearch);\n      }\n    },\n    destroy() {\n      if (!connected) return;\n      connected = false;\n      generation++;\n      updates.stop();\n    },\n  };\n}",
+      "examples": [
+        {
+          "title": "Example",
+          "description": "",
+          "tabs": [
+            {
+              "code": "const controller = createCollectionController({\n  data: { id: collection.id, handle, productsCount: products.length, dataSearch },\n  urlSearch: location.search,\n  navigate: (search, strategy) => router.go(search, { replace: strategy === \"replace\" }),\n});\ncontroller.update({ urlSearch: location.search, data });\n// On each route change, outside a tracked scope: controller.update({ urlSearch, data });\n// When the page unmounts or is hidden, not in the cleanup of the update effect:\ncontroller.destroy();",
+              "title": "Example"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "CreateCollectionControllerOptions": {
+    "src/core/collection/controller.ts": {
+      "filePath": "src/core/collection/controller.ts",
+      "name": "CreateCollectionControllerOptions",
+      "description": "Options for `createCollectionController`.",
+      "members": [
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "data",
+          "value": "CollectionData",
+          "description": "The collection that your loader fetched."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "navigate",
+          "value": "(searchString: string, strategy: CollectionHistoryStrategy) => void",
+          "description": "Navigates your router to the search string after the customer changes the filters or the sort. The string starts with `?`, or is empty when no params remain. Push a new history entry for `push`, and replace the current entry for `replace`."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "urlSearch",
+          "value": "string",
+          "description": "Current URL search string from your router, with or without a leading `?`."
+        }
+      ],
+      "value": "export interface CreateCollectionControllerOptions {\n  /** The collection that your loader fetched. */\n  data: CollectionData;\n  /** Current URL search string from your router, with or without a leading `?`. */\n  urlSearch: string;\n  /**\n   * Navigates your router to the search string after the customer changes the filters or the\n   * sort. The string starts with `?`, or is empty when no params remain. Push a new history entry\n   * for `push`, and replace the current entry for `replace`.\n   */\n  navigate: (searchString: string, strategy: CollectionHistoryStrategy) => void;\n}"
+    }
+  },
+  "CollectionController": {
+    "src/core/collection/controller.ts": {
+      "filePath": "src/core/collection/controller.ts",
+      "name": "CollectionController",
+      "description": "The collection store of a page, kept in sync with the URL and your loader data.",
+      "members": [
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "destroy",
+          "value": "() => void",
+          "description": "Stops the events and rejects the pending update promises with an `AbortError`.\n\nCall it when the page unmounts or is hidden. Don't call it in the cleanup of the effect that calls `update()`: each rerun would reject the pending promises, and the next `update()` sends `shopify:collection:view` again."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "store",
+          "value": "CollectionControllerStore",
+          "description": "The store of the page. It stays the same for the life of the controller."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "update",
+          "value": "(input: { urlSearch: string; data: CollectionData; }) => void",
+          "description": "Gives the controller the current URL search and loader data. Call it on the client after the controller is created, such as on mount, and each time the URL or the data changes. Without it, the controller sends no events and doesn't sync the store with the URL. Give the new data and its count together.\n\nThe first call starts the events, and a call after `destroy()` starts them again.\n\nThe view event uses the data of the first call and of the first call for each new handle. If that data has no `id` and `productsCount`, no view is sent for the handle, so call it after your data arrives.\n\nIt can call `navigate` before it returns. With signals, call it outside a tracked scope, such as in Svelte `untrack` or Solid `on`."
+        }
+      ],
+      "value": "export interface CollectionController {\n  /** The store of the page. It stays the same for the life of the controller. */\n  store: CollectionControllerStore;\n  /**\n   * Gives the controller the current URL search and loader data. Call it on the client after the\n   * controller is created, such as on mount, and each time the URL or the data changes. Without\n   * it, the controller sends no events and doesn't sync the store with the URL. Give the new data\n   * and its count together.\n   *\n   * The first call starts the events, and a call after `destroy()` starts them again.\n   *\n   * The view event uses the data of the first call and of the first call for each new handle. If\n   * that data has no `id` and `productsCount`, no view is sent for the handle, so call it after\n   * your data arrives.\n   *\n   * It can call `navigate` before it returns. With signals, call it outside a tracked scope, such\n   * as in Svelte `untrack` or Solid `on`.\n   */\n  update(input: { urlSearch: string; data: CollectionData }): void;\n  /**\n   * Stops the events and rejects the pending update promises with an `AbortError`.\n   *\n   * Call it when the page unmounts or is hidden. Don't call it in the cleanup of the effect that\n   * calls `update()`: each rerun would reject the pending promises, and the next `update()` sends\n   * `shopify:collection:view` again.\n   */\n  destroy(): void;\n}"
+    }
+  },
+  "CollectionControllerStore": {
+    "src/core/collection/controller.ts": {
+      "filePath": "src/core/collection/controller.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "CollectionControllerStore",
+      "value": "Omit<\n  CollectionStore,\n  \"setOnBrowseChange\" | \"syncFromParams\" | \"settle\" | \"matchesParams\"\n>",
+      "description": "The store of a controller. The controller syncs it with the URL and your loader data, so it has no methods that do the same.",
+      "members": [
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "getFilterRemovalUrl",
+          "value": "(filter: ProductFilter) => string",
+          "description": "Returns a query string with the store's filters and sort, minus the given filter. Use the query string in remove-filter links and buttons.\n\nThe string starts with `?` and leaves out URL params that the store doesn't manage."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "getState",
+          "value": "() => CollectionState",
+          "description": "Returns the current filter and sort state."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "handleFormSubmit",
+          "value": "(event: SubmitEvent) => void",
+          "description": "Applies a submitted filter form to the store. The form's filter fields replace the active filters. The sort changes only when the form includes a `sort_by` field.\n\nCall `event.preventDefault()` first, or the browser submits the form and leaves the page. The method throws a `TypeError` when the event target isn't a form element."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "reset",
+          "value": "{ (): void; (options?: CollectionActionOptions): void; }",
+          "description": "Clears all filters, restores the collection's default sort, and sets the status to `loading`. Pass `{ history: \"push\" }` to make the navigation add a history entry, such as for a link that the change replaces."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "serializeToParams",
+          "value": "() => URLSearchParams",
+          "description": "Returns the filters and sort as URL search params. The result holds only the `filter.*` and `sort_by` keys."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "setFilters",
+          "value": "(filters: ProductFilter[]) => void",
+          "description": "Replaces the active filters and sets the status to `loading`."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "setSortByValue",
+          "value": "(sortByValue: string) => void",
+          "description": "Applies the sort key and direction from a Liquid-compatible `sort_by` value, such as `price-ascending`. An unrecognized value sets the sort key to `COLLECTION_DEFAULT`."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "setSortKey",
+          "value": "(sortKey: ProductCollectionSortKeys, reverse?: boolean) => void",
+          "description": "Changes the sort key and direction, then sets the status to `loading`. Omit `reverse` to sort in ascending order."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "subscribe",
+          "value": "(listener: (state: CollectionState) => void) => () => void",
+          "description": "Calls the listener on every state change. Returns a function that unsubscribes the listener."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "toggleFilter",
+          "value": "(filter: ProductFilter, options?: CollectionActionOptions) => void",
+          "description": "Adds the filter when it's inactive and removes the filter when it's active, then sets the status to `loading`. Pass `{ history: \"push\" }` to make the navigation add a history entry, such as for a link that the change replaces."
+        },
+        {
+          "filePath": "src/core/collection/controller.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "toggleFilterInput",
+          "value": "(input: string) => void",
+          "description": "Toggles the filter in a filter value's `input` JSON string from the Storefront API. The method does nothing when the string isn't valid JSON."
+        }
+      ]
     }
   },
   "GetSelectedProductOptionsGeneratedType": {
@@ -13273,7 +13474,7 @@
       "filePath": "src/react/collection-view.tsx",
       "syntaxKind": "TypeAliasDeclaration",
       "name": "CollectionViewProps",
-      "value": "CollectionViewOptions & (\n    | {\n        /** Sends the event only when you call the element's `dispatchViewEvent()`. */\n        trigger: \"manual\";\n        /**\n         * Ref to the element. Required with `trigger=\"manual\"`: call\n         * `elementRef.current.dispatchViewEvent()` to send the event. It is a normal prop, not\n         * `ref`, so it works on React 18 without `forwardRef` and can be required.\n         */\n        elementRef: Ref<HTMLElement & ViewEventElement>;\n      }\n    | {\n        /**\n         * When the element sends the event. Defaults to `connect`. Set it when the page needs\n         * another trigger, such as `intersect`.\n         */\n        trigger?: \"connect\" | \"intersect\" | \"dialog\";\n        elementRef?: never;\n      }\n  ) & HTMLAttributes<HTMLElement>",
+      "value": "Partial<\n  Pick<CollectionViewOptions, \"collection\" | \"productsCount\">\n> & (\n    | {\n        /** Sends the event only when you call the element's `dispatchViewEvent()`. */\n        trigger: \"manual\";\n        /**\n         * Ref to the element. Required with `trigger=\"manual\"`: call\n         * `elementRef.current.dispatchViewEvent()` to send the event. It is a normal prop, not\n         * `ref`, so it works on React 18 without `forwardRef` and can be required.\n         */\n        elementRef: Ref<HTMLElement & ViewEventElement>;\n      }\n    | {\n        /**\n         * When the element sends the event. Defaults to `connect`. Set it when the page needs\n         * another trigger, such as `intersect`.\n         */\n        trigger?: \"connect\" | \"intersect\" | \"dialog\";\n        elementRef?: never;\n      }\n  ) & HTMLAttributes<HTMLElement>",
       "description": "Props for the `CollectionView` component: the collection, the number of products that the page loaded, the trigger, the element ref, and HTML attributes such as `className` for the element.",
       "isPublicDocs": true
     }
@@ -13282,7 +13483,7 @@
     "src/react/collection-view.tsx": {
       "filePath": "src/react/collection-view.tsx",
       "name": "CollectionViewGeneratedType",
-      "description": "Sends the `shopify:collection:view` event when the collection page renders. Wrap the product grid of the collection page. It renders a `VIEW_EVENT_TAG_NAME` element, which `ShopifyScripts` registers.\n\nThe Storefront API has no product total for a collection, so pass the number of products that the page loaded as `productsCount`. The element sends the event again when the collection handle changes, but not when filters, sorting, or pagination change the products. Inside a React `<Activity>`, an element with the `connect` trigger sends the event again each time it is shown.\n\nSet `trigger` when the page needs another trigger, such as `intersect`. With `trigger=\"manual\"`, the component doesn't send the event: pass an `elementRef` and call `elementRef.current.dispatchViewEvent()`.",
+      "description": "Sends the `shopify:collection:view` event when the collection page renders. It renders a `VIEW_EVENT_TAG_NAME` element, which `ShopifyScripts` registers.\n\nOutside `CollectionProvider`, pass `collection` and, as `productsCount`, the number of products that the page loaded. Inside the provider, the props that you leave out come from its `data`, and the provider doesn't send its own view event. Use it there only for another trigger, such as `intersect`. Render it in the same commit as the provider: a later mount, such as inside a suspending `<Suspense>`, sends a second view event.\n\nThe view event is sent again when the collection handle changes, but not when filters, sorting, or pagination change the products. Inside a React `<Activity>`, an element with the `connect` trigger sends the view event again each time it is shown. With `trigger=\"manual\"`, the component doesn't send the view event: pass an `elementRef` and call `elementRef.current.dispatchViewEvent()`.",
       "isPublicDocs": true,
       "params": [
         {
@@ -13298,14 +13499,14 @@
         "name": "ReactElement",
         "value": "ReactElement"
       },
-      "value": "export function CollectionView(props: CollectionViewProps): ReactElement {\n  // `productsCount` and `trigger` go into the view attributes, and `elementRef` into the ref, not\n  // onto the element.\n  const {\n    collection,\n    productsCount: _productsCount,\n    trigger: _trigger,\n    elementRef,\n    children,\n    className,\n    ...rest\n  } = props;\n  const ref = useRef<HTMLElement & ViewEventElement>(null);\n  const attributes = getCollectionViewAttributes(props);\n  const effectiveTrigger = attributes[\"view-event-trigger\"];\n  const sendsOnConnect = effectiveTrigger === \"connect\";\n  useViewEvent(ref, sendsOnConnect, collection.handle);\n\n  const mergedRef = useCallback(\n    (element: (HTMLElement & ViewEventElement) | null) => {\n      ref.current = element;\n      if (typeof elementRef === \"function\") elementRef(element);\n      else if (elementRef) elementRef.current = element;\n    },\n    [elementRef],\n  );\n\n  return createElement(\n    VIEW_EVENT_TAG_NAME,\n    {\n      ...rest,\n      ref: mergedRef,\n      // React 18 doesn't map `className` to `class` on custom elements.\n      class: className,\n      ...attributes,\n      ...(sendsOnConnect\n        ? // `useViewEvent` sends the view. It sends again when the collection handle changes and\n          // when an <Activity> shows the element again.\n          { \"view-event-trigger\": \"manual\" }\n        : effectiveTrigger === \"manual\"\n          ? // The app sends the view with `elementRef.current.dispatchViewEvent()`.\n            {}\n          : // React remounts the element for a new collection, so the element's own trigger runs\n            // again. IntersectionObserver ignores elements in a hidden <Activity>.\n            { key: collection.handle }),\n    },\n    children,\n  );\n}"
+      "value": "export function CollectionView(props: CollectionViewProps): ReactElement {\n  const {\n    collection: _collection,\n    productsCount: _productsCount,\n    trigger = \"connect\",\n    elementRef,\n    children,\n    className,\n    ...rest\n  } = props;\n  const provider = useOptionalCollection();\n  const store = provider?.store;\n  const view = resolveCollectionView(props, provider?.data);\n  const handle = view?.collection.handle;\n  const ref = useRef<HTMLElement & ViewEventElement>(null);\n  const sendsOnConnect = trigger === \"connect\" && !!view;\n\n  // A child's layout effect runs before the provider's, so the provider sees it on its first update.\n  useLayoutEffect(() => (store ? suppressCollectionViewEvent(store) : undefined), [store]);\n\n  useViewEvent(ref, sendsOnConnect, handle);\n\n  const mergedRef = useCallback(\n    (element: (HTMLElement & ViewEventElement) | null) => {\n      ref.current = element;\n      if (typeof elementRef === \"function\") elementRef(element);\n      else if (elementRef) elementRef.current = element;\n    },\n    [elementRef],\n  );\n\n  return createElement(\n    VIEW_EVENT_TAG_NAME,\n    {\n      ...rest,\n      ref: mergedRef,\n      // React 18 doesn't map `className` to `class` on custom elements.\n      class: className,\n      ...(view && getCollectionViewAttributes({ ...view, trigger })),\n      ...(sendsOnConnect || !view\n        ? // `useViewEvent` sends the view. It sends again when the collection handle changes and\n          // when an <Activity> shows the element again.\n          { \"view-event-trigger\": \"manual\" }\n        : trigger === \"manual\"\n          ? // The app sends the view with `elementRef.current.dispatchViewEvent()`.\n            {}\n          : // React remounts the element for a new collection, so the element's own trigger runs\n            // again. IntersectionObserver ignores elements in a hidden <Activity>.\n            { key: handle }),\n    },\n    children,\n  );\n}"
     }
   },
   "CollectionProviderGeneratedType": {
     "src/react/collection.tsx": {
       "filePath": "src/react/collection.tsx",
       "name": "CollectionProviderGeneratedType",
-      "description": "Shares the customer's filter and sort choices with the collection hooks and keeps the choices in sync with the URL.\n\nThe provider sets the status back to `idle` when your loader data matches the URL. When the collection handle changes, such as on navigation to a different collection, the provider reads the filters and sort from the URL again.",
+      "description": "Shares the customer's filter and sort choices with the collection hooks and keeps the choices in sync with the URL.\n\nThe provider sets the status back to `idle` when your loader data matches the URL. When the collection handle changes, such as on navigation to a different collection, the provider reads the filters and sort from the URL again.\n\nWith `id` and `productsCount` in `data`, the provider sends Shopify's `shopify:collection:view` event on mount and for each new handle, and the `shopify:collection:update` event for each filter or sort change. The update promise resolves with the `productsCount` of the new data. A `CollectionView` inside the provider sends the view event in place of the provider. Without `ShopifyScripts`, which registers the view element, the provider sends no view event. The view event uses the `data` at mount and at each new handle, so render the provider after your data arrives.\n\nThe events start at the submitted form while it is on the page, and at the document otherwise. See `createCollectionController` for when the promises reject.\n\nIn development, React StrictMode can send the view event twice on a client navigation. Production sends it once.",
       "isPublicDocs": true,
       "params": [
         {
@@ -13321,7 +13522,7 @@
         "name": "",
         "value": ""
       },
-      "value": "export function CollectionProvider({\n  data,\n  urlSearch = \"\",\n  onChange,\n  children,\n}: CollectionProviderProps) {\n  const onChangeRef = useRef(onChange);\n  onChangeRef.current = onChange;\n\n  const urlSearchRef = useRef(urlSearch);\n  urlSearchRef.current = urlSearch;\n\n  const dataRef = useRef(data);\n  dataRef.current = data;\n\n  const { handle: collectionHandle, dataSearch } = data;\n\n  const store = useMemo(\n    () => createCollectionStore({ data, urlSearch }),\n    // oxlint-disable-next-line react-hooks/exhaustive-deps -- store recreated only when collection handle changes\n    [data.handle],\n  );\n\n  const reconcilerRef = useRef<CollectionReconciler | null>(null);\n\n  useLayoutEffect(() => {\n    reconcilerRef.current = createCollectionReconciler(\n      {\n        getStore: () => store,\n        readUrlSearch: () => urlSearchRef.current,\n        emitChange: (s, strategy) => onChangeRef.current?.(s, strategy),\n      },\n      urlSearchRef.current,\n    );\n    store.setOnBrowseChange((options) => reconcilerRef.current?.handleBrowseChange(options));\n    return () => {\n      store.setOnBrowseChange(null);\n    };\n  }, [store]);\n\n  useLayoutEffect(() => {\n    reconcilerRef.current?.reconcile(urlSearch, dataRef.current.dataSearch);\n  }, [urlSearch, store, collectionHandle, dataSearch]);\n\n  return createElement(CollectionContext.Provider, { value: store }, children);\n}"
+      "value": "export function CollectionProvider({\n  data,\n  urlSearch = \"\",\n  onChange,\n  children,\n}: CollectionProviderProps) {\n  const onChangeRef = useRef(onChange);\n  onChangeRef.current = onChange;\n\n  const controller = useMemo(\n    () =>\n      createCollectionController({\n        data,\n        urlSearch,\n        navigate: (search, strategy) => onChangeRef.current?.(search, strategy),\n      }),\n    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `update()` gives the controller new data\n    [],\n  );\n\n  useLayoutEffect(() => {\n    controller.update({ urlSearch, data });\n  });\n\n  // Also runs when an <Activity> hides the provider. The next `update()` starts the events again.\n  useLayoutEffect(() => () => controller.destroy(), [controller]);\n\n  return createElement(\n    CollectionContext.Provider,\n    { value: controller.store },\n    createElement(CollectionDataContext.Provider, { value: data }, children),\n  );\n}"
     }
   },
   "CollectionProviderProps": {
@@ -13343,7 +13544,7 @@
           "syntaxKind": "PropertySignature",
           "name": "data",
           "value": "CollectionData",
-          "description": "The collection handle and the search string that your loader fetched products for."
+          "description": "The collection and the search string that your loader fetched products for."
         },
         {
           "filePath": "src/react/collection.tsx",
@@ -13362,7 +13563,7 @@
           "isOptional": true
         }
       ],
-      "value": "export interface CollectionProviderProps {\n  /** The collection handle and the search string that your loader fetched products for. */\n  data: CollectionData;\n  /**\n   * Current URL search string from your router, with or without a leading `?`. Defaults to an empty string.\n   * The provider reads the starting filters and sort from the string. When the string changes, including on back and forward navigation, the provider updates the filters and sort.\n   */\n  urlSearch?: string;\n  /**\n   * Receives the new search string after the customer changes filters or sort. Navigate to the search string with your router.\n   *\n   * The search string starts with `?`, or is empty when no params remain.\n   *\n   * Use `strategy` to push a new history entry or replace the current entry. The strategy is the `history` option of the collection action when the action sets it. Otherwise, the strategy is `replace` when the URL already has search params, and `push` when it has none. A change back to the current URL, and a navigation again to the latest target after rapid changes, always use `replace`, also with `history: \"push\"`.\n   */\n  onChange?: (searchString: string, strategy: CollectionHistoryStrategy) => void;\n  /** Content that reads and changes collection state through the collection hooks. */\n  children?: ReactNode;\n}"
+      "value": "export interface CollectionProviderProps {\n  /** The collection and the search string that your loader fetched products for. */\n  data: CollectionData;\n  /**\n   * Current URL search string from your router, with or without a leading `?`. Defaults to an empty string.\n   * The provider reads the starting filters and sort from the string. When the string changes, including on back and forward navigation, the provider updates the filters and sort.\n   */\n  urlSearch?: string;\n  /**\n   * Receives the new search string after the customer changes filters or sort. Navigate to the search string with your router.\n   *\n   * The search string starts with `?`, or is empty when no params remain.\n   *\n   * Use `strategy` to push a new history entry or replace the current entry. The strategy is the `history` option of the collection action when the action sets it. Otherwise, the strategy is `replace` when the URL already has search params, and `push` when it has none. A change back to the current URL, and a navigation again to the latest target after rapid changes, always use `replace`, also with `history: \"push\"`.\n   */\n  onChange?: (searchString: string, strategy: CollectionHistoryStrategy) => void;\n  /** Content that reads and changes collection state through the collection hooks. */\n  children?: ReactNode;\n}"
     }
   },
   "UseCollectionGeneratedType": {
