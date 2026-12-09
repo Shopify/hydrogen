@@ -44,6 +44,11 @@ jobs:
             package: "@shopify/hydrogen-example-nuxt"
             port: 4203
             startCommand: "PORT=4203 pnpm --filter @shopify/hydrogen-example-nuxt start"
+          - name: SvelteKit
+            directory: examples/sveltekit
+            package: "@shopify/hydrogen-example-sveltekit"
+            port: 4204
+            startCommand: "HOST=localhost PORT=4204 pnpm --filter @shopify/hydrogen-example-sveltekit start"
           - name: Astro
             directory: examples/astro
             package: "@shopify/hydrogen-example-astro"
@@ -92,8 +97,8 @@ jobs:
         run: pnpm run build:pkgs
 
       - name: Configure ${{ matrix.template.name }}
-        # Nuxt and Astro have no .env.example: with no token, they read mock.shop.
-        if: matrix.template.directory != 'examples/nuxt' && matrix.template.directory != 'examples/astro'
+        # Nuxt, SvelteKit and Astro have no .env.example: with no token, they read mock.shop.
+        if: matrix.template.directory != 'examples/nuxt' && matrix.template.directory != 'examples/sveltekit' && matrix.template.directory != 'examples/astro'
         run: cp ${{ matrix.template.directory }}/.env.example ${{ matrix.template.directory }}/.env
 
       - name: Build ${{ matrix.template.name }}
