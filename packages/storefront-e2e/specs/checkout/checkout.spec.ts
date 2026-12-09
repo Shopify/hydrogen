@@ -4,6 +4,7 @@ import { createContractError } from "../../src/contract";
 import { test, type CheckoutTestProduct } from "./config";
 
 const CART_SETTLE_TIMEOUT_MS = 15_000;
+const CART_TOTALS_UPDATED_TEXT = "Cart totals updated";
 const ADD_TO_CART_NAME = /add to cart/i;
 const CHECKOUT_CONTROL_NAME = /check\s*out|checkout|continue to checkout/i;
 
@@ -58,9 +59,14 @@ async function tryAddProductToCart(
   if (!isCartEnabled) return null;
 
   await addToCart.click();
-  await expect(cartOverlayLineFor(page, expectation.productTitle)).toBeVisible({
-    timeout: CART_SETTLE_TIMEOUT_MS,
-  });
+  const overlayLine = cartOverlayLineFor(page, expectation.productTitle);
+  await expect(overlayLine).toBeVisible({ timeout: CART_SETTLE_TIMEOUT_MS });
+  // The drawer can show the optimistic line before the add request settles. Navigating away
+  // then aborts the request, and a new cart's cookie never lands. The cart status region says
+  // when the request settled.
+  await expect(
+    page.getByRole("status").filter({ hasText: CART_TOTALS_UPDATED_TEXT }).first(),
+  ).toBeAttached({ timeout: CART_SETTLE_TIMEOUT_MS });
   await page.goto(cartPath);
   await expectCartLine(page, expectation);
 

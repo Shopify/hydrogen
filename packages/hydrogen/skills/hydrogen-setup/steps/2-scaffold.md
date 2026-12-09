@@ -92,9 +92,11 @@ Invoke the `hydrogen-request-handlers` skill to wire `handleShopifyRoutes` befor
 
 Then invoke the `hydrogen-robots-txt` skill to serve `/robots.txt`, so crawlers stay off the cart, account, checkout, and Hydrogen handler paths.
 
+Development mode means Hydrogen's development build, which loads through the `development` export condition. Vite sets the condition when its dev server bundles `@shopify/hydrogen`. In Node-hosted SSR, Vite leaves a package installed from npm external and resolves it without the condition, so add `@shopify/hydrogen` to `ssr.noExternal` in the app's Vite config. Production builds then bundle Hydrogen's production build. A server that runs on Node without a bundler does not set the condition either, so add `--conditions=development` to the Node command, before the entry file, in each development script, and keep it out of build and start scripts. When a script starts the server in a child process, such as Remix 3's `hmr` script, the child does not inherit that flag, so set `NODE_OPTIONS=--conditions=development` or pass the flag through the runner's Node arguments. Without the condition, `/graphiql` falls through to the app and development warnings stay off.
+
 ### Continue when
 
-- [ ] `/api/graphiql` returns 200 in development mode
+- [ ] `/graphiql` returns 200 in development mode
 - [ ] `/admin` redirects to the Shopify Admin in development mode
 - [ ] `/robots.txt` returns 200 `text/plain` with the `hydrogen-robots-txt` rules adjusted to the app's routes
 
