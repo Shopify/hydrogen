@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
-	import { cartState } from '$lib/cart';
+	import { cartState } from '#lib/cart.ts';
 	import {
 		CART_DRAWER_ID,
 		closeCartDrawer,
 		configureOpenCartAction,
 		supportsDialogCommands
-	} from '$lib/cart-drawer';
+	} from '#lib/cart-drawer.ts';
 	import CartDiscountCodes from './CartDiscountCodes.svelte';
 	import CartErrorBanner from './CartErrorBanner.svelte';
 	import CartLineItems from './CartLineItems.svelte';

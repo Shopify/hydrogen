@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { getProductViewAttributes } from '@shopify/hydrogen';
 
-	import ProductCard from '$lib/components/ProductCard.svelte';
-	import ProductPurchasePanel from '$lib/components/ProductPurchasePanel.svelte';
-	import { getAnalytics, AnalyticsEvent } from '$lib/analytics';
+	import ProductCard from '#lib/components/ProductCard.svelte';
+	import ProductPurchasePanel from '#lib/components/ProductPurchasePanel.svelte';
+	import { getAnalytics, AnalyticsEvent } from '#lib/analytics.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();

@@ -7,7 +7,7 @@ These projects are development examples for exercising Hydrogen across framework
 - `astro/` — Astro 7 with `@astrojs/node` SSR and frontmatter data fetching.
 - `nuxt/` — Nuxt 3 using Hydrogen's Vue binding layer.
 - `solid-start/` — SolidStart v1 with `query`, `createAsync`, and signal-driven product state.
-- `sveltekit/` — SvelteKit 2 and Svelte 5 with server `load`.
+- `sveltekit/` — SvelteKit 3 and Svelte 5 with server `load`.
 - `hydrogen/` — mirror of the Hydrogen Skeleton template, kept for parity with Hydrogen classic and its E2E suite.
 - `nextjs/` — Next.js 16 App Router, also used by the storefront E2E suite.
 

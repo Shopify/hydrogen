@@ -16,7 +16,7 @@
 		collectionState,
 		createCollectionForm,
 		createCollectionStoreController
-	} from '$lib/collection';
+	} from '#lib/collection.ts';
 	import ProductCard, { type ProductCardData } from './ProductCard.svelte';
 
 	let {
@@ -123,9 +123,8 @@
 		urlSearchOverride = normalizedSearch;
 		try {
 			await goto(`${collectionPath}${search}`, {
-				replaceState: normalizeCollectionSearch(urlSearch).length > 0,
-				noScroll: true,
-				keepFocus: true
+				replace: normalizeCollectionSearch(urlSearch).length > 0,
+				reset: false
 			});
 		} finally {
 			urlSearchOverride = null;
