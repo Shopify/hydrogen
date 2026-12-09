@@ -59,7 +59,15 @@
     "overrides": {
       "@shopify/hydrogen": "workspace:*",
       "tinypool@>=2 <2.1.2": "2.1.2",
-      "@ai-sdk/provider-utils@3>undici": "6.29.1"
+      "@ai-sdk/provider-utils@3>undici": "6.29.1",
+      "astro@6>esbuild": "^0.28.1",
+      "tsup@8>esbuild": "^0.28.1",
+      "@shopify/cli@3>esbuild": "^0.28.1",
+      "@mapbox/node-pre-gyp@2>tar": "^8.0.2",
+      "js-beautify@1>glob": "^14.0.6",
+      "editorconfig@1>minimatch": "^11.0.10",
+      "graphql-config@5>minimatch": "^11.0.10",
+      "readdir-glob@3>minimatch": "^11.0.10"
     },
     "onlyBuiltDependencies": [
       "lefthook"
