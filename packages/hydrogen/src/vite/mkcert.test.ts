@@ -106,12 +106,84 @@ describe("downloadVerified", () => {
         url: "https://example.test/mkcert",
         sha256: "a".repeat(64),
         destination,
+        retryDelayMs: 0,
       }),
     ).rejects.toThrow("mkcert download timed out after 60s: https://example.test/mkcert");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries a failed response and writes the file once a retry succeeds", async () => {
+    const bytes = Buffer.from("mkcert binary contents");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 502 }))
+      .mockResolvedValueOnce(new Response(bytes));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await downloadVerified({
+      url: "https://example.test/mkcert",
+      sha256,
+      destination,
+      retryDelayMs: 0,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fs.readFileSync(destination)).toEqual(bytes);
+  });
+
+  it("retries a network error", async () => {
+    const bytes = Buffer.from("mkcert binary contents");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockResolvedValueOnce(new Response(bytes));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await downloadVerified({
+      url: "https://example.test/mkcert",
+      sha256,
+      destination,
+      retryDelayMs: 0,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives up after three attempts", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      downloadVerified({
+        url: "https://example.test/mkcert",
+        sha256: "a".repeat(64),
+        destination,
+        retryDelayMs: 0,
+      }),
+    ).rejects.toThrow(/failed with status 503/);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fs.existsSync(destination)).toBe(false);
+  });
+
+  it("does not retry a checksum mismatch", async () => {
+    const fetchMock = vi.fn(async () => new Response(Buffer.from("tampered contents")));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      downloadVerified({
+        url: "https://example.test/mkcert",
+        sha256: "a".repeat(64),
+        destination,
+        retryDelayMs: 0,
+      }),
+    ).rejects.toThrow(/did not match the pinned SHA-256 checksum/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("throws on a failed download response", async () => {
-    stubFetch(new Response(null, { status: 404 }));
+    const fetchMock = stubFetch(new Response(null, { status: 404 }));
 
     await expect(
       downloadVerified({
@@ -120,6 +192,7 @@ describe("downloadVerified", () => {
         destination,
       }),
     ).rejects.toThrow(/failed with status 404/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fs.existsSync(destination)).toBe(false);
   });
 });
