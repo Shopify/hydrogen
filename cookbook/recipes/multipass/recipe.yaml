@@ -244,4 +244,4 @@ llms:
     - issue: Multipass checkout button not appearing
       solution: Verify that CartSummary.tsx imports and uses MultipassCheckoutButton
         component, and that the cart.tsx route has been patched
-commit: d27e9178195e76ed6a3ead38b87788677bb449cd
+commit: c33ade3e420741da6db9dd1e91a64f4ee3dd4faa
