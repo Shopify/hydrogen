@@ -4,6 +4,7 @@ import { resolveShopIdentity, type StorefrontModeConfig } from "@shared/storefro
 import { getShopifyScriptTags, initializeShopifyScripts } from "@shopify/hydrogen";
 
 import { CartProvider, useServerRenderedCart } from "~/storefront/cart";
+import { toHeadLink, toHeadScript } from "~/storefront/head-tags";
 import { routeTemplates } from "~/utils/route-templates";
 
 const route = useRoute();
@@ -26,11 +27,8 @@ const navigate = async (url: string) => {
 };
 
 useHead({
-  link: shopifyScriptTags.links.map(({ attributes }) => attributes),
-  script: shopifyScriptTags.scripts.map(({ attributes, innerHTML }) => ({
-    ...attributes,
-    ...(innerHTML ? { innerHTML } : {}),
-  })),
+  link: shopifyScriptTags.links.map(toHeadLink),
+  script: shopifyScriptTags.scripts.map(toHeadScript),
 });
 
 onMounted(() => {

@@ -3,7 +3,7 @@
 > Development example for exercising Hydrogen APIs in Nuxt. This is not a starter template.
 > See [`../README.md`](../README.md) for context.
 
-Port of the canonical `examples/core` design to [Nuxt 3](https://nuxt.com/) with SSR on the Nitro Node server.
+Port of the canonical `examples/core` design to [Nuxt 4](https://nuxt.com/) with SSR on the Nitro Node server.
 
 ## What this demonstrates
 
