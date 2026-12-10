@@ -75,7 +75,8 @@
       "@graphql-tools/wrap>@graphql-tools/delegate": "12.3.2",
       "vinxi@0.5>h3": "1.15.11",
       "yaml-language-server@1>yaml": "2.8.4",
-      "zod@>=4 <4.6.6": "4.6.7"
+      "zod@>=4 <4.6.6": "4.6.7",
+      "qs@>=6 <6.17.0": "6.17.1"
     },
     "onlyBuiltDependencies": [
       "lefthook"
