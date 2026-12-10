@@ -1,5 +1,13 @@
 # @shopify/cli-hydrogen
 
+## 13.2.1
+
+### Patch Changes
+
+- Update `@shopify/oxygen-cli` to `6.0.1` so file upload retries rebuild the `FormData` body and read stream on each attempt, fail fast on non-retryable `4xx` storage rejections, and include the HTTP status and GCS error code in failure messages. Remove the obsolete client-side routability verification task (the `--no-verify` flag remains accepted as a hidden no-op). ([#4512](https://github.com/Shopify/hydrogen/pull/4512)) by [@jgodson](https://github.com/jgodson)
+
+- Stop bundling unused Classic Remix Compiler virtual routes and remove unused virtual-route dependencies from `@shopify/cli-hydrogen`. Virtual routes continue to be provided by `@shopify/hydrogen`'s Vite plugin. ([#4483](https://github.com/Shopify/hydrogen/pull/4483)) by [@fredericoo](https://github.com/fredericoo)
+
 ## 13.2.0
 
 ### Minor Changes
