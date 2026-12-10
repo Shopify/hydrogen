@@ -2,7 +2,7 @@ import {createRequire} from 'node:module';
 
 const COMPATIBILITY_DATE_FORMAT = /^\d{4}-\d{2}-\d{2}$/;
 
-function isCalendarDate(value: string) {
+export function isCalendarDate(value: string) {
   if (!COMPATIBILITY_DATE_FORMAT.test(value)) return false;
   const date = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
