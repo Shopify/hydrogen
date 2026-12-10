@@ -11,7 +11,10 @@ import {
   setupOxygenMiddleware,
   type MiniOxygenViteOptions,
 } from './server-middleware.js';
-import {getOxygenCompatibilityDate} from '../common/compat.js';
+import {
+  getOxygenCompatibilityDate,
+  isCalendarDate,
+} from '../common/compat.js';
 import {
   setupOxygenPreviewServer,
   type OxygenPreviewOptions,
@@ -24,7 +27,12 @@ const workerConditions = ['worker', 'workerd', ...defaultClientConditions];
 export type OxygenPluginOptions = Partial<
   Pick<
     MiniOxygenViteOptions,
-    'entry' | 'env' | 'inspectorPort' | 'logRequestLine' | 'debug'
+    | 'entry'
+    | 'env'
+    | 'inspectorPort'
+    | 'logRequestLine'
+    | 'debug'
+    | 'compatibilityDate'
   >
 > &
   OxygenPreviewOptions;
@@ -46,6 +54,15 @@ export type {MiniOxygenDevEnvironment};
  * If used with `remix`, place it before it in the Vite plugin list.
  */
 export function oxygen(pluginOptions: OxygenPluginOptions = {}): Plugin[] {
+  if (
+    pluginOptions.compatibilityDate !== undefined &&
+    !isCalendarDate(pluginOptions.compatibilityDate)
+  ) {
+    throw new Error(
+      `Invalid compatibility date "${pluginOptions.compatibilityDate}"`,
+    );
+  }
+
   let apiOptions: OxygenApiOptions = {};
   let miniOxygenEnvironment: MiniOxygenDevEnvironment | undefined;
   let userTsconfigPaths: boolean | undefined;
@@ -82,7 +99,9 @@ export function oxygen(pluginOptions: OxygenPluginOptions = {}): Plugin[] {
       requestHook: runtimeOptions.requestHook,
       entryPointErrorHandler: runtimeOptions.entryPointErrorHandler,
       compatibilityDate:
-        runtimeOptions.compatibilityDate ?? getOxygenCompatibilityDate(),
+        runtimeOptions.compatibilityDate ??
+        pluginOptions.compatibilityDate ??
+        getOxygenCompatibilityDate(),
       logRequestLine:
         // Give priority to the plugin option over the CLI option here,
         // since the CLI one is just a default, not a user-provided flag.
@@ -188,9 +207,11 @@ export function oxygen(pluginOptions: OxygenPluginOptions = {}): Plugin[] {
         if (consumer !== 'server') return;
 
         const compatibilityDate =
-          apiOptions.compatibilityDate ?? getOxygenCompatibilityDate();
+          apiOptions.compatibilityDate ??
+          pluginOptions.compatibilityDate ??
+          getOxygenCompatibilityDate();
 
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(compatibilityDate)) {
+        if (!isCalendarDate(compatibilityDate)) {
           throw new Error(`Invalid compatibility date "${compatibilityDate}"`);
         }
 
