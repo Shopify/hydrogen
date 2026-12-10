@@ -26,7 +26,7 @@ registerHooks({
 // Dynamic imports: static imports are linked before this module registers the hook.
 const { createRequestStorefrontClient, createStaticStorefrontClient } =
   await import("../lib/storefront-client.ts");
-const { resolveStorefrontConfig } = await import("../lib/storefront-config.ts");
+const { isMockShopDomain, resolveStorefrontConfig } = await import("../lib/storefront-config.ts");
 
 const PRIVATE_TOKEN_HEADER = "Shopify-Storefront-Private-Token";
 const PUBLIC_TOKEN_HEADER = "X-Shopify-Storefront-Access-Token";
@@ -128,6 +128,22 @@ test("resolves mock mode with no env, a custom mock.shop host, and a real store"
     }),
     REAL_STORE,
   );
+});
+
+test("only a whole mock.shop hostname is a mock.shop domain", () => {
+  for (const domain of ["mock.shop", "pets.mock.shop"]) {
+    assert.equal(isMockShopDomain(domain), true, domain);
+  }
+  for (const domain of [
+    "",
+    "notmock.shop",
+    "mock.shop.example.com",
+    "evil.example/.mock.shop",
+    "evil.example#.mock.shop",
+    "evil.example?.mock.shop",
+  ]) {
+    assert.equal(isMockShopDomain(domain), false, domain);
+  }
 });
 
 test("default env in this process resolves to tokenless mock.shop for the static client", async () => {

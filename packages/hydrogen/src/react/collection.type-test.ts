@@ -1,7 +1,8 @@
-import type { RefObject } from "react";
+import type { MouseEvent, MouseEventHandler, RefObject } from "react";
 import { describe, expectTypeOf, it } from "vitest";
 
 import type { ViewEventElement } from "../../vendor/standard-events";
+import type { CollectionActions } from "./collection";
 import type { CollectionViewProps } from "./collection-view";
 
 describe("react collection view types", () => {
@@ -20,5 +21,18 @@ describe("react collection view types", () => {
     expectTypeOf<ManualWithoutRef>().toMatchTypeOf<CollectionViewProps>();
     // @ts-expect-error `elementRef` is only for `trigger="manual"`.
     expectTypeOf<ConnectWithRef>().toMatchTypeOf<CollectionViewProps>();
+  });
+});
+
+describe("react collection provider types", () => {
+  it("still accepts reset as a click handler", () => {
+    expectTypeOf<CollectionActions["reset"]>().toExtend<MouseEventHandler<HTMLButtonElement>>();
+  });
+
+  it("rejects a click event passed to reset as options", () => {
+    const reset = (() => {}) as CollectionActions["reset"];
+    const event = {} as MouseEvent<HTMLButtonElement>;
+    // @ts-expect-error A click event is not `CollectionActionOptions`.
+    reset(event);
   });
 });

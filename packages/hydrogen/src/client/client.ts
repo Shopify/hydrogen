@@ -258,6 +258,16 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
       );
     }
 
+    // Loaded on demand, so only documents with `@defer` load the streaming code and its parser.
+    const deferredQuery = queryText.includes("@defer")
+      ? (await import("./deferred")).createDeferredQuery(queryText)
+      : undefined;
+    if (deferredQuery && opts.cache) {
+      throw new StorefrontCacheConfigError(
+        "A query with @defer can't pass a cache strategy: the client can't cache a streamed response.",
+      );
+    }
+
     if (opts.cache?.mode === "private") {
       throw new StorefrontCacheConfigError(
         "Storefront API cache mode 'private' is not supported yet. Use Cache() without private mode, or cache buyer-specific work with createRunWithCache() and an explicit private key.",
@@ -288,10 +298,26 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
       externalSignals.push(timeoutSignal);
     }
 
+    const toRequestError = (error: unknown): Error => {
+      if (error instanceof StorefrontApiError) return error;
+      if (
+        error instanceof DOMException &&
+        error.name === "TimeoutError" &&
+        timeoutSignal?.aborted
+      ) {
+        return new StorefrontTimeoutError(timeoutInMs);
+      }
+      if (error instanceof DOMException && error.name === "AbortError") return error;
+      return new StorefrontApiError("SFAPI request failed", { cause: error });
+    };
+
+    const headers = new Headers(requestHeaders);
+    if (deferredQuery) headers.set("accept", deferredQuery.accept);
+
     try {
       const init: PlainRequestInit = {
         method: "POST",
-        headers: new Headers(requestHeaders),
+        headers,
         body: JSON.stringify({ query: queryText, variables }),
         // Never follow redirects: runtimes forward custom Shopify credential headers across
         // origins, so a 3xx fails closed through the redirect check below.
@@ -355,22 +381,20 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
         );
       }
 
+      const contentType = responseHeaders.get("content-type")?.toLowerCase();
+      if (deferredQuery && contentType?.includes("multipart/mixed")) {
+        const result = await deferredQuery.readResponse(response, {
+          toRequestError,
+          errorOptions: { status, requestId, queryText, variables },
+        });
+        return result.errors
+          ? { data: result.data, errors: result.errors, headers: responseHeaders }
+          : { data: result.data, headers: responseHeaders };
+      }
+
       responseText = await response.text();
     } catch (error) {
-      if (error instanceof StorefrontApiError) throw error;
-      if (error instanceof StorefrontTimeoutError) throw error;
-      if (error instanceof StorefrontCacheConfigError) throw error;
-      if (
-        error instanceof DOMException &&
-        error.name === "TimeoutError" &&
-        timeoutSignal?.aborted
-      ) {
-        throw new StorefrontTimeoutError(timeoutInMs);
-      }
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw error;
-      }
-      throw new StorefrontApiError("SFAPI request failed", { cause: error });
+      throw toRequestError(error);
     }
 
     let json: unknown;
@@ -392,6 +416,8 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
     }
 
     const body = json as { data?: unknown; errors?: GraphQLFormattedError[] };
+    // The Storefront API can answer deferred fragments inline, in one JSON body.
+    deferredQuery?.resolveInline(body, { status, requestId, queryText, variables });
     // Branch to populate the two arms of the StorefrontGraphqlResult union: callers
     // narrowing on `errors` get a non-null `data` only when no errors are present.
     if (body.errors) {

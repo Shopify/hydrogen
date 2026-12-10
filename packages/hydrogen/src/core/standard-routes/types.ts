@@ -1,3 +1,5 @@
+import type { DEFAULT_STANDARD_ROUTES } from "./defaults";
+
 /** A path template that starts with `/` and includes the named handle placeholder. */
 type StandardRouteTemplateWithParam<Param extends string> =
   | `/${string}:${Param}`
@@ -93,6 +95,27 @@ export type ShopifyRouteTemplates = {
 };
 
 export type StandardRouteName = keyof ShopifyRouteTemplates;
+
+/**
+ * The route templates that `defineShopifyRouteTemplates` returns: every standard route, with your
+ * template for each key that you set and Shopify's default template, such as
+ * `/products/:productHandle`, for each key that you leave out. A union of route templates gives a
+ * union of results, one for each member.
+ */
+export type ShopifyRouteTemplatesWithDefaults<
+  TRoutes extends ShopifyRouteTemplates = ShopifyRouteTemplates,
+> = TRoutes extends unknown
+  ? {
+      readonly [Route in StandardRouteName]: Route extends keyof TRoutes
+        ?
+            | NonNullable<TRoutes[Route]>
+            | (undefined extends TRoutes[Route]
+                ? (typeof DEFAULT_STANDARD_ROUTES)[Route][0]
+                : never)
+        : (typeof DEFAULT_STANDARD_ROUTES)[Route][0];
+    }
+  : never;
+
 export type ShopifyStandardRouteName = StandardRouteName | "index";
 /** The page template name for a standard route. Collection-scoped products use `product`, and the collection list uses `list-collections`. */
 export type ShopifyPageTemplateName<

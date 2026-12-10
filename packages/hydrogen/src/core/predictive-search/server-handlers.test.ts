@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../../client/client";
+import { gql } from "../../graphql";
 import { configureLogging } from "../logging";
 import { createShopifyRequestContext } from "../request-context";
 import { handleShopifyRoutes as handleShopifyRoutesImpl } from "../request-routing/handle-shopify-routes";
@@ -95,7 +96,7 @@ function parseGraphqlVariables(fetchCall: unknown[]) {
 }
 
 describe("createPredictiveSearchServerHandlers", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn();
@@ -113,6 +114,16 @@ describe("createPredictiveSearchServerHandlers", () => {
 
       expect(handlers.get.pathname).toBe("/api/predictive-search");
       expect(handlers.get.method).toBe("GET");
+    });
+
+    it("throws for fragments with @defer, which the route can't stream", () => {
+      const product = gql(
+        `fragment PredictiveSearchProductFragment on Product { __typename ... @defer { vendor } }`,
+      );
+
+      expect(() => createPredictiveSearchServerHandlers({ fragments: { product } })).toThrow(
+        "createPredictiveSearchServerHandlers doesn't stream @defer",
+      );
     });
 
     it("returns predictive search data directly from get", async () => {

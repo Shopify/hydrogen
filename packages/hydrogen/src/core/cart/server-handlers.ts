@@ -247,7 +247,8 @@ interface CartServerHandlersBaseOptions<
    * A cart fragment that adds fields to the cart in every cart query and mutation response.
    * Name the fragment `CartFragment` on the `Cart` type.
    *
-   * `createCartServerHandlers` throws for any other fragment name or type.
+   * `createCartServerHandlers` throws for any other fragment name or type, and for a fragment with
+   * `@defer`, which the cart routes can't stream.
    */
   readonly fragment?: TCartFragment;
   /**
@@ -325,6 +326,12 @@ export function createCartServerHandlers<const TOptions extends CreateCartServer
 export function createCartServerHandlers(
   options?: CreateCartServerHandlersOptions,
 ): CartServerHandlers | CartServerHandlersWithCustomerSession {
+  // The cart routes answer with JSON, which can't carry a deferred field's promise.
+  if (options?.fragment?.includes("@defer") === true) {
+    throw new Error(
+      "createCartServerHandlers doesn't stream @defer: the cart routes answer with JSON, so a deferred field would reach the browser empty. Remove @defer from the cart fragment.",
+    );
+  }
   const queries = options?.fragment
     ? makeCartQueries({ fragment: options.fragment } as CreateCartQueriesOptions)
     : cartQueries;

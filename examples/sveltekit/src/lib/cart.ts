@@ -1,4 +1,4 @@
-import { browser } from "$app/environment";
+import { browser } from "$app/env";
 import {
   configureCartEndpoint,
   createCartFormRegister,
@@ -44,12 +44,16 @@ export function cartState<S>(
   let selected = resolve(cartStore.getState() as CartState<SvelteCartData>);
 
   return readable(selected, (set) => {
-    return cartStore.subscribe(() => {
+    const update = () => {
       const next = resolve(cartStore.getState() as CartState<SvelteCartData>);
       if (selector && isEqual?.(selected as S, next)) return;
       selected = next;
       set(next);
-    });
+    };
+    // The cart can change while nothing subscribes, as when a component first reads this store
+    // after the cart loads. Read the current state, so that the subscriber gets no stale value.
+    update();
+    return cartStore.subscribe(update);
   });
 }
 

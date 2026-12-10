@@ -11,6 +11,7 @@
   "FragmentSources": "The query text of a list of fragment documents, joined with line breaks.",
   "CartDataFromHandlers": "The cart data type for your cart server handlers, with the fields from your custom cart fragment. Use `CartDataFromHandlers<typeof cartHandlers>` to type cart data in your own components and functions.",
   "InferredDoc": "The typed document that the Storefront API client creates when you pass a plain query string. The document carries the result and variables types from the query text.",
+  "ShopifyRouteTemplatesWithDefaults": "The route templates that defineShopifyRouteTemplates returns. The object has every standard route: your template for each route that you set, and Shopify's default template, such as `/products/:productHandle`, for each route that you leave out.",
   "ShopifyRouteHandler": "A route handler that createShopifyRouteHandler returns for one pathname and HTTP method. Call the handler with the route context to get a JSON, redirect, or error result, and read its `pathname` and `method` to see what it matches. The handler's context type comes from the annotated context parameter and defaults to `ShopifyRouteHandlerContext`.",
   "CartGetHandler": "Handles GET requests to `/api/cart` and returns the current cart. The handler also exposes the pathname and HTTP method that it matches.",
   "CartPostHandler": "Handles POST requests to `/api/cart` and runs the cart change that the request body describes. The handler also exposes the pathname and HTTP method that it matches.",

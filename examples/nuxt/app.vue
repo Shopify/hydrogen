@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { defaultI18n } from "@shared/config";
+import { resolveShopIdentity, type StorefrontModeConfig } from "@shared/storefront-mode";
 import { getShopifyScriptTags, initializeShopifyScripts } from "@shopify/hydrogen";
 
 import { CartProvider, useServerRenderedCart } from "~/storefront/cart";
-import { resolveShopIdentity } from "~/storefront/shop-identity";
-import type { StorefrontModeConfig } from "~/storefront/storefront-config";
+import { toHeadLink, toHeadScript } from "~/storefront/head-tags";
 import { routeTemplates } from "~/utils/route-templates";
 
 const route = useRoute();
@@ -27,11 +27,8 @@ const navigate = async (url: string) => {
 };
 
 useHead({
-  link: shopifyScriptTags.links.map(({ attributes }) => attributes),
-  script: shopifyScriptTags.scripts.map(({ attributes, innerHTML }) => ({
-    ...attributes,
-    ...(innerHTML ? { innerHTML } : {}),
-  })),
+  link: shopifyScriptTags.links.map(toHeadLink),
+  script: shopifyScriptTags.scripts.map(toHeadScript),
 });
 
 onMounted(() => {

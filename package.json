@@ -25,8 +25,8 @@
     "benchmark:harness": "node scripts/storefront-benchmark-harness/run-opencode-docker.ts",
     "typecheck": "turbo run typecheck",
     "libcheck": "turbo run libcheck --filter='./packages/*'",
-    "lint": "oxlint --max-warnings=0 packages/ examples/ templates/ scripts/bundle-size*.ts scripts/calver*.ts scripts/preview-template-dist*.ts scripts/test-local-https.ts scripts/workspace-vite.test.ts",
-    "lint:ci": "oxlint --format github --max-warnings=0 packages/ examples/ templates/ scripts/bundle-size*.ts scripts/calver*.ts scripts/preview-template-dist*.ts scripts/test-local-https.ts scripts/workspace-vite.test.ts",
+    "lint": "oxlint --max-warnings=0 packages/ examples/ templates/ scripts/bundle-size*.ts scripts/calver*.ts scripts/preview-template-dist*.ts scripts/test-local-https.ts scripts/workspace-vite.test.ts scripts/examples-mock-smoke.ts",
+    "lint:ci": "oxlint --format github --max-warnings=0 packages/ examples/ templates/ scripts/bundle-size*.ts scripts/calver*.ts scripts/preview-template-dist*.ts scripts/test-local-https.ts scripts/workspace-vite.test.ts scripts/examples-mock-smoke.ts",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "changeset": "changeset",
@@ -58,7 +58,21 @@
   "pnpm": {
     "overrides": {
       "@shopify/hydrogen": "workspace:*",
-      "@ai-sdk/provider-utils@3>undici": "6.29.1"
+      "tinypool@>=2 <2.1.2": "2.1.2",
+      "@ai-sdk/provider-utils@3>undici": "6.29.1",
+      "astro@6>esbuild": "^0.28.1",
+      "tsup@8>esbuild": "^0.28.1",
+      "@shopify/cli@3>esbuild": "^0.28.1",
+      "@mapbox/node-pre-gyp@2>tar": "^8.0.2",
+      "js-beautify@2>glob": "^14.0.6",
+      "editorconfig@3>minimatch": "^11.0.10",
+      "graphql-config@5>minimatch": "^11.0.10",
+      "readdir-glob@3>minimatch": "^11.0.10",
+      "miniflare@4>undici@>=7 <7.30.2": "7.30.2",
+      "miniflare@4>sharp@>=0.35 <0.35.5": "0.35.5",
+      "miniflare@4>ws@>=8 <8.23.1": "8.23.1",
+      "@graphql-tools/url-loader>@graphql-tools/wrap": "11.2.4",
+      "@graphql-tools/wrap>@graphql-tools/delegate": "12.3.2"
     },
     "onlyBuiltDependencies": [
       "lefthook"

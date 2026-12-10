@@ -146,7 +146,7 @@ function isMutuallyExclusive(filter: AvailableFilter): boolean {
     filter.type === "BOOLEAN" ||
     filter.values.some((v) => {
       const entries = filterInputToParamEntries(v.input);
-      return entries.length === 1 && entries[0].name === "filter.v.availability";
+      return entries.length === 1 && entries[0]?.name === "filter.v.availability";
     })
   );
 }

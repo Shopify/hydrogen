@@ -76,6 +76,7 @@ export type {
   StorefrontApi,
   StorefrontClient,
   StorefrontClientOptions,
+  StorefrontDeferredResult,
   StorefrontGraphql,
   StorefrontGraphqlOptions,
   StorefrontGraphqlResult,
@@ -187,9 +188,11 @@ export type {
 
 export { createCollectionReconciler, createCollectionStore } from "./collection";
 export type {
+  CollectionActionOptions,
   CollectionActions,
   CollectionReconciler,
   CollectionData,
+  CollectionHistoryStrategy,
   CollectionStore,
   CreateCollectionStoreOptions,
   ReconcilerCallbacks,
@@ -215,6 +218,12 @@ export {
 } from "./collection";
 export { getCollectionViewAttributes } from "./collection";
 export type { CollectionViewCollection, CollectionViewOptions } from "./collection";
+export { createCollectionController } from "./collection";
+export type {
+  CollectionController,
+  CollectionControllerStore,
+  CreateCollectionControllerOptions,
+} from "./collection";
 
 export {
   canAddToCart,

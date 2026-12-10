@@ -1,4 +1,4 @@
-import { importStandardEventsFromCDN } from "./standard-events";
+import { loadStandardEvents } from "./load-standard-events";
 
 /**
  * Tag name of the Standard Events view custom element, `shopify-view-event`.
@@ -24,7 +24,7 @@ let defined = false;
 export function defineViewEventElement(): void {
   if (typeof customElements === "undefined" || defined) return;
   defined = true;
-  void importStandardEventsFromCDN()
+  void loadStandardEvents()
     .then(({ createViewEventElement }) => {
       const register = () => {
         try {

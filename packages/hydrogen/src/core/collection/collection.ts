@@ -12,7 +12,16 @@ import {
   serializeCollectionParams,
 } from "./url";
 
-/** The collection handle and the search string that your loader fetched products for. */
+/** How the router records a collection navigation in the browser history. */
+export type CollectionHistoryStrategy = "push" | "replace";
+
+/** Options for collection store actions. */
+export type CollectionActionOptions = {
+  /** How the router records the navigation. The store passes the value to the browse change callback. */
+  history?: CollectionHistoryStrategy;
+};
+
+/** The collection and the search string that your loader fetched products for. */
 export type CollectionData = {
   /**
    * Collection handle, such as `shoes`.
@@ -26,6 +35,15 @@ export type CollectionData = {
    * Pass the exact string. The status stays `loading` until this string and the URL search hold the same filters, sort key, and sort direction.
    */
   dataSearch: string;
+  /**
+   * Collection ID, or `null` for a page without a collection record, such as an all-products page.
+   * Pass it with `productsCount` to send the `shopify:collection:view` and `shopify:collection:update` events.
+   */
+  id?: string | null;
+  /**
+   * Number of products that the page shows, from the same data as the results. The Storefront API has no product total for a collection.
+   */
+  productsCount?: number;
 };
 
 /**
@@ -63,8 +81,9 @@ export type CollectionStore = {
 
   /**
    * Adds the filter when it's inactive and removes the filter when it's active, then sets the status to `loading`.
+   * Pass `{ history: "push" }` to make the navigation add a history entry, such as for a link that the change replaces.
    */
-  toggleFilter(filter: ProductFilter): void;
+  toggleFilter(filter: ProductFilter, options?: CollectionActionOptions): void;
 
   /**
    * Changes the sort key and direction, then sets the status to `loading`.
@@ -74,8 +93,10 @@ export type CollectionStore = {
 
   /**
    * Clears all filters, restores the collection's default sort, and sets the status to `loading`.
+   * Pass `{ history: "push" }` to make the navigation add a history entry, such as for a link that the change replaces.
    */
   reset(): void;
+  reset(options?: CollectionActionOptions): void;
 
   /**
    * Returns `true` when the URL search params hold the same filters and sort as the store.
@@ -117,9 +138,9 @@ export type CollectionStore = {
 
   /**
    * Sets the callback that runs after each filter or sort change. Navigate to the new URL in the callback.
-   * Pass `null` to remove the callback.
+   * The callback receives the options of `toggleFilter` or `reset`, or an empty object. Pass `null` to remove the callback.
    */
-  setOnBrowseChange(callback: (() => void) | null): void;
+  setOnBrowseChange(callback: ((options: CollectionActionOptions) => void) | null): void;
 
   /**
    * Toggles the filter in a filter value's `input` JSON string from the Storefront API.
@@ -157,16 +178,71 @@ export type CreateCollectionStoreOptions = {
   urlSearch?: string;
   /**
    * Runs after each filter or sort change from a store method. Navigate to the new URL in the callback.
-   * Syncing from URL params and settling the store don't run the callback.
+   * The callback receives the options of `toggleFilter` or `reset`, or an empty object. Syncing from URL params and settling the store don't run the callback.
    */
-  onBrowseChange?: () => void;
+  onBrowseChange?: (options: CollectionActionOptions) => void;
 };
+
+/**
+ * Where a store change comes from: a store action of the customer, the URL (`syncFromParams`), or
+ * `settle()`.
+ *
+ * @internal
+ */
+export type StoreChangeSource = "action" | "sync" | "settle";
+
+/**
+ * Receives each store change and its source. For an action from `handleFormSubmit`, `form` is the
+ * submitted form. Runs after the store subscribers and before the browse change callback.
+ *
+ * @internal
+ */
+export type StoreChangeListener = (
+  state: CollectionState,
+  source: StoreChangeSource,
+  form?: HTMLFormElement,
+) => void;
 
 type CollectionStoreContext = {
   observable: ReturnType<typeof createObservable<CollectionState>>;
   handle: string;
-  onBrowseChange: (() => void) | null;
+  onBrowseChange: ((options: CollectionActionOptions) => void) | null;
+  onChange?: StoreChangeListener;
 };
+
+/**
+ * A store and a function that starts it again for another collection.
+ *
+ * @internal
+ */
+export interface ControlledStore {
+  store: CollectionStore;
+  /** Sets the handle, and reads the filters and sort from `urlSearch` again with an `idle` status. */
+  reinit(handle: string, urlSearch: string): void;
+}
+
+/**
+ * Creates a collection store that reports the source of each change to `onChange`.
+ *
+ * @internal
+ */
+export function createControlledStore(
+  data: CollectionData,
+  urlSearch: string,
+  onChange: StoreChangeListener,
+): ControlledStore {
+  const context = createContext({ data, urlSearch });
+  context.onChange = onChange;
+  return {
+    store: createStoreFromContext(context),
+    reinit(handle, nextUrlSearch) {
+      context.handle = handle;
+      context.observable.setState(() =>
+        buildInitialState({ data: { handle, dataSearch: "" }, urlSearch: nextUrlSearch }),
+      );
+    },
+  };
+}
 
 /**
  * Creates a store that holds the customer's filter and sort choices for one collection. Your loader fetches the products.
@@ -188,22 +264,26 @@ type CollectionStoreContext = {
  * @publicDocs
  */
 export function createCollectionStore(options: CreateCollectionStoreOptions): CollectionStore {
-  const initialState = buildInitialState(options);
+  return createStoreFromContext(createContext(options));
+}
 
-  const context: CollectionStoreContext = {
-    observable: createObservable<CollectionState>(initialState),
+function createContext(options: CreateCollectionStoreOptions): CollectionStoreContext {
+  return {
+    observable: createObservable<CollectionState>(buildInitialState(options)),
     handle: options.data.handle,
     onBrowseChange: options.onBrowseChange ?? null,
   };
+}
 
+function createStoreFromContext(context: CollectionStoreContext): CollectionStore {
   return {
     getState: () => context.observable.state,
     subscribe: (listener) => context.observable.subscribe(listener),
     setFilters: (filters) => applyBrowseChange(context, { filters: normalizeFilters(filters) }),
-    toggleFilter: (filter) => toggleFilter(context, filter),
+    toggleFilter: (filter, actionOptions) => toggleFilter(context, filter, actionOptions),
     setSortKey: (sortKey, reverse) =>
       applyBrowseChange(context, { sortKey, reverse: reverse ?? false }),
-    reset: () => resetStore(context),
+    reset: (actionOptions?: CollectionActionOptions) => resetStore(context, actionOptions),
     matchesParams: (searchParams) => matchesParams(context, searchParams),
     syncFromParams: (searchParams) => syncFromParams(context, searchParams),
     settle: () => settleStore(context),
@@ -254,18 +334,25 @@ function applyBrowseChange(
   context: CollectionStoreContext,
   change: BrowseChange,
   notify = true,
+  options: CollectionActionOptions = {},
+  form?: HTMLFormElement,
 ): void {
   context.observable.setState((prev) => {
     const merged = { ...prev, ...change, status: "loading" as const };
     merged.reverse = normalizeReverse(merged.sortKey, merged.reverse);
     return merged;
   });
+  context.onChange?.(context.observable.state, notify ? "action" : "sync", form);
   if (notify) {
-    context.onBrowseChange?.();
+    context.onBrowseChange?.(options);
   }
 }
 
-function toggleFilter(context: CollectionStoreContext, filter: ProductFilter): void {
+function toggleFilter(
+  context: CollectionStoreContext,
+  filter: ProductFilter,
+  options?: CollectionActionOptions,
+): void {
   const current = context.observable.state.filters;
   const isActive = current.some((f) => filterEquals(f, filter));
 
@@ -273,7 +360,7 @@ function toggleFilter(context: CollectionStoreContext, filter: ProductFilter): v
     ? current.filter((f) => !filterEquals(f, filter))
     : normalizeFilters([...current, filter]);
 
-  applyBrowseChange(context, { filters: next });
+  applyBrowseChange(context, { filters: next }, true, options);
 }
 
 function normalizeFilters(filters: ProductFilter[]): ProductFilter[] {
@@ -300,13 +387,18 @@ function normalizeFilters(filters: ProductFilter[]): ProductFilter[] {
   return normalized;
 }
 
-function resetStore(context: CollectionStoreContext): void {
+function resetStore(context: CollectionStoreContext, options?: CollectionActionOptions): void {
   const initial = createInitialCollectionState(context.handle);
-  applyBrowseChange(context, {
-    filters: initial.filters,
-    sortKey: initial.sortKey,
-    reverse: initial.reverse,
-  });
+  applyBrowseChange(
+    context,
+    {
+      filters: initial.filters,
+      sortKey: initial.sortKey,
+      reverse: initial.reverse,
+    },
+    true,
+    options,
+  );
 }
 
 function matchesParams(context: CollectionStoreContext, searchParams: URLSearchParams): boolean {
@@ -327,6 +419,7 @@ function syncFromParams(context: CollectionStoreContext, searchParams: URLSearch
       reverse: parsed.reverse,
       status: "loading",
     }));
+    context.onChange?.(context.observable.state, "sync");
     return;
   }
 
@@ -346,10 +439,9 @@ function syncFromParams(context: CollectionStoreContext, searchParams: URLSearch
 }
 
 function settleStore(context: CollectionStoreContext): void {
-  context.observable.setState((prev) => {
-    if (prev.status === "idle") return prev;
-    return { ...prev, status: "idle" };
-  });
+  if (context.observable.state.status === "idle") return;
+  context.observable.setState((prev) => ({ ...prev, status: "idle" }));
+  context.onChange?.(context.observable.state, "settle");
 }
 
 function handleFormSubmit(context: CollectionStoreContext, event: SubmitEvent): void {
@@ -377,7 +469,7 @@ function handleFormSubmit(context: CollectionStoreContext, event: SubmitEvent): 
     change.reverse = parsed.reverse;
   }
 
-  applyBrowseChange(context, change);
+  applyBrowseChange(context, change, true, {}, event.target);
 }
 
 function toggleFilterInput(context: CollectionStoreContext, input: string): void {

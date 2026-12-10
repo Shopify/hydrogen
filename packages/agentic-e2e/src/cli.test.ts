@@ -1,46 +1,56 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  attachStagehand,
-  STOPPED_AFTER_CART_CHANGES,
-  type AgentOutcome,
-  type AgentRunInput,
-} from "./agent/stagehand-agent.ts";
+import { attachStagehand, type AgentOutcome } from "./agent/stagehand-agent.ts";
 import { createBrowserSession } from "./browser/session.ts";
+import { formatResultLine, main, parseCliArgs, suiteExitCode, USAGE } from "./cli.ts";
+import type { RunResult } from "./run.ts";
 import {
-  formatResultLine,
-  main,
-  parseCliArgs,
-  suiteExitCode,
-  TEST_NAMES,
-  USAGE,
-  type RunResult,
-} from "./cli.ts";
-import { ADD_EVENT_NAME, AddEventLog, observeAddEvents } from "./shopify/add-events.ts";
-import {
+  pinCollectionProduct,
   pinNonDefaultVariant,
   pinVariant,
   pinVariantWithTwoUnits,
+  type PinnedCollectionProduct,
   type PinnedVariant,
 } from "./shopify/catalog.ts";
+import { readCheckoutCart } from "./shopify/checkout-cart.ts";
+import { observeStandardEvents } from "./shopify/standard-events.ts";
 import { discoverContext, type StorefrontContext } from "./shopify/storefront.ts";
 import { SPINNER_INTERVAL_MS } from "./spinner.ts";
+import {
+  addAndReject,
+  addAndSettle,
+  addThenNavigate,
+  calls,
+  cartChanges,
+  fakeAgentRun,
+  recordAdd,
+  recordOutcome,
+  resetFakeAgentRun,
+  views,
+  type Script,
+} from "./test-fixtures/fake-agent-run.ts";
+import { TEST_NAMES } from "./tests.ts";
 
 vi.mock("./browser/session.ts", () => ({ createBrowserSession: vi.fn() }));
 vi.mock("./agent/stagehand-agent.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./agent/stagehand-agent.ts")>()),
   attachStagehand: vi.fn(),
 }));
-vi.mock("./shopify/add-events.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./shopify/add-events.ts")>()),
-  observeAddEvents: vi.fn(),
+vi.mock("./shopify/standard-events.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./shopify/standard-events.ts")>()),
+  observeStandardEvents: vi.fn(),
 }));
 vi.mock("./shopify/storefront.ts", () => ({ discoverContext: vi.fn() }));
+vi.mock("./shopify/checkout-cart.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./shopify/checkout-cart.ts")>()),
+  readCheckoutCart: vi.fn(),
+}));
 vi.mock("./shopify/catalog.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./shopify/catalog.ts")>()),
   pinVariant: vi.fn(),
   pinNonDefaultVariant: vi.fn(),
   pinVariantWithTwoUnits: vi.fn(),
+  pinCollectionProduct: vi.fn(),
 }));
 
 const KEY = "sk-secret-proxy-key-123";
@@ -73,10 +83,28 @@ const THIRD_PINNED: PinnedVariant = {
 };
 const PASS_REASON =
   "One add event held exactly 1 unit of the pinned variant and resolved with a cart, without cart user errors or stock or availability warnings.";
-const VALID_TESTS = "Valid tests: add-to-cart, choose-a-variant, change-quantity-and-remove.";
-const NO_ADD = "No add Standard Event was recorded by the time Stagehand was disconnected.";
-const CLAIMED_ADD =
-  "The agent reports that it added the item, but no shopify:cart:lines-update event was dispatched.";
+const VALID_TESTS =
+  "Valid tests: add-to-cart, choose-a-variant, change-quantity-and-remove, browse-from-collection, hand-off-to-checkout.";
+const ALL_TESTS = [
+  "add-to-cart",
+  "choose-a-variant",
+  "change-quantity-and-remove",
+  "browse-from-collection",
+  "hand-off-to-checkout",
+];
+/** The pin of browse-from-collection. */
+const BROWSE_PINNED: PinnedCollectionProduct = {
+  collectionHandle: "frontpage",
+  productHandle: "lamp",
+  productTitle: "Lamp",
+};
+const BROWSE_PASS_REASON =
+  "The collection page dispatched shopify:collection:view for the pinned collection, and then the pinned product's page dispatched shopify:product:view.";
+/** The `agent` field of a browse-from-collection run that the product page view stopped. */
+const STOPPED_AT_PRODUCT: AgentOutcome = {
+  completed: false,
+  reason: "Stopped by the command after the product page opened.",
+};
 /** The `agent` field of a run that the first add event stopped. */
 const STOPPED: AgentOutcome = {
   completed: false,
@@ -89,25 +117,37 @@ const STOPPED_AFTER_CHANGES: AgentOutcome = {
 };
 const LINE_PASS_REASON =
   "The cart line went 1, 2, 1, removed, and every cart event resolved without cart user errors.";
-/** A Hydrogen-shaped cart line ID: it holds the cart token. */
-const LINE_ID = "gid://shopify/CartLine/1?cart=secret-cart-token";
+const CHECKOUT_PASS_REASON =
+  "The browser navigated to checkout, and the Storefront API cart of that checkout holds the pinned variant.";
+/** The `agent` field of a hand-off-to-checkout run that the checkout navigation stopped. */
+const STOPPED_AT_CHECKOUT: AgentOutcome = {
+  completed: false,
+  reason: "Stopped by the command after the browser navigated to checkout.",
+};
+/** The views of a browse-from-collection run that passes. */
+const browseViews = (): Script =>
+  views(
+    { collection: BROWSE_PINNED.collectionHandle },
+    { context: "page", product: BROWSE_PINNED.productHandle },
+  );
+/** One script for each test of a run without --test, in list order, each of which passes. */
+const PASS_SCRIPTS: Script[] = [
+  addAndSettle(),
+  addAndSettle(),
+  cartChanges(),
+  browseViews(),
+  addThenNavigate(),
+];
 
 let stdout: string[];
 let stderr: string[];
 /** Every stdout and stderr write in order, to check the order across the two streams. */
 let writes: Array<[stream: "stdout" | "stderr", chunk: string]>;
-/** Calls in order, to check the order of work. */
-let calls: string[];
-/** The add event log of the current run. */
-let log: AddEventLog;
-/** The arguments of each call of the log's wait. */
-let waits: Array<{ ms: number; signal: AbortSignal }>;
 
 beforeEach(() => {
   stdout = [];
   stderr = [];
-  calls = [];
-  waits = [];
+  resetFakeAgentRun();
   vi.stubEnv("SHOPIFY_PROXY_KEY", KEY);
   vi.mocked(discoverContext).mockImplementation(async () => {
     calls.push("context");
@@ -125,10 +165,14 @@ beforeEach(() => {
     calls.push("pin two units");
     return { status: "pinned", pinned: PINNED };
   });
-  vi.mocked(observeAddEvents).mockImplementation(async () => {
-    calls.push("observe");
-    log = new AddEventLog();
-    return log;
+  vi.mocked(pinCollectionProduct).mockImplementation(async () => {
+    calls.push("pin collection product");
+    return { status: "pinned", pinned: BROWSE_PINNED };
+  });
+  // The checkout's cart holds the pinned variant.
+  vi.mocked(readCheckoutCart).mockImplementation(async () => {
+    calls.push("cart read");
+    return [{ variantId: PINNED.variantId, quantity: 1 }];
   });
   writes = [];
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
@@ -155,7 +199,9 @@ afterEach(() => {
   vi.mocked(pinVariant).mockReset();
   vi.mocked(pinNonDefaultVariant).mockReset();
   vi.mocked(pinVariantWithTwoUnits).mockReset();
-  vi.mocked(observeAddEvents).mockReset();
+  vi.mocked(pinCollectionProduct).mockReset();
+  vi.mocked(readCheckoutCart).mockReset();
+  vi.mocked(observeStandardEvents).mockReset();
 });
 
 describe("parseCliArgs", () => {
@@ -175,7 +221,7 @@ describe("parseCliArgs", () => {
     expect(parseCliArgs(["https://shop.example"])).toEqual({
       kind: "run",
       url: new URL("https://shop.example"),
-      tests: ["add-to-cart", "choose-a-variant", "change-quantity-and-remove"],
+      tests: ALL_TESTS,
       json: false,
     });
   });
@@ -205,7 +251,7 @@ describe("parseCliArgs", () => {
     expect(parseCliArgs(argv)).toEqual({
       kind: "run",
       url: new URL("https://shop.example"),
-      tests: ["add-to-cart", "choose-a-variant", "change-quantity-and-remove"],
+      tests: ALL_TESTS,
       json: true,
     });
   });
@@ -318,7 +364,7 @@ describe("formatResultLine", () => {
 });
 
 describe("suiteExitCode", () => {
-  it.each<{ statuses: RunResult["status"][]; code: number }>([
+  it.each<{ statuses: RunResult<unknown>["status"][]; code: number }>([
     { statuses: ["pass"], code: 0 },
     { statuses: ["fail"], code: 1 },
     { statuses: ["indeterminate"], code: 2 },
@@ -385,350 +431,6 @@ describe("main", () => {
     expect(createBrowserSession).not.toHaveBeenCalled();
   });
 
-  it("stops the agent at the first add event, then detaches, waits for the outcome, and passes", async () => {
-    const { session, agent } = fakes({ settle: "in-wait" });
-
-    await expect(
-      main(["https://shop.example/?x=1#top", "--test", "add-to-cart", "--json"]),
-    ).resolves.toBe(0);
-
-    expect(results()).toEqual([
-      {
-        test: "add-to-cart",
-        status: "pass",
-        reason: PASS_REASON,
-        context: CONTEXT,
-        pinned: PINNED,
-        agent: STOPPED,
-      },
-    ]);
-    expect(calls).toEqual([
-      "context",
-      "pin",
-      "observe",
-      "attach",
-      "goto",
-      "ready",
-      "run",
-      "add",
-      "stop",
-      "detach",
-      "wait",
-      "settled",
-      "detach",
-      "close",
-    ]);
-    const storefrontUrl = new URL("https://shop.example/?x=1#top");
-    expect(discoverContext).toHaveBeenCalledWith(storefrontUrl, expect.any(AbortSignal));
-    expect(pinVariant).toHaveBeenCalledWith(storefrontUrl, CONTEXT, expect.any(AbortSignal));
-    expect(pinNonDefaultVariant).not.toHaveBeenCalled();
-    expect(observeAddEvents).toHaveBeenCalledWith(session.page);
-    expect(session.page.goto).toHaveBeenCalledWith(
-      "https://shop.example/products/board",
-      expect.anything(),
-    );
-    expect(attachStagehand).toHaveBeenCalledWith("ws://browser");
-    expect(agent.run).toHaveBeenCalledWith({
-      page: session.page,
-      task: expect.stringContaining("Add exactly 1 unit of that variant to the cart."),
-      model: expect.objectContaining({
-        apiKey: KEY,
-      }),
-      interrupt: expect.any(AbortSignal),
-      stop: expect.any(AbortSignal),
-      stopReason: "Stopped by the command after the add event.",
-    });
-    // The task names the run's market from the Storefront API context.
-    expect(agent.run).toHaveBeenCalledWith(
-      expect.objectContaining({
-        task: expect.stringContaining(
-          'Shop in the "Canada" store (language "Français", prices in "CAD")',
-        ),
-      }),
-    );
-    // The stop signal is not the interrupt.
-    const { interrupt, stop } = agent.run.mock.calls[0]?.[0] ?? {};
-    expect(stop?.aborted).toBe(true);
-    expect(interrupt?.aborted).toBe(false);
-    // The wait has the 5000 ms limit and ends on the interrupt.
-    expect(waits).toEqual([{ ms: 5_000, signal: interrupt }]);
-    expect(stdout.join("") + stderr.join("")).not.toContain(KEY);
-  });
-
-  it("pins with pinNonDefaultVariant for --test choose-a-variant and prints test first", async () => {
-    const { agent } = fakes();
-
-    await expect(
-      main(["https://shop.example", "--test", "choose-a-variant", "--json"]),
-    ).resolves.toBe(0);
-
-    expect(results()).toEqual([
-      {
-        test: "choose-a-variant",
-        status: "pass",
-        reason: PASS_REASON,
-        context: CONTEXT,
-        pinned: PINNED,
-        agent: STOPPED,
-      },
-    ]);
-    expect(stdout.join("")).toMatch(/^\{"test":"choose-a-variant","status":"pass",/);
-    expect(calls.slice(0, 2)).toEqual(["context", "pin non-default"]);
-    expect(pinNonDefaultVariant).toHaveBeenCalledWith(
-      new URL("https://shop.example"),
-      CONTEXT,
-      expect.any(AbortSignal),
-    );
-    expect(pinVariant).not.toHaveBeenCalled();
-    expect(stderr).toContain(`Pinned variant ${PINNED.variantId} of board for choose-a-variant\n`);
-    // The same add task as add-to-cart, with the pinned variant's options.
-    expect(agent.run).toHaveBeenCalledWith(
-      expect.objectContaining({
-        task: expect.stringContaining(
-          `Select the variant with these options (JSON data): ${JSON.stringify(PINNED.selectedOptions)}.`,
-        ),
-      }),
-    );
-  });
-
-  it("reports skipped with the test name for choose-a-variant and starts no browser", async () => {
-    const reason =
-      "No product with at least 2 variants available for sale: the catalog was searched to the end.";
-    vi.mocked(pinNonDefaultVariant).mockResolvedValue({ status: "skipped", reason });
-
-    await expect(
-      main(["https://shop.example", "--test", "choose-a-variant", "--json"]),
-    ).resolves.toBe(3);
-
-    expect(results()).toEqual([
-      { test: "choose-a-variant", status: "skipped", reason, context: CONTEXT },
-    ]);
-    expect(createBrowserSession).not.toHaveBeenCalled();
-  });
-
-  it("pins with pinVariantWithTwoUnits for change-quantity-and-remove, stops after the cart changes, and passes", async () => {
-    const { session, agent } = fakes();
-    const run = main(["https://shop.example", "--test", "change-quantity-and-remove", "--json"]);
-
-    await expect(run).resolves.toBe(0);
-
-    expect(results()).toEqual([
-      {
-        test: "change-quantity-and-remove",
-        status: "pass",
-        reason: LINE_PASS_REASON,
-        context: CONTEXT,
-        pinned: PINNED,
-        agent: STOPPED_AFTER_CHANGES,
-      },
-    ]);
-    expect(pinVariantWithTwoUnits).toHaveBeenCalledWith(
-      new URL("https://shop.example"),
-      CONTEXT,
-      expect.any(AbortSignal),
-    );
-    expect(pinVariant).not.toHaveBeenCalled();
-    expect(pinNonDefaultVariant).not.toHaveBeenCalled();
-    // The add does not stop this test: the remove result does.
-    expect(calls).toEqual([
-      "context",
-      "pin two units",
-      "observe",
-      "attach",
-      "goto",
-      "ready",
-      "run",
-      "add",
-      "settled",
-      "change 2",
-      "change 1",
-      "change 0",
-      "stop",
-      "detach",
-      "wait",
-      "detach",
-      "close",
-    ]);
-    expect(agent.run).toHaveBeenCalledWith({
-      page: session.page,
-      task: expect.stringContaining(
-        "Then remove the item with the cart's remove control, not by decreasing the quantity.",
-      ),
-      model: expect.objectContaining({ apiKey: KEY }),
-      interrupt: expect.any(AbortSignal),
-      stop: expect.any(AbortSignal),
-      stopReason: "Stopped by the command after the cart changes.",
-    });
-    const task = agent.run.mock.calls[0]?.[0].task;
-    expect(task).toContain('Shop in the "Canada" store (language "Français", prices in "CAD")');
-    expect(task).not.toContain("Do not open the cart");
-    expect(waits).toHaveLength(1);
-    // The cart line ID holds the cart token: it is never printed.
-    expect(stdout.join("") + stderr.join("")).not.toContain("secret-cart-token");
-  });
-
-  it.each([
-    {
-      completed: true,
-      code: 1,
-      status: "fail",
-      reason:
-        "The agent reports that it completed the task, but the cart line went only 1, 2. Expected 1, 2, 1, removed.",
-    },
-    {
-      completed: false,
-      code: 2,
-      status: "indeterminate",
-      reason:
-        "The cart line went 1, 2 by the time Stagehand was disconnected. Expected 1, 2, 1, removed.",
-    },
-  ])(
-    "gives $status for change-quantity-and-remove when the agent ends after the plus with completed $completed",
-    async ({ completed, code, status, reason }) => {
-      const outcome: AgentOutcome = completed
-        ? { completed: true, summary: "Done." }
-        : { completed: false, reason: "The agent did not confirm that it completed the task." };
-      fakes({ cartSteps: [2], outcome });
-
-      await expect(
-        main(["https://shop.example", "--test", "change-quantity-and-remove", "--json"]),
-      ).resolves.toBe(code);
-
-      expect(results()).toEqual([
-        {
-          test: "change-quantity-and-remove",
-          status,
-          reason,
-          context: CONTEXT,
-          pinned: PINNED,
-          agent: outcome,
-        },
-      ]);
-      expect(calls).not.toContain("stop");
-    },
-  );
-
-  it("fails with exit 1 when the add promise was rejected", async () => {
-    fakes({ settle: "rejected" });
-
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      1,
-    );
-
-    expect(results()).toEqual([
-      {
-        test: "add-to-cart",
-        status: "fail",
-        reason: "An add event promise was rejected.",
-        context: CONTEXT,
-        pinned: PINNED,
-        agent: STOPPED,
-      },
-    ]);
-  });
-
-  it("fails with exit 1 when the agent confirms completion but no add event was dispatched", async () => {
-    const { agent } = fakes({ adds: false });
-
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      1,
-    );
-
-    expect(results()).toEqual([
-      {
-        test: "add-to-cart",
-        status: "fail",
-        reason: CLAIMED_ADD,
-        context: CONTEXT,
-        pinned: PINNED,
-        agent: { completed: true, summary: "Added." },
-      },
-    ]);
-    expect(agent.detach).toHaveBeenCalled();
-  });
-
-  it("is indeterminate with the agent's final message when the agent ends with no add event and no completion", async () => {
-    const outcome: AgentOutcome = {
-      completed: false,
-      reason: "The agent reached the 20-step limit.",
-      message: "I could not find the Add to cart button.",
-    };
-    const { agent } = fakes({ adds: false, outcome });
-
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      2,
-    );
-
-    expect(results()).toEqual([
-      {
-        test: "add-to-cart",
-        status: "indeterminate",
-        reason: NO_ADD,
-        context: CONTEXT,
-        pinned: PINNED,
-        agent: {
-          completed: false,
-          reason: "The agent reached the 20-step limit.",
-          message: "I could not find the Add to cart button.",
-        },
-      },
-    ]);
-    expect(agent.detach).toHaveBeenCalled();
-  });
-
-  it("evaluates an add that reaches Node after the agent ended by itself, before the detach", async () => {
-    const { agent } = fakes({ adds: false });
-    // `run` already returned. The add input and its rejected outcome arrive during the detach.
-    agent.detach.mockImplementationOnce(async () => {
-      calls.push("detach");
-      recordAdd();
-      recordOutcome("failed");
-    });
-
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      1,
-    );
-
-    expect(results()).toEqual([
-      {
-        test: "add-to-cart",
-        status: "fail",
-        reason: "An add event promise was rejected.",
-        context: CONTEXT,
-        pinned: PINNED,
-        agent: { completed: true, summary: "Added." },
-      },
-    ]);
-  });
-
-  it("ignores a settled add recorded before the agent started", async () => {
-    fakes({ adds: false });
-    vi.mocked(observeAddEvents).mockImplementation(async () => {
-      log = new AddEventLog();
-      // Recorded before `agent.run` is called. Nothing is recorded after it.
-      recordAdd();
-      recordOutcome("settled");
-      return log;
-    });
-
-    // The early add does not count: the agent's completion then meets no add event.
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      1,
-    );
-
-    expect(results()).toEqual([
-      {
-        test: "add-to-cart",
-        status: "fail",
-        reason: CLAIMED_ADD,
-        context: CONTEXT,
-        pinned: PINNED,
-        agent: { completed: true, summary: "Added." },
-      },
-    ]);
-    expect(log.events).toHaveLength(2);
-  });
-
   it("reports a missing SHOPIFY_PROXY_KEY with the test name for choose-a-variant", async () => {
     vi.stubEnv("SHOPIFY_PROXY_KEY", undefined);
 
@@ -756,43 +458,6 @@ describe("main", () => {
     expect(createBrowserSession).not.toHaveBeenCalled();
   });
 
-  it("reports skipped with the context, exits 3, and starts no browser when no variant is eligible", async () => {
-    const reason = "No eligible variant: the catalog was searched to the end.";
-    vi.mocked(pinVariant).mockResolvedValue({ status: "skipped", reason });
-
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      3,
-    );
-
-    expect(results()).toEqual([
-      { test: "add-to-cart", status: "skipped", reason, context: CONTEXT },
-    ]);
-    expect(createBrowserSession).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    {
-      step: "localization",
-      fail: () => vi.mocked(discoverContext).mockRejectedValue(new Error("GraphQL errors: Down")),
-      reason: "Storefront API localization failed: GraphQL errors: Down",
-    },
-    {
-      step: "catalog pin",
-      fail: () =>
-        vi.mocked(pinVariant).mockRejectedValue(new Error("Invalid response data: products: x")),
-      reason: "Storefront API catalog pin failed: Invalid response data: products: x",
-    },
-  ])("reports a $step error as indeterminate and starts no browser", async ({ fail, reason }) => {
-    fail();
-
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      2,
-    );
-
-    expect(results()).toEqual([{ test: "add-to-cart", status: "indeterminate", reason }]);
-    expect(createBrowserSession).not.toHaveBeenCalled();
-  });
-
   it("stops on SIGINT during the Storefront API step and starts no browser", async () => {
     const { promise: requesting, resolve: requestStarted } = Promise.withResolvers<void>();
     let requestSignal: AbortSignal | undefined;
@@ -816,115 +481,11 @@ describe("main", () => {
     expect(createBrowserSession).not.toHaveBeenCalled();
   });
 
-  it.each([
-    {
-      cause: "a navigation error",
-      page: { goto: async () => Promise.reject(new Error("net::ERR_NAME_NOT_RESOLVED\nCall log")) },
-      reason: "net::ERR_NAME_NOT_RESOLVED",
-    },
-    {
-      cause: "an HTTP error status",
-      page: { goto: async () => ({ status: () => 404 }) },
-      reason: "HTTP 404",
-    },
-    {
-      cause: "a page that is not observable",
-      page: { waitForFunction: async () => Promise.reject(new Error("Timeout 15000ms exceeded.")) },
-      reason: "Page did not become observable in 15000 ms.",
-    },
-  ])("reports $cause as indeterminate without running the agent", async ({ page, reason }) => {
-    const { session, agent } = fakes({ page });
-
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      2,
-    );
-
-    expect(results()).toEqual([
-      { test: "add-to-cart", status: "indeterminate", reason, context: CONTEXT, pinned: PINNED },
-    ]);
-    expect(agent.run).not.toHaveBeenCalled();
-    expect(agent.detach).toHaveBeenCalled();
-    expect(session.close).toHaveBeenCalledOnce();
-  });
-
-  it("reports indeterminate when Stagehand cannot attach", async () => {
-    const { session } = fakes();
-    vi.mocked(attachStagehand).mockRejectedValue(
-      new Error("Failed to attach Stagehand: no connection in 15000 ms"),
-    );
-
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      2,
-    );
-
-    expect(results()).toEqual([
-      {
-        test: "add-to-cart",
-        status: "indeterminate",
-        reason: "Failed to attach Stagehand: no connection in 15000 ms",
-        context: CONTEXT,
-        pinned: PINNED,
-      },
-    ]);
-    expect(session.page.goto).not.toHaveBeenCalled();
-    expect(session.close).toHaveBeenCalledOnce();
-  });
-
-  it("reports indeterminate without a verdict when the release after an add is not confirmed", async () => {
-    const { session, agent } = fakes();
-    agent.detach.mockRejectedValue(
-      new Error("Stagehand did not release the browser: no confirmation in 2000 ms"),
-    );
-
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      2,
-    );
-
-    expect(results()).toEqual([
-      {
-        test: "add-to-cart",
-        status: "indeterminate",
-        reason: "Stagehand did not release the browser: no confirmation in 2000 ms",
-        context: CONTEXT,
-        pinned: PINNED,
-        agent: STOPPED,
-      },
-    ]);
-    // No evaluation without a confirmed release.
-    expect(calls).not.toContain("wait");
-    expect(session.close).toHaveBeenCalledOnce();
-  });
-
-  it("stops on SIGINT during the detach after a settled add, with no wait", async () => {
-    const { agent, session } = fakes();
-    agent.detach.mockImplementationOnce(async () => {
-      calls.push("detach");
-      process.emit("SIGINT", "SIGINT");
-    });
-
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      2,
-    );
-
-    expect(results()).toEqual([
-      {
-        test: "add-to-cart",
-        status: "indeterminate",
-        reason: "Interrupted by SIGINT.",
-        context: CONTEXT,
-        pinned: PINNED,
-        agent: STOPPED,
-      },
-    ]);
-    expect(calls).not.toContain("wait");
-    expect(session.close).toHaveBeenCalledOnce();
-  });
-
   it.each<NodeJS.Signals>(["SIGINT", "SIGTERM", "SIGHUP"])(
     "stops on %s during the agent run, detaches, closes, and reports indeterminate",
     async (signal) => {
       const { promise: running, resolve: runStarted } = Promise.withResolvers<void>();
-      const { session, agent } = fakes();
+      const { session, agent } = fakeAgentRun();
       // A run that only ends through its signal, like the real agent module.
       agent.run.mockImplementation(async ({ interrupt }) => {
         runStarted();
@@ -953,34 +514,6 @@ describe("main", () => {
       expect(process.listenerCount(signal)).toBe(listenersBefore);
     },
   );
-
-  it("stops on SIGINT during navigation and closes the browser", async () => {
-    const { promise: navigating, resolve: gotoStarted } = Promise.withResolvers<void>();
-    const { session } = fakes({
-      page: {
-        goto: async () => {
-          gotoStarted();
-          return new Promise(() => undefined);
-        },
-      },
-    });
-
-    const run = main(["https://shop.example", "--test", "add-to-cart", "--json"]);
-    await navigating;
-    process.emit("SIGINT", "SIGINT");
-
-    await expect(run).resolves.toBe(2);
-    expect(results()).toEqual([
-      {
-        test: "add-to-cart",
-        status: "indeterminate",
-        reason: "Interrupted by SIGINT.",
-        context: CONTEXT,
-        pinned: PINNED,
-      },
-    ]);
-    expect(session.close).toHaveBeenCalledOnce();
-  });
 
   it("passes the interrupt signal to browser startup and reports a cancelled start", async () => {
     // A startup that ends only when its signal aborts, like the real session.
@@ -1011,47 +544,50 @@ describe("main", () => {
     ]);
     expect(process.listenerCount("SIGTERM")).toBe(listenersBefore);
   });
-
-  it("still prints the result when browser cleanup fails", async () => {
-    const { session } = fakes();
-    session.close.mockRejectedValue(new Error("profile is busy"));
-
-    await expect(main(["https://shop.example", "--test", "add-to-cart", "--json"])).resolves.toBe(
-      0,
-    );
-
-    expect(results()).toEqual([expect.objectContaining({ test: "add-to-cart", status: "pass" })]);
-    expect(stderr.join("")).toContain("Cleanup failed: profile is busy");
-  });
 });
 
 describe("main with every test", () => {
   const SUITE = ["https://shop.example", "--json"];
+  /** The pass reason and agent field of each test with the fake pin and agent. */
+  const PASS_FIELDS: Record<string, { reason: string; agent: AgentOutcome }> = {
+    "add-to-cart": { reason: PASS_REASON, agent: STOPPED },
+    "choose-a-variant": { reason: PASS_REASON, agent: STOPPED },
+    "change-quantity-and-remove": { reason: LINE_PASS_REASON, agent: STOPPED_AFTER_CHANGES },
+    "browse-from-collection": { reason: BROWSE_PASS_REASON, agent: STOPPED_AT_PRODUCT },
+    "hand-off-to-checkout": { reason: CHECKOUT_PASS_REASON, agent: STOPPED_AT_CHECKOUT },
+  };
   /** The pass line of `test` with the fake pin and agent. */
-  const passLine = (test: string, pinned = PINNED) =>
-    test === "change-quantity-and-remove"
-      ? {
-          test,
-          status: "pass",
-          reason: LINE_PASS_REASON,
-          context: CONTEXT,
-          pinned,
-          agent: STOPPED_AFTER_CHANGES,
-        }
-      : { test, status: "pass", reason: PASS_REASON, context: CONTEXT, pinned, agent: STOPPED };
+  const passLine = (test: string, pinned: PinnedVariant | PinnedCollectionProduct = PINNED) => ({
+    test,
+    status: "pass",
+    reason: PASS_FIELDS[test]?.reason,
+    context: CONTEXT,
+    pinned: test === "browse-from-collection" ? BROWSE_PINNED : pinned,
+    agent: PASS_FIELDS[test]?.agent,
+  });
 
   it("runs every test in list order, each with its own pin and browser session, and reads the context once", async () => {
     // Each run adds its own pinned variant, as the page of that pin would.
-    const { session, agent } = fakes({
-      addedVariants: [PINNED.variantId, OTHER_PINNED.variantId, THIRD_PINNED.variantId],
+    const { session, agent } = fakeAgentRun({
+      scripts: [
+        addAndSettle(PINNED.variantId),
+        addAndSettle(OTHER_PINNED.variantId),
+        cartChanges([2, 1, 0], THIRD_PINNED.variantId),
+        browseViews(),
+        addThenNavigate(undefined, PINNED.variantId),
+      ],
     });
     const listenersBefore = process.listenerCount("SIGINT");
     const listenersInRun: number[] = [];
     let printedBeforeSecondPin: unknown[] = [];
     let printedBeforeThirdPin: unknown[] = [];
+    let printedBeforeFourthPin: unknown[] = [];
+    let printedBeforeFifthPin: unknown[] = [];
+    // add-to-cart and hand-off-to-checkout both pin with `pinVariant`.
     vi.mocked(pinVariant).mockImplementation(async () => {
       calls.push("pin");
       listenersInRun.push(process.listenerCount("SIGINT"));
+      if (vi.mocked(pinVariant).mock.calls.length === 2) printedBeforeFifthPin = results();
       return { status: "pinned", pinned: PINNED };
     });
     vi.mocked(pinNonDefaultVariant).mockImplementation(async () => {
@@ -1066,6 +602,12 @@ describe("main with every test", () => {
       printedBeforeThirdPin = results();
       return { status: "pinned", pinned: THIRD_PINNED };
     });
+    vi.mocked(pinCollectionProduct).mockImplementation(async () => {
+      calls.push("pin collection product");
+      listenersInRun.push(process.listenerCount("SIGINT"));
+      printedBeforeFourthPin = results();
+      return { status: "pinned", pinned: BROWSE_PINNED };
+    });
 
     await expect(main(SUITE)).resolves.toBe(0);
 
@@ -1074,8 +616,10 @@ describe("main with every test", () => {
       passLine("add-to-cart"),
       passLine("choose-a-variant", OTHER_PINNED),
       passLine("change-quantity-and-remove", THIRD_PINNED),
+      passLine("browse-from-collection"),
+      passLine("hand-off-to-checkout"),
     ]);
-    expect(session.page.goto).toHaveBeenCalledTimes(3);
+    expect(session.page.goto).toHaveBeenCalledTimes(5);
     expect(session.page.goto).toHaveBeenNthCalledWith(
       1,
       "https://shop.example/products/board",
@@ -1091,7 +635,19 @@ describe("main with every test", () => {
       "https://shop.example/products/mug",
       expect.anything(),
     );
-    const [firstTask, secondTask, thirdTask] = agent.run.mock.calls.map(([input]) => input.task);
+    expect(session.page.goto).toHaveBeenNthCalledWith(
+      4,
+      "https://shop.example/collections/frontpage",
+      expect.anything(),
+    );
+    expect(session.page.goto).toHaveBeenNthCalledWith(
+      5,
+      "https://shop.example/products/board",
+      expect.anything(),
+    );
+    const [firstTask, secondTask, thirdTask, fourthTask, fifthTask] = agent.run.mock.calls.map(
+      ([input]) => input.task,
+    );
     expect(firstTask).toContain('the product titled "Board"');
     expect(firstTask).not.toContain('the product titled "Tee"');
     expect(firstTask).not.toContain('the product titled "Mug"');
@@ -1103,8 +659,12 @@ describe("main with every test", () => {
     expect(thirdTask).not.toContain('the product titled "Board"');
     expect(thirdTask).not.toContain('the product titled "Tee"');
     expect(thirdTask).toContain(JSON.stringify(THIRD_PINNED.selectedOptions));
+    expect(fourthTask).toContain('the product titled "Lamp"');
+    expect(fourthTask).not.toContain('the product titled "Mug"');
+    expect(fifthTask).toContain('the product titled "Board"');
+    expect(fifthTask).toContain("go to checkout with the store's Checkout button");
     expect(stdout.join("")).toMatch(
-      /^\{"test":"add-to-cart","status":"pass",.*\n\{"test":"choose-a-variant","status":"pass",.*\n\{"test":"change-quantity-and-remove","status":"pass",.*\n$/,
+      /^\{"test":"add-to-cart","status":"pass",.*\n\{"test":"choose-a-variant","status":"pass",.*\n\{"test":"change-quantity-and-remove","status":"pass",.*\n\{"test":"browse-from-collection","status":"pass",.*\n\{"test":"hand-off-to-checkout","status":"pass",.*\n$/,
     );
     // Each line is printed when its test ends, before the next test starts.
     expect(printedBeforeSecondPin).toEqual([passLine("add-to-cart")]);
@@ -1112,11 +672,31 @@ describe("main with every test", () => {
       passLine("add-to-cart"),
       passLine("choose-a-variant", OTHER_PINNED),
     ]);
+    expect(printedBeforeFourthPin).toEqual([
+      passLine("add-to-cart"),
+      passLine("choose-a-variant", OTHER_PINNED),
+      passLine("change-quantity-and-remove", THIRD_PINNED),
+    ]);
+    expect(printedBeforeFifthPin).toEqual([
+      passLine("add-to-cart"),
+      passLine("choose-a-variant", OTHER_PINNED),
+      passLine("change-quantity-and-remove", THIRD_PINNED),
+      passLine("browse-from-collection"),
+    ]);
     // One context read. Each test pins with its own function, in its own browser session, and
     // each session is closed before the next test starts.
     expect(
       calls.filter((call) =>
-        ["context", "pin", "pin non-default", "pin two units", "observe", "close"].includes(call),
+        [
+          "context",
+          "pin",
+          "pin non-default",
+          "pin two units",
+          "pin collection product",
+          "observe",
+          "cart read",
+          "close",
+        ].includes(call),
       ),
     ).toEqual([
       "context",
@@ -1129,30 +709,63 @@ describe("main with every test", () => {
       "pin two units",
       "observe",
       "close",
+      "pin collection product",
+      "observe",
+      "close",
+      "pin",
+      "observe",
+      "cart read",
+      "close",
     ]);
     expect(discoverContext).toHaveBeenCalledOnce();
-    expect(pinVariant).toHaveBeenCalledOnce();
+    expect(discoverContext).toHaveBeenCalledWith(
+      new URL("https://shop.example"),
+      expect.any(AbortSignal),
+    );
+    // The model of every agent run has the key from SHOPIFY_PROXY_KEY.
+    for (const [input] of agent.run.mock.calls) {
+      expect(input.model).toEqual(expect.objectContaining({ apiKey: KEY }));
+    }
+    expect(pinVariant).toHaveBeenCalledTimes(2);
     expect(pinNonDefaultVariant).toHaveBeenCalledOnce();
     expect(pinVariantWithTwoUnits).toHaveBeenCalledOnce();
-    expect(createBrowserSession).toHaveBeenCalledTimes(3);
-    expect(session.close).toHaveBeenCalledTimes(3);
-    expect(agent.run).toHaveBeenCalledTimes(3);
+    expect(pinCollectionProduct).toHaveBeenCalledOnce();
+    expect(createBrowserSession).toHaveBeenCalledTimes(5);
+    expect(session.close).toHaveBeenCalledTimes(5);
+    expect(agent.run).toHaveBeenCalledTimes(5);
     expect(stderr.filter((line) => line.startsWith("Running test "))).toEqual([
       "Running test add-to-cart\n",
       "Running test choose-a-variant\n",
       "Running test change-quantity-and-remove\n",
+      "Running test browse-from-collection\n",
+      "Running test hand-off-to-checkout\n",
     ]);
+    // The checkout verdict reads the cart of the checkout's token at the storefront origin, with
+    // the interrupt.
+    expect(readCheckoutCart).toHaveBeenCalledWith(
+      new URL("https://shop.example"),
+      "secret-cart-token",
+      agent.run.mock.calls[4]?.[0].interrupt,
+    );
     // One set of interrupt handlers for the whole run: every agent run gets the same interrupt.
-    expect(listenersInRun).toEqual([listenersBefore + 1, listenersBefore + 1, listenersBefore + 1]);
+    expect(listenersInRun).toEqual([
+      listenersBefore + 1,
+      listenersBefore + 1,
+      listenersBefore + 1,
+      listenersBefore + 1,
+      listenersBefore + 1,
+    ]);
     expect(agent.run.mock.calls[1]?.[0].interrupt).toBe(agent.run.mock.calls[0]?.[0].interrupt);
     expect(agent.run.mock.calls[2]?.[0].interrupt).toBe(agent.run.mock.calls[0]?.[0].interrupt);
+    expect(agent.run.mock.calls[3]?.[0].interrupt).toBe(agent.run.mock.calls[0]?.[0].interrupt);
+    expect(agent.run.mock.calls[4]?.[0].interrupt).toBe(agent.run.mock.calls[0]?.[0].interrupt);
     expect(process.listenerCount("SIGINT")).toBe(listenersBefore);
   });
 
   it("exits 0 when the first test is skipped and the others pass", async () => {
     const reason = "No eligible variant: the catalog was searched to the end.";
-    fakes();
-    vi.mocked(pinVariant).mockResolvedValue({ status: "skipped", reason });
+    fakeAgentRun({ scripts: PASS_SCRIPTS.slice(1) });
+    vi.mocked(pinVariant).mockResolvedValueOnce({ status: "skipped", reason });
 
     await expect(main(SUITE)).resolves.toBe(0);
 
@@ -1160,8 +773,10 @@ describe("main with every test", () => {
       { test: "add-to-cart", status: "skipped", reason, context: CONTEXT },
       passLine("choose-a-variant"),
       passLine("change-quantity-and-remove"),
+      passLine("browse-from-collection"),
+      passLine("hand-off-to-checkout"),
     ]);
-    expect(createBrowserSession).toHaveBeenCalledTimes(2);
+    expect(createBrowserSession).toHaveBeenCalledTimes(4);
   });
 
   it("prints one indeterminate line for each test without SHOPIFY_PROXY_KEY, with no request and no browser", async () => {
@@ -1174,16 +789,19 @@ describe("main with every test", () => {
       `${JSON.stringify({ test: "add-to-cart", status: "indeterminate", reason })}\n`,
       `${JSON.stringify({ test: "choose-a-variant", status: "indeterminate", reason })}\n`,
       `${JSON.stringify({ test: "change-quantity-and-remove", status: "indeterminate", reason })}\n`,
+      `${JSON.stringify({ test: "browse-from-collection", status: "indeterminate", reason })}\n`,
+      `${JSON.stringify({ test: "hand-off-to-checkout", status: "indeterminate", reason })}\n`,
     ]);
     expect(discoverContext).not.toHaveBeenCalled();
     expect(pinVariant).not.toHaveBeenCalled();
     expect(pinNonDefaultVariant).not.toHaveBeenCalled();
     expect(pinVariantWithTwoUnits).not.toHaveBeenCalled();
+    expect(pinCollectionProduct).not.toHaveBeenCalled();
     expect(createBrowserSession).not.toHaveBeenCalled();
   });
 
   it("reads the context again for the second test when the first read failed", async () => {
-    fakes();
+    fakeAgentRun({ scripts: PASS_SCRIPTS.slice(1) });
     vi.mocked(discoverContext).mockRejectedValueOnce(new Error("GraphQL errors: Down"));
 
     await expect(main(SUITE)).resolves.toBe(2);
@@ -1196,15 +814,18 @@ describe("main with every test", () => {
       },
       passLine("choose-a-variant"),
       passLine("change-quantity-and-remove"),
+      passLine("browse-from-collection"),
+      passLine("hand-off-to-checkout"),
     ]);
-    // The second read succeeded: the third test uses it.
+    // The second read succeeded: the later tests use it.
     expect(discoverContext).toHaveBeenCalledTimes(2);
-    expect(pinVariant).not.toHaveBeenCalled();
-    expect(createBrowserSession).toHaveBeenCalledTimes(2);
+    // Only hand-off-to-checkout pins with it.
+    expect(pinVariant).toHaveBeenCalledOnce();
+    expect(createBrowserSession).toHaveBeenCalledTimes(4);
   });
 
   it("exits 2 when SIGINT after the first verdict stops the run before the second test", async () => {
-    const { session } = fakes();
+    const { session } = fakeAgentRun({ scripts: PASS_SCRIPTS });
     // After the pass verdict, during the browser cleanup of the first test.
     session.close.mockImplementationOnce(async () => {
       calls.push("close");
@@ -1220,7 +841,7 @@ describe("main with every test", () => {
   });
 
   it("keeps the verdict and exit 0 of the only test when SIGINT comes during its cleanup", async () => {
-    const { session } = fakes();
+    const { session } = fakeAgentRun({ scripts: [addAndSettle()] });
     session.close.mockImplementationOnce(async () => {
       calls.push("close");
       process.emit("SIGINT", "SIGINT");
@@ -1235,13 +856,8 @@ describe("main with every test", () => {
   });
 
   it("exits 1 on SIGINT in a test after an earlier test failed", async () => {
-    const { agent } = fakes();
-    agent.run.mockImplementationOnce(async () => {
-      recordAdd();
-      recordOutcome("failed");
-      return STOPPED;
-    });
-    const running = runUntilInterrupted(agent);
+    const { running, script } = untilInterrupted();
+    fakeAgentRun({ scripts: [addAndReject(), script] });
 
     const run = main(SUITE);
     await running;
@@ -1260,12 +876,7 @@ describe("main without --json", () => {
   const URL_ONLY = ["https://shop.example"];
 
   it("prints only the table line of each test, and no progress lines", async () => {
-    const { agent } = fakes();
-    agent.run.mockImplementationOnce(async () => {
-      recordAdd();
-      recordOutcome("failed");
-      return STOPPED;
-    });
+    fakeAgentRun({ scripts: [addAndReject(), ...PASS_SCRIPTS.slice(1)] });
 
     await expect(main(URL_ONLY)).resolves.toBe(1);
 
@@ -1273,19 +884,26 @@ describe("main without --json", () => {
       "  fail           add-to-cart                  An add event promise was rejected.\n",
       "  pass           choose-a-variant\n",
       "  pass           change-quantity-and-remove\n",
+      "  pass           browse-from-collection\n",
+      "  pass           hand-off-to-checkout\n",
     ]);
     expect(stderr).toEqual([]);
     // The same run as with --json.
-    expect(createBrowserSession).toHaveBeenCalledTimes(3);
+    expect(createBrowserSession).toHaveBeenCalledTimes(5);
     expect(discoverContext).toHaveBeenCalledOnce();
   });
 
   it("prints the skipped and indeterminate reasons in the table", async () => {
+    // add-to-cart and hand-off-to-checkout.
     vi.mocked(pinVariant).mockResolvedValue({ status: "skipped", reason: "No eligible variant." });
     vi.mocked(pinNonDefaultVariant).mockRejectedValue(new Error("GraphQL errors:\t  Down"));
     vi.mocked(pinVariantWithTwoUnits).mockResolvedValue({
       status: "skipped",
       reason: "No variant could be added to a cart with 2 units.",
+    });
+    vi.mocked(pinCollectionProduct).mockResolvedValue({
+      status: "skipped",
+      reason: "No collection has a product that is available for sale.",
     });
 
     await expect(main(URL_ONLY)).resolves.toBe(2);
@@ -1294,6 +912,8 @@ describe("main without --json", () => {
       "  skipped        add-to-cart                  No eligible variant.\n",
       "  indeterminate  choose-a-variant             Storefront API catalog pin failed: GraphQL errors: Down\n",
       "  skipped        change-quantity-and-remove   No variant could be added to a cart with 2 units.\n",
+      "  skipped        browse-from-collection       No collection has a product that is available for sale.\n",
+      "  skipped        hand-off-to-checkout         No eligible variant.\n",
     ]);
     expect(stderr).toEqual([]);
   });
@@ -1307,13 +927,15 @@ describe("main without --json", () => {
       "  indeterminate  add-to-cart                  SHOPIFY_PROXY_KEY is not set.\n",
       "  indeterminate  choose-a-variant             SHOPIFY_PROXY_KEY is not set.\n",
       "  indeterminate  change-quantity-and-remove   SHOPIFY_PROXY_KEY is not set.\n",
+      "  indeterminate  browse-from-collection       SHOPIFY_PROXY_KEY is not set.\n",
+      "  indeterminate  hand-off-to-checkout         SHOPIFY_PROXY_KEY is not set.\n",
     ]);
     expect(stderr).toEqual([]);
   });
 
   it("still writes the interrupt line on stderr", async () => {
-    const { agent } = fakes();
-    const running = runUntilInterrupted(agent);
+    const { running, script } = untilInterrupted();
+    fakeAgentRun({ scripts: [script] });
 
     const run = main(URL_ONLY);
     await running;
@@ -1327,7 +949,7 @@ describe("main without --json", () => {
   });
 
   it("still writes a cleanup failure on stderr", async () => {
-    const { session } = fakes();
+    const { session } = fakeAgentRun({ scripts: [addAndSettle()] });
     session.close.mockRejectedValue(new Error("profile is busy"));
 
     await expect(main([...URL_ONLY, "--test", "add-to-cart"])).resolves.toBe(0);
@@ -1352,16 +974,15 @@ describe("main on an interactive terminal", () => {
   });
 
   it("shows a spinner line on stderr while each test runs, and replaces it with the result line", async () => {
-    const { agent } = fakes();
     const { promise: firstRunning, resolve: firstStarted } = Promise.withResolvers<void>();
     const { promise: release, resolve: releaseFirst } = Promise.withResolvers<void>();
-    agent.run.mockImplementationOnce(async () => {
+    const first: Script = async () => {
       firstStarted();
       await release;
       recordAdd();
       recordOutcome("settled");
-      return STOPPED;
-    });
+    };
+    fakeAgentRun({ scripts: [first, ...PASS_SCRIPTS.slice(1)] });
 
     const run = main(URL_ONLY);
     await firstRunning;
@@ -1382,6 +1003,12 @@ describe("main on an interactive terminal", () => {
       ["stderr", runningLine("change-quantity-and-remove")],
       ["stderr", eraseLine("change-quantity-and-remove")],
       ["stdout", "  pass           change-quantity-and-remove\n"],
+      ["stderr", runningLine("browse-from-collection")],
+      ["stderr", eraseLine("browse-from-collection")],
+      ["stdout", "  pass           browse-from-collection\n"],
+      ["stderr", runningLine("hand-off-to-checkout")],
+      ["stderr", eraseLine("hand-off-to-checkout")],
+      ["stdout", "  pass           hand-off-to-checkout\n"],
     ]);
     // The test name is in the same column as in the result line.
     expect(runningLine("add-to-cart").indexOf("add-to-cart")).toBe(
@@ -1392,16 +1019,15 @@ describe("main on an interactive terminal", () => {
 
   it("cuts the spinner line to fit a 20-column terminal and its resize, and prints full result lines", async () => {
     setTty({ stdout: true, stderr: true, columns: 20 });
-    const { agent } = fakes();
     const { promise: firstRunning, resolve: firstStarted } = Promise.withResolvers<void>();
     const { promise: release, resolve: releaseFirst } = Promise.withResolvers<void>();
-    agent.run.mockImplementationOnce(async () => {
+    const first: Script = async () => {
       firstStarted();
       await release;
       recordAdd();
       recordOutcome("failed");
-      return STOPPED;
-    });
+    };
+    fakeAgentRun({ scripts: [first, ...PASS_SCRIPTS.slice(1)] });
 
     const run = main(URL_ONLY);
     await firstRunning;
@@ -1426,13 +1052,19 @@ describe("main on an interactive terminal", () => {
       ["stderr", "  ⠋ running      ch"],
       ["stderr", `\r${" ".repeat(19)}\r`],
       ["stdout", "  pass           change-quantity-and-remove\n"],
+      ["stderr", "  ⠋ running      br"],
+      ["stderr", `\r${" ".repeat(19)}\r`],
+      ["stdout", "  pass           browse-from-collection\n"],
+      ["stderr", "  ⠋ running      ha"],
+      ["stderr", `\r${" ".repeat(19)}\r`],
+      ["stdout", "  pass           hand-off-to-checkout\n"],
     ]);
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it("erases the spinner line before the interrupt line and the result line, and runs no later test", async () => {
-    const { agent } = fakes();
-    const agentRunning = runUntilInterrupted(agent);
+    const { running: agentRunning, script } = untilInterrupted();
+    fakeAgentRun({ scripts: [script] });
     const listenersBefore = process.listenerCount("SIGINT");
 
     const run = main(URL_ONLY);
@@ -1456,7 +1088,7 @@ describe("main on an interactive terminal", () => {
   });
 
   it("erases the spinner line before a cleanup failure", async () => {
-    const { session } = fakes();
+    const { session } = fakeAgentRun({ scripts: [addAndSettle()] });
     session.close.mockRejectedValue(new Error("profile is busy"));
 
     await expect(main([...URL_ONLY, "--test", "add-to-cart"])).resolves.toBe(0);
@@ -1492,20 +1124,22 @@ describe("main on an interactive terminal", () => {
     { when: "CI is set", tty: { stdout: true, stderr: true }, ci: "true", argv: [] },
     { when: "--json is set", tty: { stdout: true, stderr: true }, ci: "", argv: ["--json"] },
   ])("shows no spinner when $when", async ({ tty, ci, argv }) => {
-    fakes();
+    fakeAgentRun({ scripts: PASS_SCRIPTS });
     setTty(tty);
     vi.stubEnv("CI", ci);
 
     await expect(main([...URL_ONLY, ...argv])).resolves.toBe(0);
 
     expect(stderr.join("")).not.toMatch(/\r| running /);
-    expect(stdout).toHaveLength(3);
+    expect(stdout).toHaveLength(5);
     expect(vi.getTimerCount()).toBe(0);
     if (argv.length === 0) {
       expect(stdout).toEqual([
         "  pass           add-to-cart\n",
         "  pass           choose-a-variant\n",
         "  pass           change-quantity-and-remove\n",
+        "  pass           browse-from-collection\n",
+        "  pass           hand-off-to-checkout\n",
       ]);
       expect(stderr).toEqual([]);
     }
@@ -1558,147 +1192,18 @@ const INTERRUPTED = {
 };
 
 /**
- * Queues, after the agent runs already queued, a run that ends only through its interrupt, like
- * the real agent module. Resolves when that run starts.
+ * A script that ends only through its interrupt, like the real agent module, and a promise that
+ * resolves when it starts.
  */
-async function runUntilInterrupted(agent: ReturnType<typeof fakes>["agent"]): Promise<void> {
+function untilInterrupted(): { script: Script; running: Promise<void> } {
   const { promise: running, resolve: runStarted } = Promise.withResolvers<void>();
-  agent.run.mockImplementationOnce(async ({ interrupt }) => {
+  const script: Script = async ({ interrupt }) => {
     runStarted();
-    return new Promise((_resolve, reject) => {
+    await new Promise<never>((_resolve, reject) => {
       interrupt.addEventListener("abort", () => reject(interrupt.reason));
     });
-  });
-  return running;
-}
-
-/**
- * Fake browser session and agent. With `adds`, the agent run records one 1-unit add of the
- * pinned variant, as the page would; the command's stop then ends the run with the stop reason of
- * the run input, like the real agent module. `settle` tells when and how the add's promise ends.
- * In a change-quantity-and-remove run (the stop reason tells it), the add resolves with one cart
- * line, then the run records one resolved change of that line to each quantity in `cartSteps`
- * (default: 2, 1, then its remove).
- * `addedVariants` is the variant that each run adds, in run order. Default: `PINNED`.
- */
-function fakes({
-  page: pageOverrides = {},
-  outcome = { completed: true, summary: "Added." },
-  adds = true,
-  settle = "in-run",
-  addedVariants = [],
-  cartSteps = [2, 1, 0],
-}: {
-  page?: Record<string, unknown>;
-  outcome?: AgentOutcome;
-  adds?: boolean;
-  settle?: "in-run" | "in-wait" | "rejected";
-  addedVariants?: string[];
-  cartSteps?: number[];
-} = {}) {
-  let runs = 0;
-  const track =
-    <T>(name: string, value: T) =>
-    async () => {
-      calls.push(name);
-      return value;
-    };
-  const page = {
-    goto: vi.fn(track("goto", { status: () => 200 })),
-    waitForFunction: vi.fn(track("ready", undefined)),
   };
-  for (const [name, implementation] of Object.entries(pageOverrides)) {
-    (page as Record<string, unknown>)[name] = vi.fn(implementation as () => unknown);
-  }
-  const session = {
-    page,
-    cdpUrl: "ws://browser",
-    close: vi.fn(track("close", undefined)),
-  };
-  vi.mocked(observeAddEvents).mockImplementation(async () => {
-    calls.push("observe");
-    log = new AddEventLog();
-    const waitFor = log.waitFor.bind(log);
-    log.waitFor = async (done, ms, signal) => {
-      calls.push("wait");
-      waits.push({ ms, signal });
-      if (settle === "in-wait") recordOutcome("settled");
-      return waitFor(done, ms, signal);
-    };
-    return log;
-  });
-  const agent = {
-    run: vi.fn<(input: AgentRunInput) => Promise<AgentOutcome>>(async ({ stop, stopReason }) => {
-      calls.push("run");
-      if (!adds) return outcome;
-      stop.addEventListener("abort", () => calls.push("stop"), { once: true });
-      recordAdd(addedVariants[runs++] ?? PINNED.variantId);
-      if (stopReason === STOPPED_AFTER_CART_CHANGES) {
-        recordOutcome("settled", [{ id: LINE_ID, quantity: 1 }]);
-        for (const [index, quantity] of cartSteps.entries()) recordChange(`c-${index}`, quantity);
-      } else {
-        if (settle === "in-run") recordOutcome("settled");
-        if (settle === "rejected") recordOutcome("failed");
-      }
-      return stop.aborted ? { completed: false, reason: stopReason } : outcome;
-    }),
-    detach: vi.fn(track("detach", undefined)),
-  };
-  vi.mocked(createBrowserSession).mockResolvedValue(
-    session as unknown as Awaited<ReturnType<typeof createBrowserSession>>,
-  );
-  vi.mocked(attachStagehand).mockImplementation(async () => {
-    calls.push("attach");
-    return agent as unknown as Awaited<ReturnType<typeof attachStagehand>>;
-  });
-  return { session, agent };
-}
-
-/** Records one 1-unit add input of `variantId` in the current log, as the page would. */
-function recordAdd(variantId = PINNED.variantId): void {
-  calls.push("add");
-  const lines = [{ id: null, merchandiseId: variantId, quantity: 1 }];
-  log.receive(
-    JSON.stringify({
-      name: ADD_EVENT_NAME,
-      id: "a-1",
-      phase: "input",
-      action: "add",
-      lines,
-      hasPromise: true,
-    }),
-  );
-}
-
-function recordOutcome(
-  phase: "settled" | "failed",
-  lines: Array<{ id: string; quantity: number }> | null = null,
-): void {
-  calls.push(phase);
-  const result = { isObject: true, hasCart: true, userErrors: 0, warningCodes: [], lines };
-  log.receive(JSON.stringify({ name: ADD_EVENT_NAME, id: "a-1", phase, ...result }));
-}
-
-/** Records one change of `LINE_ID` to `quantity` (0 removes it), and its resolved result. */
-function recordChange(id: string, quantity: number): void {
-  calls.push(`change ${quantity}`);
-  const action = quantity === 0 ? "remove" : "update";
-  const lines = [{ id: LINE_ID, merchandiseId: null, quantity }];
-  log.receive(
-    JSON.stringify({ name: ADD_EVENT_NAME, id, phase: "input", action, lines, hasPromise: true }),
-  );
-  log.receive(
-    JSON.stringify({
-      name: ADD_EVENT_NAME,
-      id,
-      phase: "settled",
-      isObject: true,
-      hasCart: true,
-      userErrors: 0,
-      warningCodes: [],
-      lines: quantity === 0 ? [] : [{ id: LINE_ID, quantity }],
-    }),
-  );
+  return { script, running };
 }
 
 function results(): unknown[] {

@@ -20,42 +20,36 @@ export {
 
 Use `useAsyncData` or route-level server data to query the Storefront API with `parseCollectionParams(new URLSearchParams(search))`. Return:
 
-- `handle`
+- `id` and `handle` (collection pages)
 - `dataSearch`
 - `products`
 - `availableFilters`
 - For search, `term` and `totalCount`
 
-Keep a way to refresh data after hydrated navigation, usually the `refresh` function returned by `useAsyncData`.
+Make the data follow the URL, such as with `useFetch` and a `query` computed from the URL search. It refetches when the URL changes, so the data and its `dataSearch` come from the latest URL.
 
 ## Provider Wrapper
 
-Nuxt can lag for one tick after `navigateTo`, so pin the target URL search while navigation and refresh are in flight:
+Pass computed provider data, and navigate with `navigateTo` in the change handler. The provider settles the store when the new data arrives, so the wrapper needs no URL override and no manual refresh:
 
 ```vue
 <script setup lang="ts">
-import { normalizeCollectionSearch } from "@shopify/hydrogen";
+import type { CollectionHistoryStrategy } from "@shopify/hydrogen";
 import { CollectionProvider } from "~/storefront/collection";
 
 const route = useRoute();
-const urlSearchOverride = ref<string | null>(null);
-const urlSearch = computed(() => urlSearchOverride.value ?? collectionRouteSearch(route));
+const urlSearch = computed(() => collectionRouteSearch(route));
 const collectionData = computed(() => ({
+  id: props.id,
   handle: props.handle,
+  // The number of products that the page shows.
+  productsCount: props.products.length,
   dataSearch: props.dataSearch,
 }));
 
-async function handleChange(search: string) {
-  const normalizedSearch = normalizeCollectionSearch(search);
-  props.setQueryWatchSuppressed(true);
-  urlSearchOverride.value = normalizedSearch;
-  try {
-    await navigateTo(`${route.path}${search}`, { replace: urlSearch.value.length > 0 });
-    await props.refreshCollection(search);
-  } finally {
-    urlSearchOverride.value = null;
-    props.setQueryWatchSuppressed(false);
-  }
+function handleChange(search: string, strategy: CollectionHistoryStrategy) {
+  // Use the search string as it is, not router `query`: Vue Router nests keys that contain dots.
+  void navigateTo(`${route.path}${search}`, { replace: strategy === "replace" });
 }
 </script>
 
@@ -96,6 +90,10 @@ const isLoading = computed(() => state.value.status === "loading");
 ```
 
 Apply form helper props with `v-bind`. Branch on `filter.type`: render min/max number inputs for `PRICE_RANGE`, and value checkboxes for `LIST` and `BOOLEAN`. Submit price inputs on change with a 350 ms debounce. Share one timer between the min and max inputs, clear any pending timer before scheduling a submission, and clear the timer when the component unmounts. Preserve native Enter behavior, and cancel the pending timer whenever the form submits. Submit checkboxes and the sort `<select>` immediately on change. Keep all filter controls mounted and enabled while `isLoading` is true, and use it for a pending visual state. Bind `:checked` and the select `:value` to browse state, and keep `:key` values stable across filter updates, so external changes update the controls in place.
+
+## Links And Clear URLs
+
+Render chips and clear-all as links. On a plain click, run the store action as the chip rule in SKILL.md says. `handleChange` then receives `"push"`.
 
 ## Search Pages
 

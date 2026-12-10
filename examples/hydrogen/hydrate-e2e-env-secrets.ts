@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -41,11 +42,11 @@ const NON_CUSTOMER_E2E_SECRET_KEYS = new Set([
   "loadtest_header",
 ]);
 
-const decryptedPrivateTokenSecrets = readStringSecrets(decryptSecrets(SHARED_EJSON_FILE));
-const e2eTestingSecrets = filterSecrets(
-  readE2eTestingSecrets(decryptSecrets(HYDROGEN_EJSON_FILE)),
-  NON_CUSTOMER_E2E_SECRET_KEYS,
-);
+// A checkout without the encrypted secrets files still gets the env files, with no private
+// tokens, so the specs that need no secrets can run. It gets no secrets file, so a file of the
+// secrets that a person keeps at HYDROGEN_E2E_SECRETS_FILE stays as it is.
+const decryptedPrivateTokenSecrets = readOptionalSecrets(SHARED_EJSON_FILE, readStringSecrets);
+const hydrogenSecrets = readOptionalSecrets(HYDROGEN_EJSON_FILE, readE2eTestingSecrets);
 const sourceEnvsDir = resolve(SOURCE_E2E_ENVS_DIR);
 const hydratedEnvsDir = resolveHydrogenPath(
   process.env.HYDROGEN_E2E_ENVS_DIR ?? DEFAULT_HYDRATED_E2E_ENVS_DIR,
@@ -65,14 +66,32 @@ for (const entry of readdirSync(sourceEnvsDir, { withFileTypes: true })) {
   const sourcePath = resolve(sourceEnvsDir, entry.name);
   const outputPath = resolve(hydratedEnvsDir, entry.name);
 
-  if (entry.name === CUSTOMER_ACCOUNT_ENV_FILE) {
+  if (entry.name === CUSTOMER_ACCOUNT_ENV_FILE || !decryptedPrivateTokenSecrets) {
     copyEnvFile(sourcePath, outputPath);
   } else {
     hydrateEnvFile(sourcePath, outputPath, decryptedPrivateTokenSecrets);
   }
 }
 
-writeSecretsFile(e2eSecretsFile, e2eTestingSecrets);
+if (hydrogenSecrets) {
+  writeSecretsFile(e2eSecretsFile, filterSecrets(hydrogenSecrets, NON_CUSTOMER_E2E_SECRET_KEYS));
+} else {
+  process.stderr.write(
+    `Did not write ${e2eSecretsFile}: this checkout has no ${HYDROGEN_EJSON_FILE}\n`,
+  );
+}
+
+function readOptionalSecrets(
+  ejsonFile: string,
+  readSecrets: (secretDocument: Record<string, unknown>) => Record<string, string>,
+): Record<string, string> | undefined {
+  if (!existsSync(ejsonFile)) {
+    process.stderr.write(`Skipped ${ejsonFile}: this checkout does not have it\n`);
+    return undefined;
+  }
+
+  return readSecrets(decryptSecrets(ejsonFile));
+}
 
 function decryptSecrets(ejsonFile: string): Record<string, unknown> {
   const privateKey = process.env.EJSON_PRIVATE_KEY;

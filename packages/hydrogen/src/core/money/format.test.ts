@@ -124,7 +124,11 @@ describe("formatMoney", () => {
     });
 
     it("drops the spacer when the currency sits between the sign and the digits", () => {
-      const price = formatMoney({ amount: "-20", currencyCode: "PKR" }, { locale: "ur-PK" });
+      // The default PKR fraction digits differ by Node release (CLDR 46 gives 2, CLDR 48 gives 0), so pin them.
+      const price = formatMoney(
+        { amount: "-20", currencyCode: "PKR" },
+        { locale: "ur-PK", minimumFractionDigits: 0, maximumFractionDigits: 0 },
+      );
       expect(`${price}`).toBe("\u200e-Rs\u00a020");
       expect(price.amount).toBe("\u200e-20");
     });

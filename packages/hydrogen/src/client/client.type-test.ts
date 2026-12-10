@@ -11,6 +11,7 @@ import type {
   GraphQLFormattedError,
   PrivateStorefrontClient,
   StorefrontQueryString,
+  StorefrontDeferredResult,
 } from './index';
 import type {
   CachingStrategy,
@@ -19,6 +20,7 @@ import type {
   ShopifyRequestContext,
 } from '../core';
 import type {SourceOf} from '../graphql';
+import type {InferDeferRuleViolation} from '../graphql/type-resolver';
 import type * as StorefrontExports from './index';
 import type {ResultOf, VariablesOf} from 'gql.tada';
 
@@ -904,5 +906,184 @@ describe('type tests', () => {
       const q = gql(`query { shop { name } }`);
       () => publicClient.graphql(q);
     });
+  });
+});
+
+describe('@defer type tests', () => {
+  const client = createStorefrontClient({
+    type: 'public',
+    requestContext: createTestRequestContext(),
+    config: {storeDomain: 'test.myshopify.com', cache: keyValueCache},
+  });
+
+  it('types a deferred field as a promise of its result, in place', () => {
+    async () => {
+      const result = await client.graphql(
+        gql(`mutation Discounts($cartId: ID!, $codes: [String!]!) {
+          cartDiscountCodesUpdate(cartId: $cartId, discountCodes: $codes) {
+            userErrors { message }
+            ... @defer { asyncCart: cart { id } }
+          }
+        }`),
+        {variables: {cartId: 'gid://shopify/Cart/1', codes: []}},
+      );
+      if (result.errors) return;
+
+      const update = result.data.cartDiscountCodesUpdate;
+      expectTypeOf(update?.userErrors).toEqualTypeOf<{message: string}[] | undefined>();
+      expectTypeOf(update?.asyncCart).toEqualTypeOf<
+        Promise<StorefrontDeferredResult<{id: string} | null>> | undefined
+      >();
+    };
+  });
+
+  it('types each list item and each nested deferred field', () => {
+    async () => {
+      const result = await client.graphql(
+        `query { products(first: 2) { nodes { id ... @defer { featuredImage { url ... @defer { altText } } } } } }`,
+      );
+      if (result.errors) return;
+
+      type Image = {url: string; altText: Promise<StorefrontDeferredResult<string | null>>};
+      type Product = (typeof result.data.products.nodes)[number];
+      expectTypeOf<Product['featuredImage']>().toEqualTypeOf<
+        Promise<StorefrontDeferredResult<Image | null>>
+      >();
+    };
+  });
+
+  it('rejects a @defer that the client cannot stream', () => {
+    () =>
+      // @ts-expect-error — a deferred fragment must select exactly one field.
+      client.graphql(`query { shop { ... @defer { name description } } }`);
+    () =>
+      client.graphql(
+        // @ts-expect-error — `@defer` isn't supported on fragment spreads.
+        gql(`query { shop { ...ShopFields @defer } }`, [SHOP_FIELDS_FRAGMENT]),
+      );
+  });
+
+  it('names the rule that each unsupported @defer breaks', () => {
+    expectTypeOf<
+      InferDeferRuleViolation<`query { shop { ... @defer { name description } } }`>
+    >().toEqualTypeOf<'A deferred fragment must select exactly one field, such as `... @defer { cart { id } }`.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { shop { ... on Shop @defer { name } } }`>
+    >().toEqualTypeOf<'A deferred fragment can\'t have a type condition. Put `... @defer { field }` inside the typed fragment instead.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { shop { ... @defer(if: true) { name } } }`>
+    >().toEqualTypeOf<'`@defer` doesn\'t support the `if` argument. Write two documents instead.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { shop { ...ShopFields @defer } } fragment ShopFields on Shop { name }`>
+    >().toEqualTypeOf<'`@defer` isn\'t supported on fragment spreads. Use an inline fragment, such as `... @defer { field }`.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query($x: Boolean!) { shop { ... @defer @include(if: $x) { name } } }`>
+    >().toEqualTypeOf<'`@include` and `@skip` aren\'t supported on a deferred fragment or on any selection around one. Write two documents instead.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query($x: Boolean!) { shop { ... @defer { name @skip(if: $x) } } }`>
+    >().toEqualTypeOf<'`@include` and `@skip` aren\'t supported on a deferred fragment or on any selection around one. Write two documents instead.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { shop { name ... @defer { name } } }`>
+    >().toEqualTypeOf<'A deferred field shares its response key with another field. Give one of them an alias.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { shop { ... @defer { name } ... @defer { name } } }`>
+    >().toEqualTypeOf<'A deferred field shares its response key with another field. Give one of them an alias.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Product { ... @defer { title } } } }`>
+    >().toEqualTypeOf<'A typed fragment that holds a `@defer`, at any depth, needs `__typename` in that fragment, so the client knows which objects it applies to.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`fragment CartFields on Cart { id ... @defer { checkoutUrl } }`>
+    >().toEqualTypeOf<'A typed fragment that holds a `@defer`, at any depth, needs `__typename` in that fragment, so the client knows which objects it applies to.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on HasMetafields { __typename ... @defer { metafields(identifiers: []) { id } } } } }`>
+    >().toEqualTypeOf<'A `@defer` can\'t sit in a fragment on an interface or union. Use a fragment on an object type, such as `... on Product`.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query($x: Boolean!) { shop { ... @include(if: $x) { ... @defer { description } } } }`>
+    >().toEqualTypeOf<'`@include` and `@skip` aren\'t supported on a deferred fragment or on any selection around one. Write two documents instead.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query($x: Boolean!) { shop { brand @include(if: $x) { ... @defer { slogan } } } }`>
+    >().toEqualTypeOf<'`@include` and `@skip` aren\'t supported on a deferred fragment or on any selection around one. Write two documents instead.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query($x: Boolean!) { shop { ... @include(if: $x) { brand { ... @defer { slogan } } } } }`>
+    >().toEqualTypeOf<'`@include` and `@skip` aren\'t supported on a deferred fragment or on any selection around one. Write two documents instead.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Product { seo { ... @defer { title } } } } }`>
+    >().toEqualTypeOf<'A typed fragment that holds a `@defer`, at any depth, needs `__typename` in that fragment, so the client knows which objects it applies to.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Product { __typename ... @defer { title } } } }`>
+    >().toEqualTypeOf<never>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Node { id } ... on Product { __typename ... @defer { id } } } }`>
+    >().toEqualTypeOf<'A deferred field shares its response key with another field. Give one of them an alias.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Collection { __typename title } ... on Product { __typename ... @defer { title } } } }`>
+    >().toEqualTypeOf<never>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { ... @defer { product(handle: "board") { ... on HasMetafields { __typename ... @defer { metafield(namespace: "a", key: "b") { value } } } } } }`>
+    >().toEqualTypeOf<'A `@defer` can\'t sit in a fragment on an interface or union. Use a fragment on an object type, such as `... on Product`.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { product(handle: "board") { ... on HasMetafields { __typename seo { ...SeoTitle } } } } fragment SeoTitle on SEO { __typename ... @defer { title } }`>
+    >().toEqualTypeOf<'A `@defer` can\'t sit in a fragment on an interface or union. Use a fragment on an object type, such as `... on Product`.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Product { __typename: __typename ... @defer { title } } } }`>
+    >().toEqualTypeOf<never>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query($x: Boolean!) { nodes(ids: []) { ... on Product { __typename @include(if: $x) ... @defer { title } } } }`>
+    >().toEqualTypeOf<'A typed fragment that holds a `@defer`, at any depth, needs `__typename` in that fragment, so the client knows which objects it applies to.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Product { __typename: id ... @defer { title } } } }`>
+    >().toEqualTypeOf<'A typed fragment that holds a `@defer`, at any depth, needs `__typename` in that fragment, so the client knows which objects it applies to.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Collection { __typename seo { title } } ... on Product { __typename seo { ... @defer { title } } } } }`>
+    >().toEqualTypeOf<never>();
+  });
+
+  it('checks a deferred key only against the keys of fragments that can match the same object', () => {
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Node { ... on Product { id } ... on Collection { __typename ... @defer { id } } } } }`>
+    >().toEqualTypeOf<never>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Product { id } ... on Node { ... on Collection { __typename ... @defer { id } } } } }`>
+    >().toEqualTypeOf<never>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Product { id } ... on Node { ... on Product { __typename ... @defer { id } } } } }`>
+    >().toEqualTypeOf<'A deferred field shares its response key with another field. Give one of them an alias.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ... on Node { id ... on Product { __typename ... @defer { id } } } } }`>
+    >().toEqualTypeOf<'A deferred field shares its response key with another field. Give one of them an alias.'>();
+    expectTypeOf<
+      InferDeferRuleViolation<`query { shop { name ... { ... @defer { name } } } }`>
+    >().toEqualTypeOf<'A deferred field shares its response key with another field. Give one of them an alias.'>();
+  });
+
+  it('stops at a fragment cycle while collecting the keys next to a typed @defer', () => {
+    expectTypeOf<
+      InferDeferRuleViolation<`query { nodes(ids: []) { ...A ... on Product { __typename ... @defer { title } } } } fragment A on Node { id ...B } fragment B on Node { ...A }`>
+    >().toEqualTypeOf<never>();
+  });
+
+  it('types a deferred field in a typed fragment only on its type', () => {
+    async () => {
+      const result = await client.graphql(
+        `query { nodes(ids: []) { id ... on Product { __typename ... @defer { title } } } }`,
+      );
+      if (result.errors) return;
+
+      type Node = (typeof result.data.nodes)[number];
+      expectTypeOf<Extract<NonNullable<Node>, {__typename: 'Product'}>['title']>().toEqualTypeOf<
+        Promise<StorefrontDeferredResult<string>>
+      >();
+      expectTypeOf<Extract<NonNullable<Node>, {__typename?: 'Collection'}>>().not.toHaveProperty(
+        'title',
+      );
+    };
+  });
+
+  it('does not offer cache options for a query with @defer', () => {
+    () =>
+      client.graphql(`query { shop { name ... @defer { description } } }`, {
+        // @ts-expect-error — a streamed response can't be cached.
+        cache: Cache.long(),
+      });
   });
 });

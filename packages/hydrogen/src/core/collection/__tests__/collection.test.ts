@@ -587,6 +587,33 @@ describe("onBrowseChange", () => {
 
     expect(callback).not.toHaveBeenCalled();
   });
+
+  it("toggleFilter passes its options to the callback", () => {
+    const callback = vi.fn();
+    store = createCollectionStore({ data: testData(), onBrowseChange: callback });
+
+    store.toggleFilter({ tag: "sale" }, { history: "push" });
+
+    expect(callback).toHaveBeenCalledExactlyOnceWith({ history: "push" });
+  });
+
+  it("reset passes its options to the callback", () => {
+    const callback = vi.fn();
+    store = createCollectionStore({ data: testData(), onBrowseChange: callback });
+
+    store.reset({ history: "push" });
+
+    expect(callback).toHaveBeenCalledExactlyOnceWith({ history: "push" });
+  });
+
+  it("passes an empty object for an action without options", () => {
+    const callback = vi.fn();
+    store = createCollectionStore({ data: testData(), onBrowseChange: callback });
+
+    store.setSortKey("PRICE", true);
+
+    expect(callback).toHaveBeenCalledExactlyOnceWith({});
+  });
 });
 
 describe("toggleFilterInput", () => {

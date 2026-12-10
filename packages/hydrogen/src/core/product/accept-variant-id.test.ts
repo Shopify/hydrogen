@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { createStorefrontClient, type StorefrontClient } from "../../client";
 import { StorefrontApiError } from "../../client/errors";
@@ -31,7 +31,7 @@ function createContext({
   url: string;
   method?: string;
   node?: typeof VARIANT_NODE | null;
-  graphql?: ReturnType<typeof vi.fn>;
+  graphql?: Mock;
   i18n?: ShopifyI18n;
   routeTemplates?: ShopifyRouteTemplates;
 }) {

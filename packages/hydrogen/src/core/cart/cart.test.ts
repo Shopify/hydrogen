@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished, type Mock } from "vitest";
 
 import type { CartActionError } from "../../../vendor/standard-actions";
 import { trackCartAnalytics } from "../analytics/cart-tracker";
@@ -6573,6 +6573,35 @@ describe("changes during the first cart load", () => {
       expect([...store.getState().pending.lines]).toEqual(["line-existing"]);
     });
 
+    it("holds a form add submitted before connect() until the first load lands", async () => {
+      store.destroy();
+      const firstLoad = createDeferred<{ cart: CartData | null }>();
+      mockGetCart.mockReset();
+      mockGetCart.mockReturnValueOnce(firstLoad.promise);
+      store = createCartStore();
+      await getShopifyStandardActions();
+
+      void formAdd();
+      store.connect();
+      await macrotask();
+
+      expect(mockUpdateCart).not.toHaveBeenCalled();
+      expect(mockGetCart).toHaveBeenCalledTimes(1);
+
+      firstLoad.resolve({
+        cart: makeCartState({
+          totalQuantity: LOADED_QUANTITY,
+          lines: [lineWithMerchandise("line-existing", LOADED_QUANTITY, VARIANT_ADDED)],
+        }),
+      });
+      await vi.waitFor(() => expect(mockUpdateCart).toHaveBeenCalledTimes(1));
+
+      expect(getCartLines(store.getState().data).map((line) => [line.id, line.quantity])).toEqual([
+        ["line-existing", LOADED_QUANTITY + 1],
+      ]);
+      expect(sentPayload(0)).toMatchObject({ cartId: CART_ID });
+    });
+
     it("lets the analytics tracker take the loaded cart as its baseline", async () => {
       const publish = vi.fn();
       Object.assign(window.Shopify as object, {
@@ -7679,7 +7708,7 @@ describe("getShopifyStandardActions", () => {
 // ---------------------------------------------------------------------------
 
 describe("configureCartEndpoint", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   function triggerConfigure() {
     const line = makeLine({ id: "line-1", quantity: 3 });

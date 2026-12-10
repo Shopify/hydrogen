@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../../client/client";
 import type { ShopifyI18n } from "../i18n/types";
@@ -53,7 +53,7 @@ function redirectOptions(
 }
 
 describe("handleShopifyRedirects", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi
@@ -164,14 +164,18 @@ describe("handleShopifyRedirects", () => {
   });
 
   it("does not redirect standard resource routes to themselves", async () => {
-    const request = new Request("https://my-app.com/products/snowboard?utm_source=test");
-    const result = await handleShopifyRedirects(
-      redirectOptions(request, {
-        routeTemplates: {
-          product: "/products/:productHandle",
-        },
-      }),
+    const routeTemplates = defineShopifyRouteTemplates({ collectionList: "/products" });
+    const collectionsRequest = new Request("https://my-app.com/collections?utm_source=test");
+    const collectionsResult = await handleShopifyRedirects(
+      redirectOptions(collectionsRequest, { routeTemplates }),
     );
+
+    assert(collectionsResult, "expected the custom collection-listing template to redirect");
+    expect(collectionsResult.headers.get("location")).toBe("/products?utm_source=test");
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    const request = new Request("https://my-app.com/products?utm_source=test");
+    const result = await handleShopifyRedirects(redirectOptions(request, { routeTemplates }));
 
     expect(result).toBeNull();
     expect(mockFetch).toHaveBeenCalledOnce();
@@ -282,6 +286,14 @@ describe("handleShopifyRedirects", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
+  it("does not redirect the legacy collection-listing route without a configured template", async () => {
+    const request = new Request("https://my-app.com/products?utm_source=test");
+    const result = await handleShopifyRedirects(redirectOptions(request));
+
+    expect(result).toBeNull();
+    expect(mockFetch).toHaveBeenCalledOnce();
+  });
+
   it("strips the i18n path prefix before matching standard routes", async () => {
     const request = new Request("https://my-app.com/FR-CA/products/snowboard");
     const result = await handleShopifyRedirects(
@@ -299,13 +311,24 @@ describe("handleShopifyRedirects", () => {
   });
 
   it("does not redirect i18n standard resource routes to themselves", async () => {
-    const request = new Request("https://my-app.com/fr-ca/products/snowboard?utm_source=test");
+    const routeTemplates = defineShopifyRouteTemplates({ collectionList: "/products" });
+    const collectionsRequest = new Request("https://my-app.com/fr-ca/collections?utm_source=test");
+    const collectionsResult = await handleShopifyRedirects(
+      redirectOptions(collectionsRequest, {
+        storefrontClient: createPrivateStorefrontClient(collectionsRequest, PATHNAME_I18N),
+        routeTemplates,
+      }),
+    );
+
+    assert(collectionsResult, "expected the localized collection-listing template to redirect");
+    expect(collectionsResult.headers.get("location")).toBe("/fr-ca/products?utm_source=test");
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    const request = new Request("https://my-app.com/fr-ca/products?utm_source=test");
     const result = await handleShopifyRedirects(
       redirectOptions(request, {
         storefrontClient: createPrivateStorefrontClient(request, PATHNAME_I18N),
-        routeTemplates: {
-          product: "/products/:productHandle",
-        },
+        routeTemplates,
       }),
     );
 

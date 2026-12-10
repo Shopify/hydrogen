@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../../client/client";
 import { createCustomerSession } from "../../customer-account/session";
@@ -201,7 +201,7 @@ function createCartCustomerSession(
 }
 
 describe("createCartServerHandlers", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn();
@@ -220,6 +220,16 @@ describe("createCartServerHandlers", () => {
       expect(cartHandlers.get.method).toBe("GET");
       expect(cartHandlers.post.pathname).toBe("/api/cart");
       expect(cartHandlers.post.method).toBe("POST");
+    });
+
+    it("throws for a cart fragment with @defer, which the cart routes can't stream", () => {
+      const deferredFragment = gql(
+        `fragment CartFragment on Cart { __typename ... @defer { asyncCost: cost { totalAmount { amount } } } }`,
+      );
+
+      expect(() => createCartServerHandlers({ fragment: deferredFragment })).toThrow(
+        "createCartServerHandlers doesn't stream @defer",
+      );
     });
 
     it("returns cart data objects directly from get", async () => {

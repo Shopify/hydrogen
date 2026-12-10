@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { DiscountCode } from '@shopify/hydrogen';
 
-	import { cartState, createCartForm } from '$lib/cart';
+	import { cartState, createCartForm } from '#lib/cart.ts';
 
 	const discountCodes = cartState((s) => s.data.discountCodes);
 	const pendingDiscountCodes = cartState((s) => s.pending.discountCodes);

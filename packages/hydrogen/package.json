@@ -1,6 +1,6 @@
 {
   "name": "@shopify/hydrogen",
-  "version": "2026.10.3",
+  "version": "2026.10.4",
   "description": "Framework-agnostic Shopify storefront SDK and agent skills.",
   "license": "MIT",
   "author": "Shopify",
@@ -95,17 +95,17 @@
   "scripts": {
     "build": "tsdown && node scripts/copy-generated-graphql-assets.ts",
     "build-docs": "sh ./docs/build-docs.sh",
-    "dev": "tsdown --watch ./src",
+    "dev": "tsdown --watch ./src --no-clean",
     "typecheck": "tsc --noEmit",
     "libcheck": "node scripts/libcheck-package.ts",
     "test": "pnpm run build && vitest run",
     "test:watch": "pnpm run build && vitest",
     "test:types": "pnpm run build && vitest --typecheck --run",
     "codegen": "graphql-codegen --config codegen.ts && gql.tada generate-output --tsconfig tsconfig.codegen.json",
-    "postcodegen": "node scripts/postprocess-tada-env.ts && oxfmt src/graphql/generated/*.d.ts src/graphql/generated/*.json"
+    "postcodegen": "node scripts/postprocess-tada-env.ts && node scripts/generate-abstract-types.ts && oxfmt src/graphql/generated/*.d.ts src/graphql/generated/*.json"
   },
   "dependencies": {
-    "cross-spawn": "7.0.6",
+    "cross-spawn": "7.1.2",
     "gql.tada": "1.9.2"
   },
   "devDependencies": {
@@ -128,7 +128,7 @@
     "tsdown": "^0.21.10",
     "typescript": "catalog:",
     "vite": "^8.0.7",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0",

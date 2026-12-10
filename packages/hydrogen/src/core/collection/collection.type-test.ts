@@ -4,6 +4,7 @@ import type { ProductFilter as StorefrontProductFilter } from "../../graphql/gen
 import type { CollectionViewCollection, CollectionViewOptions } from "./collection-view";
 import type { AvailableFilter, AvailableFilterValue, CollectionState } from "./state";
 import type { CollectionParams } from "./url";
+import type { CollectionControllerStore } from "./controller";
 
 type BaseFilterValue = {
   id: string;
@@ -52,5 +53,14 @@ describe("collection view types", () => {
   it("requires the collection ID", () => {
     // @ts-expect-error a query that forgets `id` must fail typechecking.
     expectTypeOf<{ handle: string }>().toMatchTypeOf<CollectionViewCollection>();
+  });
+});
+
+describe("collection controller types", () => {
+  it("hides the store methods that the controller calls", () => {
+    expectTypeOf<CollectionControllerStore>().not.toHaveProperty("settle");
+    expectTypeOf<CollectionControllerStore>().not.toHaveProperty("syncFromParams");
+    expectTypeOf<CollectionControllerStore>().not.toHaveProperty("matchesParams");
+    expectTypeOf<CollectionControllerStore>().not.toHaveProperty("setOnBrowseChange");
   });
 });

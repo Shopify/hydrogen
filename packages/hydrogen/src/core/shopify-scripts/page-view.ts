@@ -1,6 +1,6 @@
 import type * as StandardEventsModule from "../../../vendor/standard-events";
 import { SHOPIFY_PERF_KIT_SCRIPT_ID } from "./constants";
-import { importStandardEventsFromCDN } from "./standard-events";
+import { loadStandardEvents } from "./load-standard-events";
 import { observeNavigation } from "./utils/navigation";
 
 let cleanupPageViewEvents: (() => void) | undefined;
@@ -12,7 +12,7 @@ const getPageTemplate = (url = window.location.href) =>
 export function initializeShopifyPageViewEvents(
   importStandardEvents: () => Promise<
     Pick<typeof StandardEventsModule, "PageViewEvent">
-  > = importStandardEventsFromCDN,
+  > = loadStandardEvents,
 ) {
   if (cleanupPageViewEvents) return cleanupPageViewEvents;
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { STOREFRONT_URL_HEADER } from "../core/headers";
 import type { ShopifyLocale } from "../core/i18n/types";
@@ -69,7 +69,7 @@ function graphqlOptions(overrides: Record<string, unknown> = {}) {
   return { accessToken: CUSTOMER_ACCOUNT_TOKEN, ...overrides };
 }
 
-function getFetchRequest(fetchMock: ReturnType<typeof vi.fn>) {
+function getFetchRequest(fetchMock: Mock) {
   const [url, init] = fetchMock.mock.calls[0];
   return { url: String(url), init: init as RequestInit };
 }

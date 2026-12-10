@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../../client/client";
 import { StorefrontApiError } from "../../client/errors";
 import { createCartServerHandlers } from "../cart/server-handlers";
+import { HYDROGEN_USER_AGENT } from "../constants";
 import {
   CONSENT_MANAGEMENT_HEADER,
   SHOPIFY_UNIQUE_TOKEN_HEADER,
@@ -81,7 +82,7 @@ function createTestSessionManager(request: Request) {
 }
 
 describe("handleShopifyRoutes", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
@@ -398,7 +399,10 @@ describe("handleShopifyRoutes", () => {
     expect(ucpUrl.href).toBe("https://test-store.myshopify.com/.well-known/ucp");
     expect(ucpInit.method).toBe(method);
     expect(ucpInit.redirect).toBe("manual");
-    expect([...new Headers(ucpInit.headers)]).toEqual([["accept", "application/json"]]);
+    expect([...new Headers(ucpInit.headers)]).toEqual([
+      ["accept", "application/json"],
+      ["user-agent", HYDROGEN_USER_AGENT],
+    ]);
     expect(result.status).toBe(200);
     expect(result.headers.get("cache-control")).toBe(
       "public, max-age=60, s-maxage=60, stale-while-revalidate=300, stale-if-error=300",

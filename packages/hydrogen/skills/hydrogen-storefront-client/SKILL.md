@@ -45,7 +45,7 @@ Default to a public client. `publicStorefrontToken` accepts `undefined`, which m
 
 ### mock.shop is a catalog of stores
 
-mock.shop is not one store. The default store at `mock.shop` sells apparel basics; every other fictional store lives on its own host and serves the same Storefront API at `/api`. When the user has no store yet, read the directory at https://mock.shop/llms.txt, pick the store whose categories match what they are building, and use its host as `storeDomain` (for example `pets.mock.shop`). Each store describes its own catalog at `https://<store>.mock.shop/llms.txt`. Every mock.shop host is tokenless; carts work, but checkout and the Customer Account API are not available. Moving to a real store changes only `storeDomain` and the token.
+mock.shop is not one store. The default store at `mock.shop` sells apparel basics; every other fictional store lives on its own host and serves the same Storefront API at `/api`. When the user has no store yet, run the directory search at https://mock.shop/llms.txt, pick the store whose categories match what they are building, and use its host as `storeDomain` (for example `pets.mock.shop`). Each store describes its own catalog at `https://<store>.mock.shop/llms.txt`. Every mock.shop host is tokenless; carts work, but checkout and the Customer Account API are not available. Moving to a real store changes only `storeDomain` and the token.
 
 ### Public client (default)
 
@@ -280,6 +280,39 @@ const { data } = await client.graphql(QUERY, { signal });
 `requestContext.signal`, per-call `signal`, and the client's timeout signal are raced automatically. They are combined with `AbortSignal.any`, which the Next.js edge sandbox does not have, so an edge route or middleware that calls this client needs an `AbortSignal.any` polyfill installed before the first request. At the final response boundary, append committed session headers first, then call `requestContext.applyResponseHeaders(response.headers, response.status)`. The status keeps the headers of a rate-limited `429` response; see the checklist in "Return `429` from a rate-limited React Router loader".
 
 Read `references/caching.md` to cache catalog reads across sub-requests on Oxygen-style runtimes.
+
+### Streaming with `@defer`
+
+`graphql()` resolves when the first part of a `@defer` response arrives. Each deferred fragment selects exactly one field, and that field holds a `Promise<StorefrontDeferredResult<T>>`, `{ data, errors? }`, that resolves when its part arrives. Inside a list, each item gets its own promise. When the Storefront API answers a deferred fragment inline, the field's promise is already settled.
+
+```ts
+const PRODUCT = gql(`
+  query Product($handle: String!) {
+    product(handle: $handle) {
+      title
+      ... @defer { recommendations: collections(first: 4) { nodes { title } } }
+    }
+  }
+`);
+
+export async function loader({ context, params }: Route.LoaderArgs) {
+  const { data, errors } = await context.get(storefrontClientContext).graphql(PRODUCT, {
+    variables: { handle: params.handle },
+  });
+  if (errors) throw new Response("Storefront API error", { status: 502 });
+  // In React Router, return the promise unawaited and render it with <Suspense><Await>.
+  return { product: data.product };
+}
+```
+
+- The promise resolves with `data: null` and `errors` when the Storefront API fails the fragment. It rejects with the error `graphql()` would throw (`StorefrontTimeoutError`, `StorefrontApiError`, an `AbortError`) when the request fails or times out before the part arrives, and with a `StorefrontApiError` when the response ends without it. The client's timeout covers the whole response, not each part. Handle the rejection where you render the field, such as `<Await errorElement>`. An unawaited promise never reports an unhandled rejection.
+- A deferred fragment can't be a fragment spread, have a type condition, or use `if`, `@include`, or `@skip`, and it selects exactly one field. No selection around it, a field, fragment, or spread, can use `@include` or `@skip` either. `graphql()` throws before fetching for all of these, and TypeScript rejects them too, except `@include` or `@skip` on or around a fragment spread. The thrown error isn't a `StorefrontApiError`.
+- A typed fragment, inline (`... on Product { }`) or named (`fragment CartFields on Cart { }`), that holds a `@defer` at any depth must select `__typename` without `@include` or `@skip`, and its type condition must be an object type, not an interface or union. The client gives the promise only to objects whose `__typename` matches, so in a mixed list, `... on Product { __typename ... @defer { title } }` defers `title` on products only.
+- A deferred field can't share its response key with another field of the same object: alias one of them. TypeScript catches a clash in the same selection or with a fragment on an interface or union, such as `... on Node { id }` next to `... on Product { __typename ... @defer { id } }`. `graphql()` catches every clash, including through a fragment or another selection of the same object.
+- A query with `@defer` can't pass `cache`. Cache the fields that don't need streaming in a separate query.
+- The status and headers of the page come from the first part. A deferred field can't turn the page into a `404` or a `429`.
+- `@defer` streams only through `graphql()` calls the app makes itself. Hydrogen's built-in handlers answer with JSON, so `createCartServerHandlers` and `createPredictiveSearchServerHandlers` throw for fragments with `@defer`. Streaming the built-in cart is follow-up work.
+- For [Discount Functions with network access](https://shopify.dev/docs/apps/build/discounts/network-access-in-cart), put `... @defer { cart { … } }` on every cart mutation that changes prices, in the app's own `graphql()` calls. Without `@defer`, the cart's totals leave the network call's discounts out until checkout runs it.
 
 ---
 

@@ -54,9 +54,8 @@ npm run dev
 ```
 
 `mock.shop` is a catalog of fictional stores, each on its own host. The default at
-`mock.shop` sells apparel basics; the directory at
-[mock.shop/llms.txt](https://mock.shop/llms.txt) lists every other store with what it
-sells. To build against one of them, set `PUBLIC_STORE_DOMAIN` to its host (for
+`mock.shop` sells apparel basics. Use the search example at
+[mock.shop/llms.txt](https://mock.shop/llms.txt) to find other stores by what they sell. To build against one of them, set `PUBLIC_STORE_DOMAIN` to its host (for
 example `pets.mock.shop`) and leave the token empty.
 
 **Against a real store** — link a Hydrogen storefront and pull its environment

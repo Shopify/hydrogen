@@ -1,65 +1,51 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-import type { Page } from "playwright-core";
-
 import { shopifyProxyModel, type ModelConfig } from "./agent/model-config.ts";
-import {
-  buildChangeQuantityObjective,
-  buildObjective,
-  type ObjectiveInput,
-} from "./agent/objective.ts";
-import {
-  attachStagehand,
-  STOPPED_AFTER_CART_CHANGES,
-  STOPPED_AT_ADD,
-  type AgentOutcome,
-  type StagehandAgent,
-} from "./agent/stagehand-agent.ts";
-import { errorMessage, untilAborted } from "./async.ts";
-import { createBrowserSession } from "./browser/session.ts";
+import { errorMessage } from "./async.ts";
 import { withInterruptSignals } from "./interrupt.ts";
-import { observeAddEvents, type AddEventLog } from "./shopify/add-events.ts";
-import {
-  pinNonDefaultVariant,
-  pinVariant,
-  pinVariantWithTwoUnits,
-  productUrl,
-  type CatalogPin,
-  type PinnedVariant,
-} from "./shopify/catalog.ts";
+import { indeterminate, runTest, type Log, type RunResult } from "./run.ts";
 import { discoverContext, type StorefrontContext } from "./shopify/storefront.ts";
 import { canAnimate, createSpinner, SILENT_SPINNER } from "./spinner.ts";
-import {
-  ADD_WAIT_MS,
-  cartLineChangesDecided,
-  verifyAdd,
-  verifyCartLineChanges,
-  type Verdict,
-  type VerifyAddInput,
-} from "./verdict.ts";
-
-const NAVIGATION_DEADLINE_MS = 30_000;
-const READY_TIMEOUT_MS = 15_000;
+import { TEST_NAMES, testDefinition, type Pinned, type TestName } from "./tests.ts";
 
 export const EXIT_CODES = { pass: 0, fail: 1, indeterminate: 2, skipped: 3, usage: 64 } as const;
 
-export const TEST_NAMES = [
-  "add-to-cart",
-  "choose-a-variant",
-  "change-quantity-and-remove",
-] as const;
-export type TestName = (typeof TEST_NAMES)[number];
+/** The `--test` line of the help, with every test name. */
+const TEST_OPTION = `  --test <name>  ${wrap(
+  `Run only this test: ${TEST_NAMES.slice(0, -1).join(", ")}, or ${TEST_NAMES[TEST_NAMES.length - 1]}. Default: every test.`,
+  79,
+  " ".repeat(17),
+)}`;
+
+/** The width of the test name column in the `Tests:` section of the help. */
+const TEST_LIST_NAME_WIDTH = Math.max(...TEST_NAMES.map((name) => name.length)) + 2;
+/** The `Tests:` section of the help, with the `help` text of each test. */
+const TEST_LIST = TEST_NAMES.map(
+  (test) =>
+    `  ${test.padEnd(TEST_LIST_NAME_WIDTH)}${wrap(
+      testDefinition(test).help,
+      68,
+      " ".repeat(TEST_LIST_NAME_WIDTH + 2),
+    )}`,
+).join("\n");
 
 export const USAGE = `Usage: pnpm agentic-e2e <url> [--test <name>] [--json]
 
 Runs every test in the list below, in order, one at a time. With --test, runs only that test.
 Each test asks the Storefront API at the origin of <url> for the active country and language,
-pins one eligible variant, opens its product page in a new headless browser session, asks an AI
-agent to add exactly 1 unit of that variant to the cart (and, in change-quantity-and-remove, to
-change its quantity and remove it), checks the cart Standard Events in code (it does not read
-the cart), and prints one result line when it ends. Each test is one agent run (one paid model
-run). Requires SHOPIFY_PROXY_KEY.
+pins the store data that it needs, opens a page in a new headless browser session, asks an AI
+agent to do one task, checks the result in code (from Shopify Standard Events, except in
+hand-off-to-checkout), and prints one result line when it ends. The cart tests pin one eligible
+variant, open its product page, and ask the agent to add exactly 1 unit of that variant to the
+cart (and, in change-quantity-and-remove, to change its quantity and remove it). They check the
+cart events and do not read the cart.
+browse-from-collection pins a collection and a product in it, opens the collection page, and asks
+the agent to open that product's page. hand-off-to-checkout pins a variant, opens its product
+page, asks the agent to add it and go to checkout, checks that the browser navigated to checkout,
+and reads the Storefront API cart of that checkout. Each test is one agent run (one paid model
+run), so a run without --test makes ${TEST_NAMES.length} agent runs.
+Requires SHOPIFY_PROXY_KEY.
 
 Output: one table line for each test, with the status, the test name, and the reason when the
 status is not pass:
@@ -71,25 +57,16 @@ When stdout and stderr are both an interactive terminal and CI is not set, a spi
 stderr shows the test that is running. Its result line then replaces it. Never with --json.
 
 With --json, one JSON result line for each test on stdout instead (with the context, the pinned
-variant, and the agent outcome), and the progress lines on stderr.
+data, and the agent outcome), and the progress lines on stderr.
 
 <url> must be the storefront root URL, such as https://your-storefront.example/. A path such
 as /en-ca is not supported.
 
 Tests:
-  add-to-cart                 Pins the API default variant, selectedOrFirstAvailableVariant.
-  choose-a-variant            Pins an available variant that is not the API default. The command
-                              does not check which variant the page selects first, so a pass does
-                              not prove that the agent changed the selection.
-  change-quantity-and-remove  Pins the API default variant, selectedOrFirstAvailableVariant, when
-                              a tokenless cartCreate accepts 2 units of it (at most 5 variants are
-                              checked, and each check leaves one unused cart on the shop). The
-                              agent adds 1 unit, changes the quantity to 2 and back to 1 in the
-                              cart, and removes the item.
+${TEST_LIST}
 
 Options:
-  --test <name>  Run only this test: add-to-cart, choose-a-variant, or change-quantity-and-remove.
-                 Default: every test.
+${TEST_OPTION}
   --json         Print JSON result lines and the progress lines, for scripts and triage.
   -h, --help     Show this help.
 
@@ -105,37 +82,8 @@ export type CliArgs =
   | { kind: "help" }
   | { kind: "error"; message: string };
 
-type Indeterminate = {
-  status: "indeterminate";
-  reason: string;
-  context?: StorefrontContext;
-  pinned?: PinnedVariant;
-  agent?: AgentOutcome;
-};
-
-type AddRun =
-  | { status: "pass" | "fail"; reason: string; agent: AgentOutcome }
-  | { status: "indeterminate"; reason: string; agent?: AgentOutcome };
-
-type StorefrontPin =
-  | { status: "pinned"; context: StorefrontContext; pinned: PinnedVariant }
-  | { status: "skipped"; reason: string; context: StorefrontContext }
-  | Indeterminate;
-
-/** Writes one stderr line without its line break: progress (only with `--json`) or a warning. */
-type Log = (line: string) => void;
-
 /** The result of one test. The JSON result line adds the test name as its first key. */
-export type RunResult =
-  | {
-      status: "pass" | "fail";
-      reason: string;
-      context: StorefrontContext;
-      pinned: PinnedVariant;
-      agent: AgentOutcome;
-    }
-  | { status: "skipped"; reason: string; context: StorefrontContext }
-  | Indeterminate;
+type Result = RunResult<Pinned>;
 
 export function parseCliArgs(argv: readonly string[]): CliArgs {
   let positionals: string[];
@@ -225,7 +173,7 @@ const NAME_WIDTH = Math.max(...TEST_NAMES.map((name) => name.length)) + 3;
  */
 export function formatResultLine(
   test: TestName,
-  result: Pick<RunResult, "status" | "reason">,
+  result: Pick<Result, "status" | "reason">,
 ): string {
   const status = `  ${result.status.padEnd(STATUS_WIDTH)}`;
   const reason = result.reason.replaceAll(/[\s\p{Cc}]+/gu, " ").trim();
@@ -242,7 +190,7 @@ function formatRunningLine(test: TestName, frame: string): string {
  * The exit code of a run of one or more tests: any `fail` is 1, else any `indeterminate` is 2,
  * else every `skipped` is 3, else 0. No result decides nothing: 2.
  */
-export function suiteExitCode(statuses: readonly RunResult["status"][]): number {
+export function suiteExitCode(statuses: readonly Result["status"][]): number {
   if (statuses.includes("fail")) return EXIT_CODES.fail;
   if (statuses.includes("indeterminate")) return EXIT_CODES.indeterminate;
   if (statuses.includes("pass")) return EXIT_CODES.pass;
@@ -256,7 +204,7 @@ export function suiteExitCode(statuses: readonly RunResult["status"][]): number 
  * no line, and the exit is 2, or 1 when a result is `fail`.
  */
 async function runTests(url: URL, tests: readonly TestName[], json: boolean): Promise<number> {
-  const statuses: RunResult["status"][] = [];
+  const statuses: Result["status"][] = [];
   // A temporary line on stderr, never with `--json`. stdout gets only the result lines.
   const spinner =
     !json && canAnimate(process, process.env) ? createSpinner(process.stderr) : SILENT_SPINNER;
@@ -268,7 +216,7 @@ async function runTests(url: URL, tests: readonly TestName[], json: boolean): Pr
   };
   // Progress lines only with `--json`.
   const progress: Log = json ? warn : () => undefined;
-  const print = (test: TestName, result: RunResult): void => {
+  const print = (test: TestName, result: Result): void => {
     // `test` is the first key of every JSON result line.
     const line = json ? JSON.stringify({ test, ...result }) : formatResultLine(test, result);
     process.stdout.write(`${line}\n`);
@@ -292,9 +240,18 @@ async function runTests(url: URL, tests: readonly TestName[], json: boolean): Pr
       if (interrupt.aborted) return;
       progress(`Running test ${test}`);
       spinner.start((frame) => formatRunningLine(test, frame));
-      let result: RunResult;
+      let result: Result;
       try {
-        result = await runTest(url, test, model, readContext, interrupt, progress, warn);
+        result = await runTest(
+          url,
+          test,
+          testDefinition(test),
+          model,
+          readContext,
+          interrupt,
+          progress,
+          warn,
+        );
       } finally {
         // On every path, also a thrown error: the timer stops and the line is erased.
         spinner.stop();
@@ -307,230 +264,23 @@ async function runTests(url: URL, tests: readonly TestName[], json: boolean): Pr
   return suiteExitCode(statuses.length < tests.length ? [...statuses, "indeterminate"] : statuses);
 }
 
-async function runTest(
-  url: URL,
-  test: TestName,
-  model: ModelConfig,
-  readContext: () => Promise<StorefrontContext>,
-  interrupt: AbortSignal,
-  progress: Log,
-  warn: Log,
-): Promise<RunResult> {
-  const storefront = await pinFromStorefront(url, test, readContext, interrupt, progress);
-  if (storefront.status !== "pinned") return storefront;
-  const { context, pinned } = storefront;
-  const run = await runAgent(url, test, context, pinned, model, interrupt, progress, warn);
-  if (run.status === "indeterminate") {
-    return { status: run.status, reason: run.reason, context, pinned, ...agentField(run.agent) };
-  }
-  return { status: run.status, reason: run.reason, context, pinned, agent: run.agent };
-}
-
 /**
- * Reads the active context, then pins one variant in it for `test`. No browser runs here. Each
- * request has Hydrogen's client deadline, and the interrupt cancels the request in flight.
+ * Breaks `text` at spaces into lines of at most `width` characters (a longer word stays whole).
+ * Each line after the first starts with `indent`.
  */
-async function pinFromStorefront(
-  url: URL,
-  test: TestName,
-  readContext: () => Promise<StorefrontContext>,
-  interrupt: AbortSignal,
-  progress: Log,
-): Promise<StorefrontPin> {
-  let step = "Storefront API localization";
-  try {
-    const context = await untilAborted(readContext(), interrupt);
-    progress(`Storefront API context: ${context.country} ${context.language}`);
-    step = "Storefront API catalog pin";
-    const pin = await untilAborted(TESTS[test].pin(url, context, interrupt), interrupt);
-    if (pin.status === "skipped") {
-      progress(`Skipped: ${pin.reason}`);
-      return { status: "skipped", reason: pin.reason, context };
+function wrap(text: string, width: number, indent: string): string {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    if (line !== "" && line.length + 1 + word.length > width) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = line === "" ? word : `${line} ${word}`;
     }
-    progress(`Pinned variant ${pin.pinned.variantId} of ${pin.pinned.productHandle} for ${test}`);
-    return { status: "pinned", context, pinned: pin.pinned };
-  } catch (error) {
-    if (interrupt.aborted) return indeterminate(errorMessage(interrupt.reason), progress);
-    return indeterminate(`${step} failed: ${errorMessage(error)}`, progress);
   }
-}
-
-/** The steps that differ between tests. The browser and agent steps are the same for every test. */
-type TestDefinition = {
-  /** Pins one variant in the active context. */
-  pin: (url: URL, context: StorefrontContext, signal: AbortSignal) => Promise<CatalogPin>;
-  /** The task that the agent gets. */
-  task: (input: ObjectiveInput) => string;
-  /** The `reason` of the agent outcome when the command stops the agent run. */
-  stopReason: string;
-  /** Calls `stop` once, when the events of the agent run decide the test. */
-  stopWhen: (log: AddEventLog, agentStart: number, stop: () => void) => void;
-  /** Decides the verdict from the cart events. */
-  verify: (input: VerifyAddInput) => Promise<Verdict>;
-};
-
-const TESTS = {
-  "add-to-cart": {
-    pin: pinVariant,
-    task: buildObjective,
-    stopReason: STOPPED_AT_ADD,
-    stopWhen: (log, agentStart, stop) => log.onFirstAdd(agentStart, stop),
-    verify: verifyAdd,
-  },
-  "choose-a-variant": {
-    pin: pinNonDefaultVariant,
-    task: buildObjective,
-    stopReason: STOPPED_AT_ADD,
-    stopWhen: (log, agentStart, stop) => log.onFirstAdd(agentStart, stop),
-    verify: verifyAdd,
-  },
-  "change-quantity-and-remove": {
-    pin: pinVariantWithTwoUnits,
-    task: buildChangeQuantityObjective,
-    stopReason: STOPPED_AFTER_CART_CHANGES,
-    stopWhen: (log, agentStart, stop) =>
-      log.onceWhen(() => cartLineChangesDecided(log.events, agentStart), stop),
-    verify: verifyCartLineChanges,
-  },
-} satisfies Record<TestName, TestDefinition>;
-
-/**
- * Starts the browser, records cart events and attaches Stagehand before the first navigation,
- * opens the product page, and runs the task of `test`. The stop rule of the test stops the agent
- * run: the first add event, or, for `change-quantity-and-remove`, the cart line changes. Then it
- * confirms the Stagehand detach: after that the agent cannot act, but a tool call already in
- * progress at the stop can finish before it. Then code decides the verdict from the cart events,
- * and, when they cannot decide alone, from whether the agent confirmed completion. Always detaches
- * Stagehand and closes the browser before it returns.
- */
-async function runAgent(
-  storefrontUrl: URL,
-  test: TestName,
-  context: StorefrontContext,
-  pinned: PinnedVariant,
-  model: ModelConfig,
-  interrupt: AbortSignal,
-  progress: Log,
-  warn: Log,
-): Promise<AddRun> {
-  const url = productUrl(storefrontUrl, pinned.productHandle);
-  progress(`Opening ${url.href}`);
-  const starting = createBrowserSession(undefined, { signal: interrupt });
-  let attaching: Promise<StagehandAgent> | undefined;
-  let agentOutcome: AgentOutcome | undefined;
-  try {
-    const session = await starting;
-    const log = await untilAborted(observeAddEvents(session.page), interrupt);
-    attaching = attachStagehand(session.cdpUrl);
-    const agent = await untilAborted(attaching, interrupt);
-    await openPage(session.page, url, interrupt);
-    progress("Running the agent task.");
-    // Only events received from now on count.
-    const agentStart = log.events.length;
-    // The stop rule of the test stops the agent. This is separate from the interrupt.
-    const stop = new AbortController();
-    const definition = TESTS[test];
-    definition.stopWhen(log, agentStart, () => stop.abort());
-    // An early end (step limit, deadline, error) still goes to the verdict. An interrupt throws.
-    agentOutcome = await agent.run({
-      page: session.page,
-      task: definition.task({ pinned, context }),
-      model,
-      interrupt,
-      stop: stop.signal,
-      stopReason: definition.stopReason,
-    });
-    progress(
-      agentOutcome.completed ? "The agent completed." : `The agent ended: ${agentOutcome.reason}`,
-    );
-    // Rejects when the release is not confirmed: the result is then indeterminate.
-    await agent.detach();
-    // An interrupt during the detach ends the run here: no wait.
-    interrupt.throwIfAborted();
-    const verdict = await untilAborted(
-      definition.verify({
-        events: log.events,
-        agentStart,
-        variantId: pinned.variantId,
-        agentCompleted: agentOutcome.completed,
-        // The 5-second limit starts here, after the confirmed detach.
-        waitForOutcomes: async (done) => log.waitFor(done, ADD_WAIT_MS, interrupt),
-      }),
-      interrupt,
-    );
-    if (verdict.status === "indeterminate") {
-      return { ...indeterminate(verdict.reason, progress), agent: agentOutcome };
-    }
-    return { ...verdict, agent: agentOutcome };
-  } catch (error) {
-    return { ...indeterminate(errorMessage(error), progress), ...agentField(agentOutcome) };
-  } finally {
-    // A failed cleanup is reported, but it must not replace the result.
-    await attaching
-      ?.then(
-        async (agent) => agent.detach(),
-        () => undefined,
-      )
-      .catch((error: unknown) => {
-        warn(`Cleanup failed: ${errorMessage(error)}`);
-      });
-    await starting
-      .then(
-        async (session) => session.close(),
-        () => undefined,
-      )
-      .catch((error: unknown) => {
-        warn(`Cleanup failed: ${errorMessage(error)}`);
-      });
-  }
-}
-
-/** Navigates in code, then waits until the page can be observed. Throws when it cannot. */
-async function openPage(page: Page, url: URL, interrupt: AbortSignal): Promise<void> {
-  const deadline = AbortSignal.timeout(NAVIGATION_DEADLINE_MS);
-  const signal = AbortSignal.any([interrupt, deadline]);
-  try {
-    const response = await untilAborted(
-      page.goto(url.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_DEADLINE_MS }),
-      signal,
-    );
-    const status = response?.status();
-    if (status !== undefined && status >= 400) throw new Error(`HTTP ${status}`);
-  } catch (error) {
-    interrupt.throwIfAborted();
-    if (deadline.aborted) {
-      throw new Error(`Navigation did not finish in ${NAVIGATION_DEADLINE_MS} ms.`, {
-        cause: error,
-      });
-    }
-    throw error;
-  }
-  try {
-    await untilAborted(
-      page.waitForFunction(isPageObservable, undefined, { timeout: READY_TIMEOUT_MS }),
-      interrupt,
-    );
-  } catch (error) {
-    interrupt.throwIfAborted();
-    throw new Error(`Page did not become observable in ${READY_TIMEOUT_MS} ms.`, { cause: error });
-  }
-}
-
-/** Runs in the page: `<body>` exists, is not hidden, and has content. */
-function isPageObservable(): boolean {
-  const body = document.body;
-  if (!(body instanceof HTMLElement) || body.childElementCount === 0) return false;
-  const style = getComputedStyle(body);
-  return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0;
-}
-
-function indeterminate(reason: string, progress: Log): Indeterminate {
-  progress(`Indeterminate: ${reason}`);
-  return { status: "indeterminate", reason };
-}
-
-function agentField(agent: AgentOutcome | undefined): { agent?: AgentOutcome } {
-  return agent === undefined ? {} : { agent };
+  lines.push(line);
+  return lines.join(`\n${indent}`);
 }
 
 if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === import.meta.filename) {

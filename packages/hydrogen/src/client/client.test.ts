@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 
 import type { CacheInstance, ShopifyI18n } from "../core";
 import { Cache } from "../core/cache";
@@ -53,7 +53,7 @@ function createMockFetch(response?: Response) {
 }
 
 describe("createStorefrontClient", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = createMockFetch();
@@ -1430,12 +1430,12 @@ function createPrivateNoBuyerContextClient(
   });
 }
 
-function getHeaders(mockFn: ReturnType<typeof vi.fn>): Headers {
+function getHeaders(mockFn: Mock): Headers {
   const [, init] = mockFn.mock.calls[mockFn.mock.calls.length - 1];
   return new Headers(init?.headers);
 }
 
-function getBody(mockFn: ReturnType<typeof vi.fn>): {
+function getBody(mockFn: Mock): {
   query: string;
   variables: Record<string, unknown>;
 } {
