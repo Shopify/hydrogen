@@ -11,12 +11,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('vite/module-runner', () => ({
   EvaluatedModuleNode: class {},
-  ModuleRunner: vi.fn((_, evaluator) => {
+  ModuleRunner: vi.fn(function (_options, evaluator) {
     mocks.runnerEvaluators.push(evaluator);
     return {import: mocks.importModule};
   }),
   ssrDynamicImportKey: '__vite_ssr_dynamic_import__',
-  ssrModuleExportsKey: '__vite_ssr_exports__',
+  ssrModuleExportsKey: Symbol.for('ssrModuleExportsKey'),
 }));
 
 import type {ViteEnv} from './worker-entry.js';

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { cartState } from '$lib/cart';
+	import { cartState } from '#lib/cart.ts';
 	import CartDiscountCodes from './CartDiscountCodes.svelte';
 	import CartErrorBanner from './CartErrorBanner.svelte';
 	import CartLineItems from './CartLineItems.svelte';

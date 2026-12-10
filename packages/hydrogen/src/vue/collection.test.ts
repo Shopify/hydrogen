@@ -1,14 +1,12 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { defineComponent, h, nextTick } from "vue";
+import { defineComponent, h, nextTick, ref } from "vue";
 
 import type * as CollectionModule from "../core/collection";
-import type { CollectionStore } from "../core/collection";
-import { createCollectionStore } from "../core/collection";
+import type { CollectionData, CollectionStore } from "../core/collection";
+import { createCollectionController } from "../core/collection";
 import type { CollectionState } from "../core/collection/state";
-import type * as CollectionUrlModule from "../core/collection/url";
-import { mergeCollectionParams } from "../core/collection/url";
 import {
   CollectionProvider,
   useCollection,
@@ -18,19 +16,11 @@ import {
 
 vi.mock("../core/collection", async (importOriginal) => {
   const actual = await importOriginal<typeof CollectionModule>();
-  return {
-    ...actual,
-    createCollectionStore: vi.fn(),
-  };
+  return { ...actual, createCollectionController: vi.fn() };
 });
 
-vi.mock("../core/collection/url", async (importOriginal) => {
-  const actual = await importOriginal<typeof CollectionUrlModule>();
-  return {
-    ...actual,
-    mergeCollectionParams: vi.fn(() => new URLSearchParams()),
-  };
-});
+const { createCollectionController: realCreateCollectionController } =
+  await vi.importActual<typeof CollectionModule>("../core/collection");
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -51,48 +41,43 @@ function makeCollectionState(
 }
 
 // ---------------------------------------------------------------------------
-// Mock store
+// Mock controller
 // ---------------------------------------------------------------------------
 
 type MockCollectionStore = CollectionStore & {
   setState(state: CollectionState): void;
 };
 
+type MockController = {
+  store: MockCollectionStore;
+  update: ReturnType<typeof vi.fn>;
+  destroy: ReturnType<typeof vi.fn>;
+};
+
 let latestStore: MockCollectionStore;
-let subscribeListener: ((state: CollectionState) => void) | null = null;
+let latestController: MockController;
 
 const shoesData = { handle: "shoes", dataSearch: "" };
-const hatsData = { handle: "hats", dataSearch: "" };
 
 function createMockStore(handle = "shoes"): MockCollectionStore {
   let state = makeCollectionState(handle);
-  let browseChangeCallback: (() => void) | null = null;
+  const listeners = new Set<(state: CollectionState) => void>();
   const store = {
     getState: vi.fn(() => state),
     subscribe: vi.fn((fn: (state: CollectionState) => void) => {
-      subscribeListener = fn;
-      return () => {
-        subscribeListener = null;
-      };
+      listeners.add(fn);
+      return () => listeners.delete(fn);
     }),
-    setFilters: vi.fn(() => browseChangeCallback?.()),
-    toggleFilter: vi.fn(() => browseChangeCallback?.()),
-    toggleFilterInput: vi.fn(() => browseChangeCallback?.()),
-    setSortKey: vi.fn(() => browseChangeCallback?.()),
-    setSortByValue: vi.fn(() => browseChangeCallback?.()),
-    reset: vi.fn(() => browseChangeCallback?.()),
-    handleFormSubmit: vi.fn(() => browseChangeCallback?.()),
-    matchesParams: vi.fn(() => false),
-    syncFromParams: vi.fn(),
-    settle: vi.fn(),
-    getFilterRemovalUrl: vi.fn(() => "?"),
-    serializeToParams: vi.fn(() => new URLSearchParams()),
-    setOnBrowseChange: vi.fn((cb: (() => void) | null) => {
-      browseChangeCallback = cb;
-    }),
+    setFilters: vi.fn(),
+    toggleFilter: vi.fn(),
+    toggleFilterInput: vi.fn(),
+    setSortKey: vi.fn(),
+    setSortByValue: vi.fn(),
+    reset: vi.fn(),
+    handleFormSubmit: vi.fn(),
     setState(next: CollectionState) {
       state = next;
-      subscribeListener?.(state);
+      for (const listener of listeners) listener(state);
     },
   } as unknown as MockCollectionStore;
 
@@ -102,8 +87,10 @@ function createMockStore(handle = "shoes"): MockCollectionStore {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  subscribeListener = null;
-  vi.mocked(createCollectionStore).mockImplementation(() => createMockStore());
+  vi.mocked(createCollectionController).mockImplementation(() => {
+    latestController = { store: createMockStore(), update: vi.fn(), destroy: vi.fn() };
+    return latestController as unknown as ReturnType<typeof createCollectionController>;
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -135,234 +122,204 @@ function mountWithConsumer<T>(
 // ---------------------------------------------------------------------------
 
 describe("CollectionProvider", () => {
-  it("creates a store with the given handle", () => {
-    const Consumer = defineComponent({
-      setup() {
-        useCollection();
-        return () => null;
-      },
-    });
-
-    mount(CollectionProvider, {
-      props: { data: shoesData },
-      slots: { default: () => h(Consumer) },
-    });
-
-    expect(createCollectionStore).toHaveBeenCalledWith(
-      expect.objectContaining({ data: shoesData }),
-    );
-  });
-
-  it("passes urlSearch to the store factory", () => {
-    vi.mocked(createCollectionStore).mockImplementation(() => createMockStore("hats"));
-    const Consumer = defineComponent({
-      setup() {
-        useCollection();
-        return () => null;
-      },
-    });
-
-    mount(CollectionProvider, {
-      props: { data: hatsData, urlSearch: "sort_by=price-ascending" },
-      slots: { default: () => h(Consumer) },
-    });
-
-    expect(createCollectionStore).toHaveBeenCalledWith({
-      data: hatsData,
-      urlSearch: "sort_by=price-ascending",
-    });
-  });
-
-  it("creates a new store when handle changes", async () => {
-    const Consumer = defineComponent({
-      setup() {
-        useCollection();
-        return () => null;
-      },
-    });
-
+  it("creates one controller with the data and the URL search, and emits change from navigate", () => {
     const wrapper = mount(CollectionProvider, {
-      props: { data: shoesData },
-      slots: { default: () => h(Consumer) },
+      props: { data: shoesData, urlSearch: "sort_by=price-ascending" },
     });
 
-    const firstStore = latestStore;
-
-    await wrapper.setProps({ data: hatsData });
-
-    expect(latestStore).not.toBe(firstStore);
+    expect(createCollectionController).toHaveBeenCalledOnce();
+    const [options] = vi.mocked(createCollectionController).mock.calls[0] ?? [];
+    expect(options).toMatchObject({ data: shoesData, urlSearch: "sort_by=price-ascending" });
+    options?.navigate("?sort_by=title-ascending", "replace");
+    expect(wrapper.emitted("change")).toEqual([["?sort_by=title-ascending", "replace"]]);
   });
 
-  it("emits change with serialized search string after a browse change", () => {
-    const merged = new URLSearchParams("filter.p.tag=sale");
-    vi.mocked(mergeCollectionParams).mockReturnValueOnce(merged);
+  it("gives the controller the URL search and the data on mount", () => {
+    mount(CollectionProvider, { props: { data: shoesData, urlSearch: "filter.p.tag=sale" } });
 
-    let actions: ReturnType<typeof useCollectionActions> | undefined;
-    const Consumer = defineComponent({
-      setup() {
-        actions = useCollectionActions();
-        return () => null;
-      },
+    expect(latestController.update).toHaveBeenCalledWith({
+      urlSearch: "filter.p.tag=sale",
+      data: shoesData,
     });
+  });
 
+  it("updates the controller when a value changes, and keeps it for a new handle", async () => {
+    const wrapper = mount(CollectionProvider, { props: { data: shoesData } });
+    latestController.update.mockClear();
+    const data: CollectionData = {
+      handle: "hats",
+      dataSearch: "filter.p.tag=sale",
+      id: "gid://shopify/Collection/2",
+      productsCount: 3,
+    };
+
+    await wrapper.setProps({ data, urlSearch: "filter.p.tag=sale" });
+
+    expect(createCollectionController).toHaveBeenCalledOnce();
+    expect(latestController.update).toHaveBeenCalledExactlyOnceWith({
+      urlSearch: "filter.p.tag=sale",
+      data,
+    });
+  });
+
+  it("doesn't update the controller for a new data object with the same values", async () => {
+    const wrapper = mount(CollectionProvider, { props: { data: shoesData } });
+    latestController.update.mockClear();
+
+    await wrapper.setProps({ data: { ...shoesData } });
+
+    expect(latestController.update).not.toHaveBeenCalled();
+  });
+
+  it("updates the controller when the products count changes", async () => {
+    const data = { ...shoesData, id: "gid://shopify/Collection/1", productsCount: 8 };
+    const wrapper = mount(CollectionProvider, { props: { data } });
+    latestController.update.mockClear();
+
+    await wrapper.setProps({ data: { ...data, productsCount: 16 } });
+
+    expect(latestController.update).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't update the controller on the server", async () => {
+    const { renderToString } = await import("vue/server-renderer");
+
+    await renderToString(h(CollectionProvider, { data: shoesData }));
+
+    expect(latestController.update).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CollectionProvider with a real controller
+// ---------------------------------------------------------------------------
+
+describe("CollectionProvider navigation", () => {
+  beforeEach(() => {
+    vi.mocked(createCollectionController).mockImplementation(realCreateCollectionController);
+  });
+
+  /** Mounts the provider with a consumer that exposes the state and the actions. */
+  function mountPage(urlSearch: string, dataSearch: string, handle = "shoes") {
+    let exposed:
+      | {
+          state: Readonly<{ value: CollectionState }>;
+          actions: ReturnType<typeof useCollectionActions>;
+        }
+      | undefined;
+    const Consumer = defineComponent(() => {
+      exposed = { state: useCollection(), actions: useCollectionActions() };
+      return () => null;
+    });
     const wrapper = mount(CollectionProvider, {
-      props: { data: shoesData },
+      props: { data: { handle, dataSearch }, urlSearch },
       slots: { default: () => h(Consumer) },
     });
-
-    actions?.toggleFilter({ tag: "sale" });
-
-    expect(wrapper.emitted("change")).toEqual([["?filter.p.tag=sale"]]);
-  });
-
-  it("syncs store from external urlSearch prop changes", async () => {
-    const Consumer = defineComponent({
-      setup() {
-        useCollection();
-        return () => null;
-      },
-    });
-
-    const wrapper = mount(CollectionProvider, {
-      props: { data: shoesData, urlSearch: "" },
-      slots: { default: () => h(Consumer) },
-    });
-
-    await wrapper.setProps({ urlSearch: "sort_by=price-ascending" });
-
-    expect(latestStore.syncFromParams).toHaveBeenCalledWith(expect.any(URLSearchParams));
-  });
-
-  it("settles when urlSearch and data.dataSearch match", () => {
-    vi.mocked(createCollectionStore).mockImplementation(() => {
-      const mockStore = createMockStore();
-      vi.mocked(mockStore.matchesParams).mockReturnValue(true);
-      mockStore.setState(makeCollectionState("shoes", { status: "loading" }));
-      mockStore.settle = vi.fn(() => {
-        mockStore.setState(makeCollectionState("shoes", { status: "idle" }));
+    if (!exposed) throw new Error("expected the consumer to mount");
+    const page = exposed;
+    const go = (nextUrlSearch: string, nextDataSearch: string, nextHandle = handle) =>
+      wrapper.setProps({
+        urlSearch: nextUrlSearch,
+        data: { handle: nextHandle, dataSearch: nextDataSearch },
       });
-      return mockStore;
-    });
+    return { wrapper, state: () => page.state.value, actions: page.actions, go };
+  }
 
-    const loaderData = { handle: "shoes", dataSearch: "filter.p.tag=sale" };
-    const Consumer = defineComponent({
-      setup() {
-        useCollection();
-        return () => null;
-      },
-    });
+  it("emits change with the serialized search string after a browse change", () => {
+    const { wrapper, actions, state } = mountPage("", "");
 
-    mount(CollectionProvider, {
-      props: { data: loaderData, urlSearch: "filter.p.tag=sale" },
-      slots: { default: () => h(Consumer) },
-    });
+    actions.toggleFilter({ tag: "sale" });
 
-    expect(latestStore.settle).toHaveBeenCalled();
+    expect(wrapper.emitted("change")).toEqual([["?filter.p.tag=sale", "push"]]);
+    expect(state().status).toBe("loading");
   });
 
-  it("does not settle when data.dataSearch does not match urlSearch", () => {
-    vi.mocked(createCollectionStore).mockImplementation(() => {
-      const mockStore = createMockStore();
-      vi.mocked(mockStore.matchesParams).mockReturnValue(true);
-      mockStore.setState(makeCollectionState("shoes", { status: "loading" }));
-      return mockStore;
-    });
+  it("emits change with the history option of the action", () => {
+    const { wrapper, actions } = mountPage("filter.p.tag=men", "filter.p.tag=men");
 
-    const loaderData = { handle: "shoes", dataSearch: "filter.p.tag=men" };
-    const Consumer = defineComponent({
-      setup() {
-        useCollection();
-        return () => null;
-      },
-    });
+    actions.toggleFilter({ tag: "sale" }, { history: "push" });
 
-    mount(CollectionProvider, {
-      props: { data: loaderData, urlSearch: "filter.p.tag=sale" },
-      slots: { default: () => h(Consumer) },
-    });
-
-    expect(latestStore.settle).not.toHaveBeenCalled();
+    expect(wrapper.emitted("change")).toEqual([["?filter.p.tag=men&filter.p.tag=sale", "push"]]);
   });
 
-  it("ignores intermediate URLs during rapid filter toggling", async () => {
-    vi.mocked(mergeCollectionParams)
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=A"))
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=A&filter.p.tag=B"))
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=B"));
+  it("emits change with the history option of the action after the handle changes", async () => {
+    const { wrapper, actions, go } = mountPage("filter.p.tag=sale", "filter.p.tag=sale");
 
-    const Consumer = defineComponent({
-      setup() {
-        const actions = useCollectionActions();
-        return () => h("button", { onClick: () => actions.toggleFilter({ tag: "test" }) });
-      },
-    });
+    await go("filter.p.tag=sale", "filter.p.tag=sale", "hats");
+    actions.reset({ history: "push" });
 
-    const wrapper = mount(CollectionProvider, {
-      props: { data: shoesData, urlSearch: "" },
-      slots: { default: () => h(Consumer) },
-    });
-
-    vi.mocked(latestStore.matchesParams).mockReturnValue(false);
-
-    const button = wrapper.find("button");
-    await button.trigger("click");
-    await button.trigger("click");
-    await button.trigger("click");
-
-    vi.mocked(latestStore.syncFromParams).mockClear();
-
-    await wrapper.setProps({ urlSearch: "filter.p.tag=A&filter.p.tag=B" });
-
-    expect(latestStore.syncFromParams).not.toHaveBeenCalled();
+    expect(wrapper.emitted("change")).toEqual([["", "push"]]);
   });
 
-  it("handles external navigation during a pending browse-change chain", async () => {
-    vi.mocked(mergeCollectionParams).mockReturnValueOnce(new URLSearchParams("filter.p.tag=A"));
+  it("syncs the store from external URL search changes", async () => {
+    const { state, go } = mountPage("", "");
 
-    const Consumer = defineComponent({
-      setup() {
-        const actions = useCollectionActions();
-        return () => h("button", { onClick: () => actions.toggleFilter({ tag: "A" }) });
-      },
-    });
+    await go("sort_by=price-ascending", "");
 
-    const wrapper = mount(CollectionProvider, {
-      props: { data: shoesData, urlSearch: "" },
-      slots: { default: () => h(Consumer) },
-    });
-
-    vi.mocked(latestStore.matchesParams).mockReturnValue(false);
-
-    await wrapper.find("button").trigger("click");
-
-    vi.mocked(latestStore.syncFromParams).mockClear();
-
-    await wrapper.setProps({ urlSearch: "sort_by=price-ascending" });
-
-    expect(latestStore.syncFromParams).toHaveBeenCalledWith(expect.any(URLSearchParams));
+    expect(state()).toMatchObject({ sortKey: "PRICE", status: "loading" });
   });
 
-  it("keeps injected composables on the new store after handle changes", async () => {
-    vi.mocked(createCollectionStore).mockImplementation(({ data }) => createMockStore(data.handle));
+  it("settles when the URL search and the data search match", async () => {
+    const { state, actions, go } = mountPage("", "");
 
-    const Consumer = defineComponent({
-      setup() {
-        const handle = useCollection((state) => state.handle);
-        return () => h("span", { "data-testid": "handle" }, handle.value);
-      },
+    actions.toggleFilter({ tag: "sale" });
+    await go("filter.p.tag=sale", "");
+    expect(state().status).toBe("loading");
+    await go("filter.p.tag=sale", "filter.p.tag=sale");
+
+    expect(state().status).toBe("idle");
+  });
+
+  it("keeps the store for a new handle and reads the filters and sort from the URL", async () => {
+    const { state, go } = mountPage("filter.p.tag=sale", "filter.p.tag=sale");
+
+    await go("sort_by=price-descending", "sort_by=price-descending", "hats");
+
+    expect(createCollectionController).toHaveBeenCalledOnce();
+    expect(state()).toMatchObject({
+      handle: "hats",
+      filters: [],
+      sortKey: "PRICE",
+      reverse: true,
+      status: "idle",
     });
+  });
 
-    const wrapper = mount(CollectionProvider, {
-      props: { data: shoesData },
-      slots: { default: () => h(Consumer) },
+  it("doesn't settle in the same step when the change handler moves the URL right away", async () => {
+    // Like the Nuxt example: the change handler sets the URL search right away, and the loader data
+    // arrives later.
+    const urlSearch = ref("");
+    const dataSearch = ref("");
+    let page:
+      | { status: Readonly<{ value: string }>; actions: ReturnType<typeof useCollectionActions> }
+      | undefined;
+    const Consumer = defineComponent(() => {
+      page = { status: useCollection((state) => state.status), actions: useCollectionActions() };
+      return () => null;
     });
+    mount(
+      defineComponent(
+        () => () =>
+          h(
+            CollectionProvider,
+            {
+              data: { handle: "shirts", dataSearch: dataSearch.value },
+              urlSearch: urlSearch.value,
+              onChange: (search: string) => (urlSearch.value = search.replace(/^\?/, "")),
+            },
+            () => h(Consumer),
+          ),
+      ),
+    );
+    if (!page) throw new Error("expected the consumer to mount");
 
-    expect(wrapper.find('[data-testid="handle"]').text()).toBe("shoes");
-
-    await wrapper.setProps({ data: hatsData });
+    page.actions.setSortKey("PRICE");
     await nextTick();
+    expect(page.status.value).toBe("loading");
 
-    expect(wrapper.find('[data-testid="handle"]').text()).toBe("hats");
+    dataSearch.value = "sort_by=price-ascending";
+    await nextTick();
+    expect(page.status.value).toBe("idle");
   });
 });
 

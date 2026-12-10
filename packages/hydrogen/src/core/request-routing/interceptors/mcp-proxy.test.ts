@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi, type Mock } from "vitest";
 
 import { SHOPIFY_STOREFRONT_ORIGIN_HEADER } from "../../headers";
 import { configureLogging } from "../../logging";
@@ -22,7 +22,7 @@ function createRequest(
 function handleMcpProxy(request: Request, storeUrl = defaultStoreUrl) {
   const requestContext = createShopifyRequestContext({
     request,
-    i18n: { country: "US", language: "EN" },
+    i18n: { defaultLocale: { country: "US", language: "EN" } },
   });
   return handleMcpProxyImpl(new URL(request.url), {
     request,
@@ -30,6 +30,7 @@ function handleMcpProxy(request: Request, storeUrl = defaultStoreUrl) {
     sessionManager: createTestSessionManager(request),
     storefrontClient: {
       type: "private",
+      locale: { country: "US", language: "EN", pathPrefix: "" },
       i18n: { country: "US", language: "EN", pathPrefix: "" },
       storeUrl,
       apiUrl: `${storeUrl}/api/2026-04/graphql.json`,
@@ -56,7 +57,7 @@ function createTestSessionManager(request: Request) {
 }
 
 describe("handleMcpProxy", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
   afterEach(() => {
     configureLogging({});
   });

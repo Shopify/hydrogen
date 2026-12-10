@@ -4,7 +4,7 @@
     "access": "public",
     "@shopify:registry": "https://registry.npmjs.org"
   },
-  "version": "4.2.3",
+  "version": "4.4.0",
   "license": "MIT",
   "type": "module",
   "description": "Development assistant for custom Shopify Oxygen hosted storefronts",
@@ -47,34 +47,31 @@
   },
   "dependencies": {
     "@mjackson/node-fetch-server": "^0.7.0",
-    "body-parser": "1.20.4",
+    "body-parser": "1.20.9",
     "connect": "^3.7.0",
     "get-port": "^7.1.0",
-    "miniflare": "3.20250310.1",
+    "miniflare": "4.20260730.0",
     "mrmime": "2.0.0",
     "source-map": "^0.7.4",
     "source-map-support": "^0.5.21",
     "stack-trace": "^1.0.0-pre2",
-    "undici": "7.24.0",
+    "undici": "7.30.2",
     "ws": "^8.18.0"
   },
   "devDependencies": {
     "@shopify/oxygen-workers-types": "^4.1.6",
     "@types/body-parser": "1.19.5",
     "@types/connect": "^3.4.38",
-    "@types/eventsource": "^1.1.15",
     "@types/node": "22.19.15",
     "@types/source-map-support": "^0.5.10",
     "@types/stack-trace": "^0.0.33",
     "@types/ws": "^8.5.14",
     "devtools-protocol": "^0.0.1412693",
     "eventsource": "^3.0.5",
-    "eventsource-parser": "^2.0.1",
-    "tempy": "3.1.0",
     "tsup": "^8.4.0",
     "typescript": "catalog:",
     "vite": "^8.0.1",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   },
   "peerDependencies": {
     "vite": "^6.2.1 || ^7.0.0 || ^8.0.0"

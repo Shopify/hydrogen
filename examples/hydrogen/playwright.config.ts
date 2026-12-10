@@ -28,6 +28,9 @@ export default defineConfig({
   fullyParallel: true,
   timeout: 60 * 1000,
   use: {
+    // Installed Google Chrome auto-updates, while Playwright's bundled Chromium can trail
+    // Chrome security releases. Set PLAYWRIGHT_BROWSER_CHANNEL=chromium for the bundled build.
+    channel: process.env.PLAYWRIGHT_BROWSER_CHANNEL || "chrome",
     // Capture screenshot on failure
     screenshot: "only-on-failure",
     // Record trace on first retry (helps debug flaky tests)
@@ -54,6 +57,9 @@ export default defineConfig({
     },
     // TODO-HYDROGEN-E2E: re-enable recipes after fixture generation copies from a
     // source outside examples/hydrogen/.tmp instead of copying into itself.
+    // examples/hydrogen/secrets.ejson has no multipass customer now: add
+    // multipass_customer_email and multipass_customer_password to its e2e-testing
+    // section before you re-enable the multipass recipe spec.
     // {
     //   name: "recipes",
     //   testDir: path.join(e2eSpecsRoot, "recipes"),

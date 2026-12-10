@@ -1,9 +1,11 @@
 <script lang="ts">
+	import { attachQuantityInput } from '@shopify/hydrogen';
 	import { tick } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 
-	import { cartState, createCartForm } from '$lib/cart';
-	import { closeCartDrawer } from '$lib/cart-drawer';
-	import { formatMoney } from '$lib/money';
+	import { cartState, createCartForm } from '#lib/cart.ts';
+	import { closeCartDrawer } from '#lib/cart-drawer.ts';
+	import { formatMoney } from '#lib/money.ts';
 
 	let {
 		emptyHeadingLevel = 'h2',
@@ -20,6 +22,10 @@
 	const { formProps, register } = createCartForm();
 	let cartLinesRegion: HTMLElement | null = $state(null);
 	let previousLineCount = $state(0);
+
+	// A typed quantity submits the line's form with its set button when the input changes.
+	const submitOnChange: Attachment<HTMLInputElement> = (input) =>
+		input.form ? attachQuantityInput(input, input.form) : undefined;
 
 	$effect(() => {
 		const nextLineCount = $lines.length;
@@ -60,7 +66,7 @@
 	}
 </script>
 
-{#if $loading}
+{#if $loading && $lines.length === 0}
 	<div bind:this={cartLinesRegion} role="status" aria-live="polite" class="mt-8 animate-pulse space-y-6">
 		<span class="sr-only">Loading cart items</span>
 		{#each [1, 2] as i (i)}
@@ -136,6 +142,7 @@
 								type="submit"
 								aria-label={`Decrease quantity for ${line.merchandise?.product.title ?? 'cart item'}`}
 								{...register('decrease')}
+								disabled={line.id.startsWith('optimistic:')}
 								class="grid h-8 w-8 place-items-center rounded-full border border-black/15 text-sm hover:border-black"
 							>
 								-
@@ -143,6 +150,8 @@
 
 							<input
 								{...register('quantity', { value: line.quantity, interactive: true })}
+								{@attach submitOnChange}
+								disabled={line.id.startsWith('optimistic:')}
 								aria-label={`Quantity for ${line.merchandise?.product.title ?? 'cart item'}`}
 								aria-invalid={Boolean(lineError)}
 								class={$pendingLines.has(line.id)
@@ -154,6 +163,7 @@
 								type="submit"
 								aria-label={`Increase quantity for ${line.merchandise?.product.title ?? 'cart item'}`}
 								{...register('increase')}
+								disabled={line.id.startsWith('optimistic:')}
 								class="grid h-8 w-8 place-items-center rounded-full border border-black/15 text-sm hover:border-black"
 							>
 								+
@@ -164,6 +174,7 @@
 							type="submit"
 							aria-label={`Remove ${line.merchandise?.product.title ?? 'cart item'} from cart`}
 							{...register('remove')}
+							disabled={line.id.startsWith('optimistic:')}
 							class="min-h-6 py-1 text-sm text-red-600 underline hover:text-red-800"
 						>
 							Remove
@@ -179,4 +190,8 @@
 			</li>
 		{/each}
 	</ul>
+	<!-- A change made during the first load shows before the rest of the cart arrives. -->
+	{#if $loading}
+		<p class="mt-4 text-sm text-black/60">Loading the rest of your cart…</p>
+	{/if}
 {/if}

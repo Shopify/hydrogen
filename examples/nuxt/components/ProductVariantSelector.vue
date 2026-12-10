@@ -123,7 +123,7 @@ function searchParamsToQuery(params: URLSearchParams) {
             custom
           >
             <a
-              :href="href"
+              :href="href ?? undefined"
               :aria-current="value.selected ? 'true' : undefined"
               :aria-label="isColor(option.name) ? value.name : undefined"
               class="inline-flex items-center justify-center"

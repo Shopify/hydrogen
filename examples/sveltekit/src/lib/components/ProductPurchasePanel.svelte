@@ -9,10 +9,10 @@
 	} from '@shopify/hydrogen';
 	import { onDestroy, untrack } from 'svelte';
 
-	import { openCartDrawer } from '$lib/cart-drawer';
-	import { getCartStore } from '$lib/cart';
-	import { formatMoney } from '$lib/money';
-	import type { ProductData, ProductFormState, ValidProductSelectionResult } from '$lib/product';
+	import { openCartDrawer } from '#lib/cart-drawer.ts';
+	import { getCartStore } from '#lib/cart.ts';
+	import { formatMoney } from '#lib/money.ts';
+	import type { ProductData, ProductFormState, ValidProductSelectionResult } from '#lib/product.ts';
 	import ShopPayButton from './ShopPayButton.svelte';
 
 	let { product }: { product: ProductData } = $props();
@@ -93,9 +93,8 @@
 	function handleSelect(result: ValidProductSelectionResult) {
 		const targetHandle = result.selectedVariant?.product?.handle ?? product.handle;
 		goto(`/products/${targetHandle}${variantSearch(result.selectedOptions)}`, {
-			replaceState: true,
-			noScroll: true,
-			keepFocus: true
+			replace: true,
+			reset: false
 		});
 	}
 

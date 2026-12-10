@@ -1,10 +1,12 @@
 /**
  * Test secrets loading module.
  *
- * Retrieves E2E test secrets from a generated CI file or local EJSON decryption:
+ * Retrieves E2E test secrets from a JSON file or local EJSON decryption:
  *
- * - Local: Private key from /opt/ejson/keys/{public_key} (set up via setup script)
- * - CI: Scoped secrets file generated before Playwright starts
+ * - HYDROGEN_E2E_SECRETS_FILE: a JSON file of the secrets, which CI generates before Playwright
+ *   starts. A checkout without secrets.ejson, such as a clone of the public repository, uses it too.
+ * - Local: Private key in ejson's keydir (set up with `pnpm run examples:secrets:setup`, which
+ *   works only in a checkout with the secrets.ejson files)
  *
  * This keeps secrets.ejson as the single source of truth for all secrets.
  * All fields under `e2e-testing` are automatically loaded - no code changes
@@ -56,8 +58,10 @@ export function getTestSecrets(): TestSecrets {
 
   throw new Error(
     "Test secrets not available.\n\n" +
-      "Local development:\n" +
-      "  Run ./scripts/setup-ejson-private-key.sh to configure ejson\n\n" +
+      "Set HYDROGEN_E2E_SECRETS_FILE to a JSON file of the secrets.\n" +
+      "A clone of the public repository has no secrets.ejson files, so it needs this.\n\n" +
+      "In a checkout with examples/hydrogen/secrets.ejson:\n" +
+      "  Run pnpm run examples:secrets:setup to configure ejson\n\n" +
       "CI environment:\n" +
       "  Run hydrate-e2e-env-secrets.ts and set HYDROGEN_E2E_SECRETS_FILE\n",
   );
@@ -90,7 +94,7 @@ export function getRequiredSecret(key: string): string {
 
   if (!value) {
     throw new Error(
-      `Required secret "${key}" not found in secrets.ejson e2e-testing section.\n` +
+      `Required secret "${key}" not found in the E2E test secrets.\n` +
         `Available keys: ${Object.keys(secrets).join(", ") || "(none)"}`,
     );
   }
@@ -100,7 +104,7 @@ export function getRequiredSecret(key: string): string {
 
 /**
  * Returns the loadtest header as a key-value pair for use in Playwright's
- * `extraHTTPHeaders`. Falls back to an empty object if ejson is not configured.
+ * `extraHTTPHeaders`. Falls back to an empty object if the test secrets are not available.
  *
  * WARNING: Any spec that calls `test.use({ extraHTTPHeaders })` must spread
  * these headers, otherwise the loadtest header is silently lost because
@@ -115,9 +119,10 @@ export function getLoadtestHeaders(): Record<string, string> {
     // The loadtest header is required for customer account OTP bypass —
     // without it, tests fail cryptically minutes later with a redirect timeout.
     console.warn(
-      "[loadtest-headers] Failed to load loadtest header from ejson secrets.\n" +
+      "[loadtest-headers] Failed to load the loadtest header from the E2E test secrets.\n" +
         "Customer account tests will fail without it.\n" +
-        "Set up ejson: ./scripts/setup-ejson-private-key.sh",
+        "Set HYDROGEN_E2E_SECRETS_FILE to a JSON file with loadtest_header, or, in a checkout\n" +
+        "with examples/hydrogen/secrets.ejson, run pnpm run examples:secrets:setup",
     );
   }
   return {};

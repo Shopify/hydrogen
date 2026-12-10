@@ -4,6 +4,7 @@
 	import type { AvailableFilter, ProductFilter } from '@shopify/hydrogen';
 	import { onDestroy, untrack } from 'svelte';
 	import {
+		getCollectionViewAttributes,
 		getFilterRemovalUrl,
 		getSortByValue,
 		isFilterInputActive,
@@ -15,12 +16,13 @@
 		collectionState,
 		createCollectionForm,
 		createCollectionStoreController
-	} from '$lib/collection';
+	} from '#lib/collection.ts';
 	import ProductCard, { type ProductCardData } from './ProductCard.svelte';
 
 	let {
 		title,
 		description,
+		id,
 		handle,
 		dataSearch,
 		products,
@@ -28,6 +30,7 @@
 	}: {
 		title: string;
 		description: string | null;
+		id: string;
 		handle: string;
 		dataSearch: string;
 		products: ProductCardData[];
@@ -120,9 +123,8 @@
 		urlSearchOverride = normalizedSearch;
 		try {
 			await goto(`${collectionPath}${search}`, {
-				replaceState: normalizeCollectionSearch(urlSearch).length > 0,
-				noScroll: true,
-				keepFocus: true
+				replace: normalizeCollectionSearch(urlSearch).length > 0,
+				reset: false
 			});
 		} finally {
 			urlSearchOverride = null;
@@ -356,26 +358,35 @@
 				</div>
 			{/if}
 
-			<section
-				class={isLoading
-					? 'mt-8 grid grid-cols-2 gap-x-6 gap-y-12 opacity-50 transition-opacity duration-200 md:grid-cols-3'
-					: 'mt-8 grid grid-cols-2 gap-x-6 gap-y-12 opacity-100 transition-opacity duration-200 md:grid-cols-3'}
+			<!-- The page keys this component by the collection handle, so each collection gets a new element, which sends the view. New products for the same collection don't send it again. -->
+			<shopify-view-event
+				{...getCollectionViewAttributes({
+					collection: { id, handle },
+					productsCount: products.length
+				})}
+				class="block"
 			>
-				{#each products as product (product.handle)}
-					<ProductCard {product} />
-				{/each}
-			</section>
+				<section
+					class={isLoading
+						? 'mt-8 grid grid-cols-2 gap-x-6 gap-y-12 opacity-50 transition-opacity duration-200 md:grid-cols-3'
+						: 'mt-8 grid grid-cols-2 gap-x-6 gap-y-12 opacity-100 transition-opacity duration-200 md:grid-cols-3'}
+				>
+					{#each products as product (product.handle)}
+						<ProductCard {product} context="collection" />
+					{/each}
+				</section>
 
-			{#if products.length === 0 && !isLoading}
-				<div class="mt-16 text-center">
-					<p class="text-lg text-black/60">No products found matching your filters.</p>
-					{#if hasActiveFilters}
-						<a href={collectionPath} class="mt-4 inline-block text-sm font-semibold underline">
-							Clear all filters
-						</a>
-					{/if}
-				</div>
-			{/if}
+				{#if products.length === 0 && !isLoading}
+					<div class="mt-16 text-center">
+						<p class="text-lg text-black/60">No products found matching your filters.</p>
+						{#if hasActiveFilters}
+							<a href={collectionPath} class="mt-4 inline-block text-sm font-semibold underline">
+								Clear all filters
+							</a>
+						{/if}
+					</div>
+				{/if}
+			</shopify-view-event>
 		</div>
 	</form>
 </main>

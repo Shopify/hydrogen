@@ -1,23 +1,20 @@
-import { env } from "$env/dynamic/private";
-import { createCustomerSessionManager, customerSessionHandlers } from "$lib/customer-account";
-import { routeTemplates } from "$lib/route-templates";
-import { getBuyerIp } from "@shared/buyer-ip";
-import { defaultI18n, storefrontConfig } from "@shared/config";
-import { getPrivateStorefrontToken } from "@shared/private-env";
+import { MOCK_SHOP, PRIVATE_STOREFRONT_API_TOKEN, PUBLIC_STORE_DOMAIN } from "$app/env/private";
+import { createRequestSessionManager } from "@shared/request-session";
+import { createRequestStorefront } from "@shared/request-storefront";
 import {
   STOREFRONT_CACHE_MAX_ENTRIES,
   createStorefrontCacheAdapter,
 } from "@shared/storefront-cache";
-import { handleShopifyRedirects, handleShopifyRoutes } from "@shopify/hydrogen";
 import {
   createCartServerHandlers,
-  createStorefrontClient,
-  createShopifyRequestContext,
-  type ShopifyRequestContextWithBuyerIp,
-  type ShopifyRequestContext,
+  handleShopifyRedirects,
+  handleShopifyRoutes,
 } from "@shopify/hydrogen";
-import type { Handle } from "@sveltejs/kit";
+import type { Handle } from "@sveltejs/kit/hooks";
 import { LRUCache } from "lru-cache";
+
+import { createCustomerSessionManager, customerSessionHandlers } from "#lib/customer-account.ts";
+import { routeTemplates } from "#lib/route-templates.ts";
 
 export const cartHandlers = createCartServerHandlers();
 const storefrontCache = createStorefrontCacheAdapter(
@@ -25,14 +22,15 @@ const storefrontCache = createStorefrontCacheAdapter(
 );
 
 export const handle: Handle = async ({ event, resolve }) => {
-  const buyerIp = getBuyerIp(event.request.headers);
-  const requestContext = createShopifyRequestContext({
+  const { requestContext, storefrontClient, storefront } = createRequestStorefront({
+    // `src/env.ts` declares these variables. SvelteKit reads them from the environment and `.env`.
+    env: { MOCK_SHOP, PRIVATE_STOREFRONT_API_TOKEN, PUBLIC_STORE_DOMAIN },
     request: event.request,
-    i18n: defaultI18n,
-    buyerIp,
+    cache: storefrontCache,
   });
-  const storefrontClient = createPrivateStorefrontClient(requestContext);
-  const sessionManager = await createCustomerSessionManager(event.request);
+  const sessionManager = storefront.customerAccountsEnabled
+    ? await createCustomerSessionManager(event.request)
+    : createRequestSessionManager(event.request);
 
   const shopifyRoute = handleShopifyRoutes({
     request: event.request,
@@ -40,10 +38,13 @@ export const handle: Handle = async ({ event, resolve }) => {
     sessionManager,
     storefrontClient,
     routeTemplates,
-    handlers: [cartHandlers, customerSessionHandlers],
+    handlers: storefront.customerAccountsEnabled
+      ? [cartHandlers, customerSessionHandlers]
+      : [cartHandlers],
   });
   if (shopifyRoute) return shopifyRoute;
 
+  event.locals.storefront = storefront;
   event.locals.shopifyRequestContext = requestContext;
   event.locals.storefrontClient = storefrontClient;
 
@@ -59,32 +60,7 @@ export const handle: Handle = async ({ event, resolve }) => {
     if (redirect) return redirect;
   }
 
-  return applyStorefrontResponseHeaders(requestContext, response);
+  const finalResponse = new Response(response.body, response);
+  requestContext.applyResponseHeaders(finalResponse.headers);
+  return finalResponse;
 };
-
-function applyStorefrontResponseHeaders(
-  requestContext: Pick<ShopifyRequestContext, "applyResponseHeaders">,
-  response: Response,
-): Response {
-  try {
-    requestContext.applyResponseHeaders(response.headers);
-    return response;
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    const mutableResponse = new Response(response.body, response);
-    requestContext.applyResponseHeaders(mutableResponse.headers);
-    return mutableResponse;
-  }
-}
-
-function createPrivateStorefrontClient(requestContext: ShopifyRequestContextWithBuyerIp) {
-  return createStorefrontClient({
-    type: "private",
-    requestContext,
-    config: {
-      storeDomain: storefrontConfig.storeDomain,
-      privateStorefrontToken: getPrivateStorefrontToken(env),
-      cache: storefrontCache,
-    },
-  });
-}

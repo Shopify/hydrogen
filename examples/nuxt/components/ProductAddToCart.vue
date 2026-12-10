@@ -76,7 +76,7 @@ const addable = computed(() => canAddToCart(props.product, form.options));
       </button>
     </form>
     <p v-if="form.errors.userErrors.length > 0" class="text-sm text-red-600">
-      {{ form.errors.userErrors[0].message }}
+      {{ form.errors.userErrors[0]?.message }}
     </p>
     <ShopPayButton
       v-if="form.selectedVariant"

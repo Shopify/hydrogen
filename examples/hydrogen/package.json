@@ -10,6 +10,7 @@
     "dev:https": "shopify hydrogen dev --customer-account-push",
     "preview": "shopify hydrogen preview --build",
     "typecheck": "react-router typegen && tsc --noEmit",
+    "test": "node --test __test__/*.test.ts",
     "e2e": "playwright test",
     "e2e:new-cookies": "playwright test --project=new-cookies",
     "e2e:smoke": "playwright test --project=smoke"
@@ -17,7 +18,6 @@
   "dependencies": {
     "@shopify/hydrogen": "workspace:*",
     "@shopify/hydrogen-react": "^2026.4.3",
-    "content-security-policy-builder": "^2.2.0",
     "isbot": "^5.1.36",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",

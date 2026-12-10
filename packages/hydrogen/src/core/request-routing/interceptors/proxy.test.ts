@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { configureLogging } from "../../logging";
 import { createShopifyRequestContext } from "../../request-context";
@@ -15,7 +15,7 @@ function run(
 ) {
   const requestContext = createShopifyRequestContext({
     request,
-    i18n: { country: "US", language: "EN" },
+    i18n: { defaultLocale: { country: "US", language: "EN" } },
   });
 
   return interceptor(new URL(request.url), {
@@ -29,6 +29,7 @@ function run(
     },
     storefrontClient: {
       type: "public",
+      locale: { country: "US", language: "EN", pathPrefix: "" },
       i18n: { country: "US", language: "EN", pathPrefix: "" },
       storeUrl,
       apiUrl: `${storeUrl}/api/2026-04/graphql.json`,
@@ -44,7 +45,7 @@ async function getResponse(result: ReturnType<HydrogenRouteInterceptor>): Promis
 }
 
 describe("createProxyInterceptor", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn().mockResolvedValue(new Response("ok"));

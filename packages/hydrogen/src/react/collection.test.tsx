@@ -1,14 +1,12 @@
 // @vitest-environment happy-dom
-import { act, renderHook } from "@testing-library/react";
-import { createElement, type ReactNode } from "react";
+import { act, render, renderHook } from "@testing-library/react";
+import { createElement, memo, type ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import type * as CollectionModule from "../core/collection";
-import type { CollectionStore } from "../core/collection";
-import { createCollectionStore } from "../core/collection";
+import type { CollectionData, CollectionStore } from "../core/collection";
+import { createCollectionController } from "../core/collection";
 import type { CollectionState } from "../core/collection/state";
-import type * as CollectionUrlModule from "../core/collection/url";
-import { mergeCollectionParams } from "../core/collection/url";
 import {
   CollectionProvider,
   useCollection,
@@ -18,19 +16,11 @@ import {
 
 vi.mock("../core/collection", async (importOriginal) => {
   const actual = await importOriginal<typeof CollectionModule>();
-  return {
-    ...actual,
-    createCollectionStore: vi.fn(),
-  };
+  return { ...actual, createCollectionController: vi.fn() };
 });
 
-vi.mock("../core/collection/url", async (importOriginal) => {
-  const actual = await importOriginal<typeof CollectionUrlModule>();
-  return {
-    ...actual,
-    mergeCollectionParams: vi.fn(() => new URLSearchParams()),
-  };
-});
+const { createCollectionController: realCreateCollectionController } =
+  await vi.importActual<typeof CollectionModule>("../core/collection");
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -51,48 +41,43 @@ function makeCollectionState(
 }
 
 // ---------------------------------------------------------------------------
-// Mock store
+// Mock controller
 // ---------------------------------------------------------------------------
 
 type MockCollectionStore = CollectionStore & {
   setState(state: CollectionState): void;
 };
 
+type MockController = {
+  store: MockCollectionStore;
+  update: ReturnType<typeof vi.fn>;
+  destroy: ReturnType<typeof vi.fn>;
+};
+
 let latestStore: MockCollectionStore;
-let subscribeListener: (() => void) | null = null;
+let latestController: MockController;
 
 const shoesData = { handle: "shoes", dataSearch: "" };
-const hatsData = { handle: "hats", dataSearch: "" };
 
 function createMockStore(handle = "shoes"): MockCollectionStore {
   let state = makeCollectionState(handle);
-  let browseChangeCallback: (() => void) | null = null;
+  const listeners = new Set<() => void>();
   const store = {
     getState: vi.fn(() => state),
     subscribe: vi.fn((fn: () => void) => {
-      subscribeListener = fn;
-      return () => {
-        subscribeListener = null;
-      };
+      listeners.add(fn);
+      return () => listeners.delete(fn);
     }),
-    setFilters: vi.fn(() => browseChangeCallback?.()),
-    toggleFilter: vi.fn(() => browseChangeCallback?.()),
-    toggleFilterInput: vi.fn(() => browseChangeCallback?.()),
-    setSortKey: vi.fn(() => browseChangeCallback?.()),
-    setSortByValue: vi.fn(() => browseChangeCallback?.()),
-    reset: vi.fn(() => browseChangeCallback?.()),
-    handleFormSubmit: vi.fn(() => browseChangeCallback?.()),
-    matchesParams: vi.fn(() => false),
-    syncFromParams: vi.fn(),
-    settle: vi.fn(),
-    getFilterRemovalUrl: vi.fn(() => "?"),
-    serializeToParams: vi.fn(() => new URLSearchParams()),
-    setOnBrowseChange: vi.fn((cb: (() => void) | null) => {
-      browseChangeCallback = cb;
-    }),
+    setFilters: vi.fn(),
+    toggleFilter: vi.fn(),
+    toggleFilterInput: vi.fn(),
+    setSortKey: vi.fn(),
+    setSortByValue: vi.fn(),
+    reset: vi.fn(),
+    handleFormSubmit: vi.fn(),
     setState(next: CollectionState) {
       state = next;
-      subscribeListener?.();
+      for (const listener of listeners) listener();
     },
   } as unknown as MockCollectionStore;
 
@@ -100,10 +85,16 @@ function createMockStore(handle = "shoes"): MockCollectionStore {
   return store;
 }
 
+function createMockController(): MockController {
+  latestController = { store: createMockStore(), update: vi.fn(), destroy: vi.fn() };
+  return latestController;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
-  subscribeListener = null;
-  vi.mocked(createCollectionStore).mockImplementation(() => createMockStore());
+  vi.mocked(createCollectionController).mockImplementation(
+    () => createMockController() as unknown as ReturnType<typeof createCollectionController>,
+  );
 });
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -115,542 +106,134 @@ function wrapper({ children }: { children: ReactNode }) {
 // ---------------------------------------------------------------------------
 
 describe("CollectionProvider", () => {
-  it("creates a store with the given handle", () => {
-    renderHook(() => useCollection(), { wrapper });
-
-    expect(createCollectionStore).toHaveBeenCalledWith(
-      expect.objectContaining({ data: shoesData }),
-    );
-  });
-
-  it("passes urlSearch to the store factory", () => {
-    const customWrapper = ({ children }: { children: ReactNode }) =>
+  it("creates one controller with the data, the URL search, and a navigate function that calls the latest onChange", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    let onChange = first;
+    const dynamicWrapper = ({ children }: { children: ReactNode }) =>
       createElement(
         CollectionProvider,
-        { data: hatsData, urlSearch: "sort_by=price-ascending" },
+        { data: shoesData, urlSearch: "sort_by=price-ascending", onChange },
         children,
       );
-
-    vi.mocked(createCollectionStore).mockImplementation(() => createMockStore("hats"));
-    renderHook(() => useCollection(), { wrapper: customWrapper });
-
-    expect(createCollectionStore).toHaveBeenCalledWith({
-      data: hatsData,
-      urlSearch: "sort_by=price-ascending",
-    });
-  });
-
-  it("creates a new store when handle changes", () => {
-    let data = shoesData;
-
-    const dynamicWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data }, children);
 
     const { rerender } = renderHook(() => useCollection(), { wrapper: dynamicWrapper });
-
-    const firstStore = latestStore;
-
-    data = hatsData;
+    onChange = second;
     rerender();
 
-    expect(latestStore).not.toBe(firstStore);
+    expect(createCollectionController).toHaveBeenCalledOnce();
+    const [options] = vi.mocked(createCollectionController).mock.calls[0] ?? [];
+    expect(options).toMatchObject({ data: shoesData, urlSearch: "sort_by=price-ascending" });
+    options?.navigate("?sort_by=title-ascending", "replace");
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledExactlyOnceWith("?sort_by=title-ascending", "replace");
   });
 
-  it("calls onChange with serialized search string after a browse change", () => {
-    const onChange = vi.fn();
-    const merged = new URLSearchParams("filter.p.tag=sale");
-    vi.mocked(mergeCollectionParams).mockReturnValueOnce(merged);
-
-    const onChangeWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: shoesData, onChange }, children);
-
-    const { result } = renderHook(() => useCollectionActions(), { wrapper: onChangeWrapper });
-
-    act(() => {
-      result.current.toggleFilter({ tag: "sale" });
-    });
-
-    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=sale");
-  });
-
-  it("syncs store from external urlSearch prop changes", () => {
+  it("gives the controller the URL search and the data after each render, and keeps it for a new handle", () => {
+    let data: CollectionData = shoesData;
     let urlSearch = "";
+    const dynamicWrapper = ({ children }: { children: ReactNode }) =>
+      createElement(CollectionProvider, { data, urlSearch }, children);
 
-    const syncWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: shoesData, urlSearch }, children);
-
-    const { rerender } = renderHook(() => useCollection(), { wrapper: syncWrapper });
-
-    urlSearch = "sort_by=price-ascending";
-    rerender();
-
-    expect(latestStore.syncFromParams).toHaveBeenCalledWith(expect.any(URLSearchParams));
-  });
-
-  it("settles when urlSearch and data.dataSearch match", () => {
-    vi.mocked(createCollectionStore).mockImplementation(() => {
-      const mockStore = createMockStore();
-      vi.mocked(mockStore.matchesParams).mockReturnValue(true);
-      mockStore.setState(makeCollectionState("shoes", { status: "loading" }));
-      mockStore.settle = vi.fn(() => {
-        mockStore.setState(makeCollectionState("shoes", { status: "idle" }));
-      });
-      return mockStore;
-    });
-
-    const loaderData = {
-      handle: "shoes",
+    const { rerender } = renderHook(() => useCollection(), { wrapper: dynamicWrapper });
+    data = {
+      handle: "hats",
       dataSearch: "filter.p.tag=sale",
+      id: "gid://shopify/Collection/2",
+      productsCount: 3,
     };
-    const settleWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(
-        CollectionProvider,
-        {
-          data: loaderData,
-          urlSearch: "filter.p.tag=sale",
-        },
-        children,
-      );
-
-    renderHook(() => useCollection(), { wrapper: settleWrapper });
-
-    expect(latestStore.settle).toHaveBeenCalledWith();
-  });
-
-  it("syncs from URL when link navigation supersedes pending onChange", () => {
-    const onChange = vi.fn();
-    const merged = new URLSearchParams("filter.p.tag=sale");
-    vi.mocked(mergeCollectionParams).mockReturnValue(merged);
-
-    let urlSearch = "filter.p.tag=sale";
-    const loaderData = { handle: "shoes", dataSearch: "filter.p.tag=sale" };
-
-    const supersedeWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: loaderData, urlSearch, onChange }, children);
-
-    const { result, rerender } = renderHook(() => useCollectionActions(), {
-      wrapper: supersedeWrapper,
-    });
-
-    vi.mocked(latestStore.matchesParams).mockReturnValue(false);
-    vi.mocked(latestStore.syncFromParams).mockClear();
-
-    act(() => {
-      result.current.toggleFilter({ tag: "men" });
-    });
-
-    expect(latestStore.syncFromParams).not.toHaveBeenCalled();
-
-    urlSearch = "";
-    rerender();
-
-    expect(latestStore.syncFromParams).toHaveBeenCalledWith(expect.any(URLSearchParams));
-  });
-
-  it("settles after link navigation when loader data already matches URL", async () => {
-    const { createCollectionStore: realCreateCollectionStore } =
-      await vi.importActual<typeof CollectionModule>("../core/collection");
-    vi.mocked(createCollectionStore).mockImplementation(realCreateCollectionStore);
-
-    let urlSearch = "filter.p.tag=sale";
-    let loaderData = { handle: "shoes", dataSearch: "filter.p.tag=sale" };
-
-    const linkWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: loaderData, urlSearch }, children);
-
-    const { result, rerender } = renderHook(() => useCollection(), { wrapper: linkWrapper });
-
-    expect(result.current.status).toBe("idle");
-    expect(result.current.filters).toEqual([{ tag: "sale" }]);
-
-    loaderData = { handle: "shoes", dataSearch: "" };
-    urlSearch = "";
-    rerender();
-
-    expect(result.current.status).toBe("idle");
-    expect(result.current.filters).toEqual([]);
-  });
-
-  it("ignores intermediate URLs during rapid filter toggling", () => {
-    const onChange = vi.fn();
-
-    let urlSearch = "";
-    const loaderData = { handle: "shoes", dataSearch: "" };
-
-    const rapidWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: loaderData, urlSearch, onChange }, children);
-
-    vi.mocked(mergeCollectionParams)
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=A"))
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=A&filter.p.tag=B"))
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=B"));
-
-    const { result, rerender } = renderHook(() => useCollectionActions(), {
-      wrapper: rapidWrapper,
-    });
-
-    vi.mocked(latestStore.matchesParams).mockReturnValue(false);
-
-    act(() => {
-      result.current.toggleFilter({ tag: "A" });
-      result.current.toggleFilter({ tag: "B" });
-      result.current.toggleFilter({ tag: "A" });
-    });
-
-    vi.mocked(latestStore.syncFromParams).mockClear();
-
-    // Intermediate URL from step 2 arrives — should be ignored, not synced
-    urlSearch = "filter.p.tag=A&filter.p.tag=B";
-    rerender();
-
-    expect(latestStore.syncFromParams).not.toHaveBeenCalled();
-  });
-
-  it("settles when final URL arrives after intermediate URLs", () => {
-    const onChange = vi.fn();
-
-    let urlSearch = "";
-    let loaderData = { handle: "shoes", dataSearch: "" };
-
-    vi.mocked(createCollectionStore).mockImplementation(() => {
-      const mockStore = createMockStore();
-      mockStore.settle = vi.fn(() => {
-        mockStore.setState(makeCollectionState("shoes", { status: "idle" }));
-      });
-      return mockStore;
-    });
-
-    const settleWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: loaderData, urlSearch, onChange }, children);
-
-    vi.mocked(mergeCollectionParams)
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=A"))
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=B"));
-
-    const { result, rerender } = renderHook(() => useCollectionActions(), {
-      wrapper: settleWrapper,
-    });
-
-    act(() => {
-      result.current.toggleFilter({ tag: "A" });
-      result.current.toggleFilter({ tag: "B" });
-    });
-
-    // Intermediate URL arrives — ignored
-    urlSearch = "filter.p.tag=A";
-    rerender();
-
-    expect(latestStore.settle).not.toHaveBeenCalled();
-
-    // Final URL arrives with matching server data
-    vi.mocked(latestStore.matchesParams).mockReturnValue(true);
-    latestStore.setState(makeCollectionState("shoes", { status: "loading" }));
-
-    urlSearch = "filter.p.tag=B";
-    loaderData = { handle: "shoes", dataSearch: "filter.p.tag=B" };
-    rerender();
-
-    expect(latestStore.settle).toHaveBeenCalled();
-  });
-
-  it("handles external navigation during a pending browse-change chain", () => {
-    const onChange = vi.fn();
-
-    let urlSearch = "";
-    const loaderData = { handle: "shoes", dataSearch: "" };
-
-    const externalWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: loaderData, urlSearch, onChange }, children);
-
-    vi.mocked(mergeCollectionParams).mockReturnValueOnce(new URLSearchParams("filter.p.tag=A"));
-
-    const { result, rerender } = renderHook(() => useCollectionActions(), {
-      wrapper: externalWrapper,
-    });
-
-    vi.mocked(latestStore.matchesParams).mockReturnValue(false);
-
-    act(() => {
-      result.current.toggleFilter({ tag: "A" });
-    });
-
-    vi.mocked(latestStore.syncFromParams).mockClear();
-
-    // External navigation (back/forward) to a URL we never navigated to
-    urlSearch = "sort_by=price-ascending";
-    rerender();
-
-    expect(latestStore.syncFromParams).toHaveBeenCalledWith(expect.any(URLSearchParams));
-  });
-
-  it("clears navigation history on settle so subsequent operations are clean", () => {
-    const onChange = vi.fn();
-
-    let urlSearch = "";
-    let loaderData = { handle: "shoes", dataSearch: "" };
-
-    vi.mocked(createCollectionStore).mockImplementation(() => {
-      const mockStore = createMockStore();
-      mockStore.settle = vi.fn(() => {
-        mockStore.setState(makeCollectionState("shoes", { status: "idle" }));
-      });
-      return mockStore;
-    });
-
-    const cleanupWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: loaderData, urlSearch, onChange }, children);
-
-    vi.mocked(mergeCollectionParams).mockReturnValueOnce(new URLSearchParams("filter.p.tag=A"));
-
-    const { result, rerender } = renderHook(() => useCollectionActions(), {
-      wrapper: cleanupWrapper,
-    });
-
-    // Complete a browse-change chain
-    act(() => {
-      result.current.toggleFilter({ tag: "A" });
-    });
-
-    vi.mocked(latestStore.matchesParams).mockReturnValue(true);
-    latestStore.setState(makeCollectionState("shoes", { status: "loading" }));
-
-    urlSearch = "filter.p.tag=A";
-    loaderData = { handle: "shoes", dataSearch: "filter.p.tag=A" };
-    rerender();
-
-    expect(latestStore.settle).toHaveBeenCalled();
-
-    // Now navigate externally to "filter.p.tag=A" — should NOT be treated
-    // as intermediate (stale set entry) since the set was cleared on settle
-    vi.mocked(latestStore.matchesParams).mockReturnValue(false);
-    vi.mocked(latestStore.syncFromParams).mockClear();
-
-    urlSearch = "sort_by=best-selling";
-    loaderData = { handle: "shoes", dataSearch: "sort_by=best-selling" };
-    rerender();
-
-    expect(latestStore.syncFromParams).toHaveBeenCalled();
-  });
-
-  it("re-dispatches when client URL reaches target before server data catches up", () => {
-    const onChange = vi.fn();
-
-    let urlSearch = "";
-    let loaderData = { handle: "shoes", dataSearch: "" };
-
-    vi.mocked(createCollectionStore).mockImplementation(() => {
-      const mockStore = createMockStore();
-      mockStore.settle = vi.fn(() => {
-        mockStore.setState(makeCollectionState("shoes", { status: "idle" }));
-      });
-      return mockStore;
-    });
-
-    const targetWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: loaderData, urlSearch, onChange }, children);
-
-    vi.mocked(mergeCollectionParams)
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=A"))
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=A&filter.p.tag=B"))
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=B"));
-
-    const { result, rerender } = renderHook(() => useCollectionActions(), {
-      wrapper: targetWrapper,
-    });
-
-    vi.mocked(latestStore.matchesParams).mockReturnValue(true);
-    latestStore.setState(makeCollectionState("shoes", { status: "loading" }));
-
-    act(() => {
-      result.current.toggleFilter({ tag: "A" });
-      result.current.toggleFilter({ tag: "B" });
-      result.current.toggleFilter({ tag: "A" });
-    });
-
-    onChange.mockClear();
-
-    // Next.js updates useSearchParams before RSC returns; dataSearch is still stale.
-    urlSearch = "filter.p.tag=B";
-    loaderData = { handle: "shoes", dataSearch: "filter.p.tag=A&filter.p.tag=B" };
-    rerender();
-
-    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=B");
-
-    vi.mocked(latestStore.matchesParams).mockReturnValue(true);
-    latestStore.setState(makeCollectionState("shoes", { status: "loading" }));
-
-    loaderData = { handle: "shoes", dataSearch: "filter.p.tag=B" };
-    rerender();
-
-    expect(latestStore.settle).toHaveBeenCalled();
-  });
-
-  it("re-dispatches when an earlier intermediate URL arrives with matching server data", () => {
-    const onChange = vi.fn();
-
-    let urlSearch = "";
-    let loaderData = { handle: "shoes", dataSearch: "" };
-
-    const earlyIntermediateWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: loaderData, urlSearch, onChange }, children);
-
-    vi.mocked(mergeCollectionParams)
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=A"))
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=A&filter.p.tag=B"))
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=B"));
-
-    const { result, rerender } = renderHook(() => useCollectionActions(), {
-      wrapper: earlyIntermediateWrapper,
-    });
-
-    vi.mocked(latestStore.matchesParams).mockReturnValue(false);
-
-    act(() => {
-      result.current.toggleFilter({ tag: "A" });
-      result.current.toggleFilter({ tag: "B" });
-      result.current.toggleFilter({ tag: "A" });
-    });
-
-    onChange.mockClear();
-
-    // Step 1 URL lands after step 3 already targeted Beige-only.
-    urlSearch = "filter.p.tag=A";
-    loaderData = { handle: "shoes", dataSearch: "filter.p.tag=A" };
-    rerender();
-
-    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=B");
-  });
-
-  it("re-dispatches navigation when router settles at an intermediate URL", () => {
-    const onChange = vi.fn();
-
-    let urlSearch = "";
-    let loaderData = { handle: "shoes", dataSearch: "" };
-
-    vi.mocked(createCollectionStore).mockImplementation(() => {
-      const mockStore = createMockStore();
-      mockStore.settle = vi.fn(() => {
-        mockStore.setState(makeCollectionState("shoes", { status: "idle" }));
-      });
-      return mockStore;
-    });
-
-    const staleWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: loaderData, urlSearch, onChange }, children);
-
-    vi.mocked(mergeCollectionParams)
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=A"))
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=A&filter.p.tag=B"))
-      .mockReturnValueOnce(new URLSearchParams("filter.p.tag=B"));
-
-    const { result, rerender } = renderHook(() => useCollectionActions(), {
-      wrapper: staleWrapper,
-    });
-
-    vi.mocked(latestStore.matchesParams).mockReturnValue(false);
-
-    act(() => {
-      result.current.toggleFilter({ tag: "A" });
-      result.current.toggleFilter({ tag: "B" });
-      result.current.toggleFilter({ tag: "A" });
-    });
-
-    onChange.mockClear();
-
-    // Router settles at intermediate URL (Next.js cancelled the final navigation)
-    urlSearch = "filter.p.tag=A&filter.p.tag=B";
-    rerender();
-
-    // Server responds with data matching the intermediate URL — URL is stable,
-    // so urlSearchChanged is false, but dataSearch changed.
-    loaderData = { handle: "shoes", dataSearch: "filter.p.tag=A&filter.p.tag=B" };
-    rerender();
-
-    // Effect should re-dispatch navigation to the correct target
-    expect(onChange).toHaveBeenCalledWith("?filter.p.tag=B");
-
-    // Now the router processes the re-dispatched navigation
-    vi.mocked(latestStore.matchesParams).mockReturnValue(true);
-    latestStore.setState(makeCollectionState("shoes", { status: "loading" }));
-
-    urlSearch = "filter.p.tag=B";
-    loaderData = { handle: "shoes", dataSearch: "filter.p.tag=B" };
-    rerender();
-
-    expect(latestStore.settle).toHaveBeenCalled();
-  });
-
-  it("settles when dataSearch catches up after URL arrives optimistically", () => {
-    const onChange = vi.fn();
-
-    let urlSearch = "";
-    let loaderData = { handle: "shoes", dataSearch: "" };
-
-    vi.mocked(createCollectionStore).mockImplementation(() => {
-      const mockStore = createMockStore();
-      mockStore.settle = vi.fn(() => {
-        mockStore.setState(makeCollectionState("shoes", { status: "idle" }));
-      });
-      return mockStore;
-    });
-
-    const actionsWrapper = ({ children }: { children: ReactNode }) =>
-      createElement(CollectionProvider, { data: loaderData, urlSearch, onChange }, children);
-
-    vi.mocked(mergeCollectionParams).mockReturnValueOnce(new URLSearchParams("filter.p.tag=sale"));
-
-    const { result, rerender } = renderHook(() => useCollectionActions(), {
-      wrapper: actionsWrapper,
-    });
-
-    vi.mocked(latestStore.matchesParams).mockReturnValue(true);
-    latestStore.setState(makeCollectionState("shoes", { status: "loading" }));
-
-    act(() => {
-      result.current.toggleFilter({ tag: "sale" });
-    });
-
-    // URL updates optimistically (Next.js replaceState) before server data arrives.
-    // dataSearch is still stale from the previous server response.
     urlSearch = "filter.p.tag=sale";
-    loaderData = { handle: "shoes", dataSearch: "" };
     rerender();
 
-    // trySettleFromServer fails because dataSearch doesn't match yet
-    expect(latestStore.settle).not.toHaveBeenCalled();
+    expect(createCollectionController).toHaveBeenCalledOnce();
+    expect(latestController.update).toHaveBeenLastCalledWith({ urlSearch, data });
+  });
+});
 
-    // Server responds — dataSearch catches up to the URL
-    loaderData = { handle: "shoes", dataSearch: "filter.p.tag=sale" };
-    rerender();
+// ---------------------------------------------------------------------------
+// CollectionProvider with a real controller
+// ---------------------------------------------------------------------------
 
-    expect(latestStore.settle).toHaveBeenCalled();
+describe("CollectionProvider navigation", () => {
+  beforeEach(() => {
+    vi.mocked(createCollectionController).mockImplementation(realCreateCollectionController);
   });
 
-  it("does not settle when data.dataSearch does not match urlSearch", () => {
-    vi.mocked(createCollectionStore).mockImplementation(() => {
-      const mockStore = createMockStore();
-      vi.mocked(mockStore.matchesParams).mockReturnValue(true);
-      mockStore.setState(makeCollectionState("shoes", { status: "loading" }));
-      return mockStore;
-    });
-
-    const loaderData = {
-      handle: "shoes",
-      dataSearch: "filter.p.tag=men",
-    };
-    const settleWrapper = ({ children }: { children: ReactNode }) =>
+  /** Renders the provider with the mutable URL search and loader data of `page`. */
+  function renderPage(page: { urlSearch: string; dataSearch: string }) {
+    const onChange = vi.fn();
+    const pageWrapper = ({ children }: { children: ReactNode }) =>
       createElement(
         CollectionProvider,
         {
-          data: loaderData,
-          urlSearch: "filter.p.tag=sale",
+          data: { handle: "shoes", dataSearch: page.dataSearch },
+          urlSearch: page.urlSearch,
+          onChange,
         },
         children,
       );
+    const { result, rerender } = renderHook(
+      () => ({ state: useCollection(), actions: useCollectionActions() }),
+      { wrapper: pageWrapper },
+    );
+    return { result, rerender, onChange };
+  }
 
-    renderHook(() => useCollection(), { wrapper: settleWrapper });
+  it("calls onChange with the serialized search string after a browse change", () => {
+    const { result, onChange } = renderPage({ urlSearch: "", dataSearch: "" });
 
-    expect(latestStore.settle).not.toHaveBeenCalled();
+    act(() => result.current.actions.toggleFilter({ tag: "sale" }));
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("?filter.p.tag=sale", "push");
+    expect(result.current.state.status).toBe("loading");
+  });
+
+  it("syncs the store from external URL search changes", () => {
+    const page = { urlSearch: "", dataSearch: "" };
+    const { result, rerender } = renderPage(page);
+
+    page.urlSearch = "sort_by=price-ascending";
+    rerender();
+
+    expect(result.current.state).toMatchObject({ sortKey: "PRICE", status: "loading" });
+  });
+
+  it("settles when the loader data catches up after the URL", () => {
+    const page = { urlSearch: "", dataSearch: "" };
+    const { result, rerender } = renderPage(page);
+
+    act(() => result.current.actions.toggleFilter({ tag: "sale" }));
+    page.urlSearch = "filter.p.tag=sale";
+    rerender();
+    expect(result.current.state.status).toBe("loading");
+
+    page.dataSearch = "filter.p.tag=sale";
+    rerender();
+
+    expect(result.current.state.status).toBe("idle");
+  });
+
+  it("re-renders and keeps the store for a new handle, with the filters and sort from the URL", () => {
+    let data: CollectionData = { handle: "shoes", dataSearch: "filter.p.tag=sale" };
+    let urlSearch = "filter.p.tag=sale";
+    const dynamicWrapper = ({ children }: { children: ReactNode }) =>
+      createElement(CollectionProvider, { data, urlSearch }, children);
+    const { result, rerender } = renderHook(() => useCollection(), { wrapper: dynamicWrapper });
+
+    data = { handle: "hats", dataSearch: "sort_by=price-descending" };
+    urlSearch = "sort_by=price-descending";
+    // The render with the new handle still reads the old state. The provider's layout effect then
+    // starts the store again for the new handle, and React renders again before paint.
+    rerender();
+
+    expect(createCollectionController).toHaveBeenCalledOnce();
+    expect(result.current).toMatchObject({
+      handle: "hats",
+      filters: [],
+      sortKey: "PRICE",
+      reverse: true,
+      status: "idle",
+    });
   });
 });
 
@@ -699,6 +282,25 @@ describe("useCollection", () => {
 
     expect(result.current).toBe(firstValue);
     expect(alwaysEqual).toHaveBeenCalled();
+  });
+
+  it("doesn't re-render a memoized consumer when the provider re-renders with equal new data", () => {
+    let renders = 0;
+    const Status = memo(function Status() {
+      renders++;
+      return createElement(
+        "span",
+        null,
+        useCollection((s) => s.status),
+      );
+    });
+    const page = (data: CollectionData) =>
+      createElement(CollectionProvider, { data }, createElement(Status));
+
+    const { rerender } = render(page({ handle: "shoes", dataSearch: "" }));
+    rerender(page({ handle: "shoes", dataSearch: "" }));
+
+    expect(renders).toBe(1);
   });
 
   it("throws when used outside a CollectionProvider", () => {

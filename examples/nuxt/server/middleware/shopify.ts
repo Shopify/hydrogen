@@ -1,12 +1,6 @@
-import { getBuyerIp } from "@shared/buyer-ip";
-import { defaultI18n, storefrontConfig } from "@shared/config";
-import { getPrivateStorefrontToken } from "@shared/private-env";
+import { createRequestSessionManager } from "@shared/request-session";
+import { createRequestStorefront } from "@shared/request-storefront";
 import { handleShopifyRoutes } from "@shopify/hydrogen";
-import {
-  createStorefrontClient,
-  createShopifyRequestContext,
-  type ShopifyRequestContextWithBuyerIp,
-} from "@shopify/hydrogen";
 
 import { cartHandlers } from "../../storefront/cart-handlers";
 import {
@@ -19,15 +13,26 @@ import { routeTemplates } from "../../utils/route-templates";
 
 export default defineEventHandler(async (event) => {
   const request = toWebRequest(event);
-  const buyerIp = getBuyerIp(request.headers);
-  const requestContext = createShopifyRequestContext({
+  const { requestContext, storefrontClient, storefront } = createRequestStorefront({
+    env: process.env,
     request,
-    i18n: defaultI18n,
-    buyerIp,
   });
-  const storefrontClient = createPrivateStorefrontClient(requestContext);
-  const sessionManager = await createCustomerSessionManager(request);
-  const customerAccountClient = createRequestCustomerAccountClient(requestContext);
+  event.context.storefrontConfig = {
+    mode: storefront.mode,
+    storeDomain: storefront.storeDomain,
+  };
+  const { customerAccountsEnabled } = storefront;
+  const sessionManager = customerAccountsEnabled
+    ? await createCustomerSessionManager(request)
+    : createRequestSessionManager(request);
+  const customerAccountClient = customerAccountsEnabled
+    ? createRequestCustomerAccountClient(requestContext)
+    : undefined;
+  const handlers = [
+    cartHandlers,
+    predictiveSearchHandlers,
+    ...(customerAccountsEnabled ? [customerSessionHandlers] : []),
+  ];
 
   const shopifyRoute = handleShopifyRoutes({
     request,
@@ -35,7 +40,7 @@ export default defineEventHandler(async (event) => {
     sessionManager,
     storefrontClient,
     routeTemplates,
-    handlers: [cartHandlers, predictiveSearchHandlers, customerSessionHandlers],
+    handlers,
   });
   if (shopifyRoute) {
     return sendWebResponse(event, await shopifyRoute);
@@ -43,17 +48,8 @@ export default defineEventHandler(async (event) => {
 
   event.context.shopifyRequestContext = requestContext;
   event.context.storefrontClient = storefrontClient;
-  event.context.customerSessionManager = sessionManager;
-  event.context.customerAccountClient = customerAccountClient;
+  if (customerAccountsEnabled) {
+    event.context.customerSessionManager = sessionManager;
+    event.context.customerAccountClient = customerAccountClient;
+  }
 });
-
-function createPrivateStorefrontClient(requestContext: ShopifyRequestContextWithBuyerIp) {
-  return createStorefrontClient({
-    type: "private",
-    requestContext,
-    config: {
-      storeDomain: storefrontConfig.storeDomain,
-      privateStorefrontToken: getPrivateStorefrontToken(),
-    },
-  });
-}

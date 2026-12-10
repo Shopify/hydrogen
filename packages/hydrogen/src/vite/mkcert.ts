@@ -24,6 +24,8 @@ const MKCERT_RELEASE_BASE_URL = `https://github.com/FiloSottile/mkcert/releases/
 const EXECUTABLE_MODE = 0o755;
 const SUCCESS_EXIT_CODE = 0;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
+const DOWNLOAD_MAX_ATTEMPTS = 3;
+const DOWNLOAD_RETRY_DELAY_MS = 1_000;
 
 const MKCERT_BINARIES: Record<string, { assetName: string; sha256: string }> = {
   "darwin-arm64": {
@@ -70,31 +72,70 @@ function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+class RetryableDownloadError extends Error {}
+
+function isRetryableStatus(status: number): boolean {
+  // GitHub's release CDN occasionally answers with 5xx or a non-standard code
+  // (618 on 1 Dec 2026) for a file that exists; other 4xx answers are permanent.
+  return status >= 500 || status === 408 || status === 429;
+}
+
+async function fetchOnce(url: string): Promise<Uint8Array> {
+  let response: Response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new RetryableDownloadError(
+        `mkcert download timed out after ${DOWNLOAD_TIMEOUT_MS / 1_000}s: ${url}`,
+        { cause: error },
+      );
+    }
+    throw new RetryableDownloadError(
+      `mkcert download failed: ${error instanceof Error ? error.message : String(error)}: ${url}`,
+      { cause: error },
+    );
+  }
+
+  const failure = `mkcert download failed with status ${response.status}: ${url}`;
+  if (!response.ok) {
+    throw isRetryableStatus(response.status)
+      ? new RetryableDownloadError(failure)
+      : new Error(failure);
+  }
+
+  try {
+    return new Uint8Array(await response.arrayBuffer());
+  } catch (error) {
+    throw new RetryableDownloadError(
+      `mkcert download was interrupted: ${error instanceof Error ? error.message : String(error)}: ${url}`,
+      { cause: error },
+    );
+  }
+}
+
+async function fetchWithRetry(url: string, retryDelayMs: number): Promise<Uint8Array> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetchOnce(url);
+    } catch (error) {
+      if (!(error instanceof RetryableDownloadError) || attempt >= DOWNLOAD_MAX_ATTEMPTS) {
+        throw error;
+      }
+      log.warn(`${error.message}; retrying (${attempt}/${DOWNLOAD_MAX_ATTEMPTS - 1})…`);
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs * 2 ** (attempt - 1)));
+    }
+  }
+}
+
 /** @internal Exported for tests. */
 export async function downloadVerified(options: {
   url: string;
   sha256: string;
   destination: string;
+  retryDelayMs?: number;
 }): Promise<void> {
-  let bytes: Uint8Array;
-  try {
-    const response = await fetch(options.url, {
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      throw new Error(`mkcert download failed with status ${response.status}: ${options.url}`);
-    }
-
-    bytes = new Uint8Array(await response.arrayBuffer());
-  } catch (error) {
-    if (error instanceof Error && error.name === "TimeoutError") {
-      throw new Error(
-        `mkcert download timed out after ${DOWNLOAD_TIMEOUT_MS / 1_000}s: ${options.url}`,
-        { cause: error },
-      );
-    }
-    throw error;
-  }
+  const bytes = await fetchWithRetry(options.url, options.retryDelayMs ?? DOWNLOAD_RETRY_DELAY_MS);
   const digest = sha256Hex(bytes);
   if (digest !== options.sha256) {
     throw new Error(

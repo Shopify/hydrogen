@@ -33,6 +33,8 @@ At least one probed collection must expose a visible, enabled checkbox filter th
 
 Filter labels must include a count like Color Red (4). The suite uses that count to choose a filter that narrows the visible product links, then asserts the filtered result count does not exceed the label count. Browser Back after a filter selection must restore the previous URL and show the same filter unchecked. Missing Storefront API filter data skips the collection filter group.
 
+When a probed collection exposes a Storefront API PRICE_RANGE filter, the page must render the price bounds as spinbuttons whose accessible names start with Minimum price and Maximum price. Typing a decimal bound such as 12.5 must put that exact value in the filter.v.price.gte or filter.v.price.lte URL param and keep it in the input. A storefront with no price range filter skips this check.
+
 ## Search
 
 The search page must expose a searchbox. A visible button with an accessible name containing Search is supported; otherwise the suite submits the searchbox with Enter.
@@ -60,7 +62,11 @@ Set STOREFRONT_SKIP_NO_JS_VARIANTS=true to skip the no-JavaScript check for a st
 
 Cart lines must be visible list items containing the product title.
 
-After Add to cart, the suite must be able to inspect the added line in a cart drawer dialog before navigating to the cart page. Either open the drawer immediately with the optimistic line, or expose a visible page-level button whose accessible name begins with Cart, Open cart, or View cart so the suite can open the drawer while the update is pending.
+After Add to cart, the suite must be able to inspect the added line in a cart drawer dialog before navigating to the cart page. Either open the drawer immediately with the optimistic line, or expose a visible page-level button or link whose accessible name begins with Cart, Open cart, or View cart so the suite can open the drawer while the update is pending.
+
+Render the cart page's cart on the server so the page works without JavaScript. Other pages may load the cart in the browser. An Add to cart that starts before that load finishes must show on top of the loaded cart, not an empty one. The stock-limit rollback test checks this: it holds the first cart read until after the Add to cart click, holds the cart change, and expects the line to go one past the stock limit.
+
+A document that contains a server-rendered cart holds buyer-specific state. Give it the same cache policy as the cart GET route: `Cache-Control: private, no-store, max-age=0, must-revalidate`, with no `Surrogate-Control` or vendor `*-Cache-Control` headers. Otherwise a shared cache can serve one buyer's cart to another buyer. Call `requestContext.markResponseAsPersonalized()` on requests that render a cart, and `requestContext.applyResponseHeaders()` applies that policy. `cartHandlers.get()` marks the response for you on every call. A manual call is needed only when using `getCart()` directly, when the page fetches `/api/cart` as a separate sub-request (such as Nuxt `useFetch`), or when the framework sends response headers before the cart read (such as Next.js `proxy.ts`).
 
 Each line must expose:
 
@@ -71,6 +77,8 @@ Each line must expose:
 - A visible remove control named Remove
 
 Cart totals must expose a `role="status"` region that says `Updating cart totals` while cart totals are stale, then `Cart totals updated` after mutation settlement. Do not announce `Cart totals updated` on initial idle render before a mutation cycle. The region may be visually hidden if it remains available to assistive technology.
+
+Mount the status region with the page, outside any boundary that waits for the cart to load, and keep it mounted. On a slow device an Add to cart can start and settle before that load finishes, and a region that mounts after the change never reports it. One cart test runs with the browser's CPU slowed six times to check this.
 
 Accessible labels are preferred. Broad data-testid attributes should only be used when a semantic role or label cannot express the user-facing concept.
 

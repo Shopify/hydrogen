@@ -7,6 +7,7 @@ export type {
   PrivateStorefrontClient,
   RequestScopedPrivateStorefrontClient,
   StorefrontGraphqlResult,
+  StorefrontDeferredResult,
   GraphQLFormattedError,
 } from "./types";
 export type { StorefrontApi } from "./types";

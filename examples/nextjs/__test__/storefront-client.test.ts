@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { registerHooks } from "node:module";
 import test, { afterEach, mock } from "node:test";
 
+import { defineShopifyI18n } from "@shopify/hydrogen";
+
 import type { ResolvedStorefrontConfig } from "../lib/storefront-config.ts";
 
 // The template's `lib/` modules use extensionless relative imports (bundler
@@ -24,13 +26,13 @@ registerHooks({
 // Dynamic imports: static imports are linked before this module registers the hook.
 const { createRequestStorefrontClient, createStaticStorefrontClient } =
   await import("../lib/storefront-client.ts");
-const { resolveStorefrontConfig } = await import("../lib/storefront-config.ts");
+const { isMockShopDomain, resolveStorefrontConfig } = await import("../lib/storefront-config.ts");
 
 const PRIVATE_TOKEN_HEADER = "Shopify-Storefront-Private-Token";
 const PUBLIC_TOKEN_HEADER = "X-Shopify-Storefront-Access-Token";
 const BUYER_IP_HEADER = "Shopify-Storefront-Buyer-IP";
 const STOREFRONT_ID_HEADER = "Shopify-Storefront-Id";
-const I18N = { country: "US", language: "EN" } as const;
+const I18N = defineShopifyI18n({ defaultLocale: { country: "US", language: "EN" } });
 
 const MOCK_DEFAULT: ResolvedStorefrontConfig = { mode: "mock", storeDomain: "mock.shop" };
 const MOCK_CUSTOM: ResolvedStorefrontConfig = { mode: "mock", storeDomain: "pets.mock.shop" };
@@ -126,6 +128,22 @@ test("resolves mock mode with no env, a custom mock.shop host, and a real store"
     }),
     REAL_STORE,
   );
+});
+
+test("only a whole mock.shop hostname is a mock.shop domain", () => {
+  for (const domain of ["mock.shop", "pets.mock.shop"]) {
+    assert.equal(isMockShopDomain(domain), true, domain);
+  }
+  for (const domain of [
+    "",
+    "notmock.shop",
+    "mock.shop.example.com",
+    "evil.example/.mock.shop",
+    "evil.example#.mock.shop",
+    "evil.example?.mock.shop",
+  ]) {
+    assert.equal(isMockShopDomain(domain), false, domain);
+  }
 });
 
 test("default env in this process resolves to tokenless mock.shop for the static client", async () => {

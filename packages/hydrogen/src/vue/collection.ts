@@ -1,10 +1,12 @@
 import {
   defineComponent,
   inject,
+  onActivated,
+  onDeactivated,
+  onMounted,
   onUnmounted,
   provide,
   shallowRef,
-  toValue,
   watch,
   type InjectionKey,
   type PropType,
@@ -12,28 +14,37 @@ import {
 } from "vue";
 
 import {
-  createCollectionStore,
-  createCollectionReconciler,
+  createCollectionController,
+  type CollectionActionOptions,
   type CollectionActions,
+  type CollectionControllerStore,
   type CollectionData,
-  type CollectionReconciler,
-  type CollectionStore,
+  type CollectionHistoryStrategy,
 } from "../core/collection";
 import type { CollectionState } from "../core/collection";
 
 export type { CollectionActions, CollectionData };
 
-const CollectionStoreKey: InjectionKey<ShallowRef<CollectionStore>> = Symbol("CollectionStore");
+// The store and the loader data are separate, so store consumers don't depend on the data.
+const CollectionStoreKey: InjectionKey<ShallowRef<CollectionControllerStore>> =
+  Symbol("CollectionStore");
+const CollectionDataKey: InjectionKey<() => CollectionData> = Symbol("CollectionData");
 
 /**
- * Creates a collection store and keeps its filters and sort in sync with the URL.
- * The provider creates a new store when the collection handle changes, such as on navigation to a different collection.
+ * Shares the customer's filter and sort choices with the collection composables and keeps the choices in sync with the URL.
  *
- * The provider takes `data` and `url-search` props, emits a `change` event with the search string to navigate to, and renders its default slot.
+ * The provider takes `data` and `url-search` props, emits a `change` event with the search string to navigate to, and renders its default slot. When the collection handle changes, such as on navigation to a different collection, the provider reads the filters and sort from the URL again.
+ *
+ * With `id` and `productsCount` in `data`, the provider sends Shopify's `shopify:collection:view` event on mount and for each new handle, and the `shopify:collection:update` event for each filter or sort change. The update promise resolves with the `productsCount` of the new data. A `CollectionView` inside the provider sends the view event in place of the provider. Without `ShopifyScripts`, which registers the view element, the provider sends no view event. The view event uses the `data` at mount and at each new handle, so render the provider after your data arrives.
+ *
+ * The events start at the submitted form while it is on the page, and at the document otherwise. `<KeepAlive>` stops the events while it hides the provider, and starts them again when it shows the provider. See `createCollectionController` for when the promises reject.
+ *
+ * The `change` event also gives a history strategy. Push a new history entry when the strategy is `push`, and replace the current entry when it is `replace`. The strategy is the `history` option of the collection action when the action sets it. Otherwise, the strategy is `replace` when the URL already has search params, and `push` when it has none. A change back to the current URL, and a navigation again to the latest target after rapid changes, always use `replace`, also with `history: "push"`.
  *
  * @example
  * ```vue
  * <script setup lang="ts">
+ * import type { CollectionHistoryStrategy } from '@shopify/hydrogen';
  * import { CollectionProvider, type CollectionData } from '@shopify/hydrogen/vue';
  * import { useRoute, useRouter } from 'vue-router';
  *
@@ -42,7 +53,10 @@ const CollectionStoreKey: InjectionKey<ShallowRef<CollectionStore>> = Symbol("Co
  * const router = useRouter();
  *
  * // `search` includes the leading `?`, so append it to the path as-is.
- * const onChange = (search: string) => router.replace(`${route.path}${search}`);
+ * const onChange = (search: string, strategy: CollectionHistoryStrategy) => {
+ *   const to = `${route.path}${search}`;
+ *   return strategy === 'push' ? router.push(to) : router.replace(to);
+ * };
  * </script>
  *
  * <template>
@@ -70,64 +84,56 @@ export const CollectionProvider = defineComponent({
     },
   },
   emits: {
-    change: (searchString: string) => typeof searchString === "string",
+    change: (searchString: string, _strategy: CollectionHistoryStrategy) =>
+      typeof searchString === "string",
   },
   setup(props, { slots, emit }) {
-    const readUrlSearch = () => toValue(props.urlSearch);
-
-    const initialStore = createCollectionStore({
+    const controller = createCollectionController({
       data: props.data,
-      urlSearch: readUrlSearch(),
+      urlSearch: props.urlSearch,
+      navigate: (search, strategy) => emit("change", search, strategy),
     });
-    const storeRef = shallowRef<CollectionStore>(initialStore);
+    const storeRef = shallowRef(controller.store);
     provide(CollectionStoreKey, storeRef);
+    provide(CollectionDataKey, () => props.data);
 
-    let reconciler: CollectionReconciler = createCollectionReconciler(
-      {
-        getStore: () => storeRef.value,
-        readUrlSearch,
-        emitChange: (s) => emit("change", s),
-      },
-      readUrlSearch(),
-    );
-    initialStore.setOnBrowseChange(() => reconciler.handleBrowseChange());
+    // Updates start on mount, so the server and a hidden <KeepAlive> send nothing.
+    let active = false;
+    const update = () => {
+      if (active) controller.update({ urlSearch: props.urlSearch, data: props.data });
+    };
+    const activate = () => {
+      active = true;
+      update();
+    };
+    const deactivate = () => {
+      active = false;
+      controller.destroy();
+    };
 
-    function resetStore() {
-      storeRef.value.setOnBrowseChange(null);
-      const store = createCollectionStore({
-        data: props.data,
-        urlSearch: readUrlSearch(),
-      });
-      storeRef.value = store;
-      reconciler.reset(readUrlSearch());
-      store.setOnBrowseChange(() => reconciler.handleBrowseChange());
-    }
-
+    // Watch the values, not the `data` object, so a new object with the same values changes nothing.
     watch(
-      () => props.data.handle,
-      (newHandle, oldHandle) => {
-        if (newHandle === oldHandle) return;
-        resetStore();
-      },
+      [
+        () => props.urlSearch,
+        () => props.data.handle,
+        () => props.data.dataSearch,
+        () => props.data.productsCount,
+        () => props.data.id,
+      ],
+      () => update(),
     );
 
-    watch(
-      () => [readUrlSearch(), props.data] as const,
-      () => {
-        reconciler.reconcile(readUrlSearch(), props.data.dataSearch);
-      },
-      { flush: "sync", immediate: true, deep: true },
-    );
-
-    onUnmounted(() => {
-      storeRef.value.setOnBrowseChange(null);
-    });
+    onMounted(activate);
+    // A later `update()` starts the controller again after `destroy()`.
+    onActivated(activate);
+    onDeactivated(deactivate);
+    onUnmounted(deactivate);
 
     return () => slots.default?.();
   },
 });
 
-function useRequiredStoreRef(composableName: string): ShallowRef<CollectionStore> {
+function useRequiredStoreRef(composableName: string): ShallowRef<CollectionControllerStore> {
   const storeRef = inject(CollectionStoreKey, null);
   if (!storeRef) {
     throw new Error(`${composableName} must be used inside a <CollectionProvider>.`);
@@ -136,7 +142,22 @@ function useRequiredStoreRef(composableName: string): ShallowRef<CollectionStore
 }
 
 /**
- * Returns a read-only shallow ref of the collection state. The ref follows the new store when the provider replaces the store.
+ * Returns the store ref and a getter of the loader data of the nearest collection provider, or
+ * `null` outside a provider. Only `CollectionView` reads the data.
+ *
+ * @internal
+ */
+export function useOptionalCollection(): {
+  storeRef: ShallowRef<CollectionControllerStore>;
+  getData: () => CollectionData;
+} | null {
+  const storeRef = inject(CollectionStoreKey, null);
+  const getData = inject(CollectionDataKey, null);
+  return storeRef && getData ? { storeRef, getData } : null;
+}
+
+/**
+ * Returns a read-only shallow ref of the collection state.
  *
  * @example
  * ```vue
@@ -212,7 +233,7 @@ export function useCollectionActions(): CollectionActions {
     toggleFilterInput: (...args) => storeRef.value.toggleFilterInput(...args),
     setSortKey: (...args) => storeRef.value.setSortKey(...args),
     setSortByValue: (...args) => storeRef.value.setSortByValue(...args),
-    reset: (...args) => storeRef.value.reset(...args),
+    reset: (options?: CollectionActionOptions) => storeRef.value.reset(options),
     handleFormSubmit: (...args) => storeRef.value.handleFormSubmit(...args),
   };
 }

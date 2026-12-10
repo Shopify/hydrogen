@@ -1,3 +1,4 @@
+import { defineShopifyI18n } from "@shopify/hydrogen";
 // ─────────────────────────────────────────────────────────────────────────────
 // Store configuration.
 //
@@ -10,20 +11,24 @@
 //   • mock.shop — the tokenless fallback used when no token is present (so a
 //     fresh deploy always renders), forced explicitly by MOCK_SHOP=1, and implied
 //     by a mock.shop host in PUBLIC_STORE_DOMAIN. mock.shop is many stores, each
-//     on its own host (directory: https://mock.shop/llms.txt); PUBLIC_STORE_DOMAIN
+//     on its own host (directory search: https://mock.shop/llms.txt); PUBLIC_STORE_DOMAIN
 //     picks one (e.g. pets.mock.shop), otherwise the default store at mock.shop.
 //
 // `storeDomain` below is the default used only when PUBLIC_STORE_DOMAIN is unset.
 // It points at Shopify's public Hydrogen Preview store as an EXAMPLE — replace it
 // or set PUBLIC_STORE_DOMAIN. (mock.shop is a different data source.)
 // ─────────────────────────────────────────────────────────────────────────────
-
 import type { ShopAnalytics, ShopifyScriptsShop } from "@shopify/hydrogen";
 
 export const storefrontConfig = {
   storeDomain: "hydrogen-preview.myshopify.com", // ← default; or set PUBLIC_STORE_DOMAIN
-  i18n: { country: "US", language: "EN" },
 } as const;
+
+// Single-locale storefront: every request resolves to the default locale. Add
+// `routing` here to serve more locales by path prefix or hostname.
+export const i18n = defineShopifyI18n({
+  defaultLocale: { country: "US", language: "EN" },
+});
 
 // Real store iff a private Storefront API token is available and the store isn't
 // a mock.shop host; otherwise the tokenless mock.shop demo. MOCK_SHOP=1 forces
@@ -39,8 +44,7 @@ export function shouldUseMockShop(
 }
 
 // mock.shop is a catalog of stores, not one store. The default store at mock.shop
-// sells apparel basics; every other store lives on its own host (pets.mock.shop,
-// snowboards.mock.shop, ...) and is listed at https://mock.shop/llms.txt.
+// sells apparel basics. Find other store hosts using the search at https://mock.shop/llms.txt.
 export const MOCK_SHOP_DOMAIN = "mock.shop";
 
 export function isMockShopDomain(domain: string | undefined): domain is string {

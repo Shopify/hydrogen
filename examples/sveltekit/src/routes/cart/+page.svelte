@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Cart from '$lib/components/Cart.svelte';
+	import Cart from '#lib/components/Cart.svelte';
 </script>
 
 <svelte:head>

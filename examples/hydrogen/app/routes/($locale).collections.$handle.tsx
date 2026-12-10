@@ -1,10 +1,12 @@
 import { gql } from "@shopify/hydrogen";
+import { CollectionView } from "@shopify/hydrogen/react";
 import { redirect, useLoaderData } from "react-router";
 
 import { PaginatedResourceSection } from "~/components/PaginatedResourceSection";
 import { ProductItem } from "~/components/ProductItem";
 import type { ProductItemData } from "~/components/ProductItem";
-import { CollectionView } from "~/lib/analytics";
+import { CollectionView as CollectionViewedAnalytics } from "~/lib/analytics";
+import { localizePath } from "~/lib/locale-path";
 import { getPaginationVariables } from "~/lib/pagination";
 import { redirectIfHandleIsLocalized } from "~/lib/redirect";
 
@@ -36,7 +38,7 @@ async function loadCriticalData({ context, params, request }: Route.LoaderArgs) 
   });
 
   if (!handle) {
-    throw redirect("/collections");
+    throw redirect(localizePath("/collections", storefront.locale.pathPrefix));
   }
 
   const { collection } = await storefront.query(COLLECTION_QUERY, {
@@ -74,16 +76,23 @@ export default function Collection() {
       <PaginatedResourceSection<ProductItemData>
         connection={collection.products}
         resourcesClassName="products-grid"
+        wrapResources={(resources, nodes) => (
+          // Count `nodes`: it includes the pages that Pagination restores on Back or reload.
+          <CollectionView collection={collection} productsCount={nodes.length} className="block">
+            {resources}
+          </CollectionView>
+        )}
       >
         {({ node: product, index }) => (
           <ProductItem
             key={product.id}
             product={product}
+            context="collection"
             loading={index < 8 ? "eager" : undefined}
           />
         )}
       </PaginatedResourceSection>
-      <CollectionView
+      <CollectionViewedAnalytics
         collection={{
           id: collection.id,
           handle: collection.handle,

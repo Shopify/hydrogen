@@ -2,15 +2,70 @@ import { describe, expect, it } from "vitest";
 
 import {
   createShopifyRouteTemplates,
+  defineShopifyRouteTemplates,
   getStandardRoute,
   matchStandardRouteUrl,
   resolveStandardRouteUrl,
 } from "./standard-routes/index";
-import { normalizePathPrefix, prependPathPrefix } from "./standard-routes/path";
+import {
+  applyI18nPathPrefix,
+  normalizePathPrefix,
+  prependPathPrefix,
+} from "./standard-routes/path";
+
+const SHOPIFY_DEFAULT_ROUTE_TEMPLATES = {
+  product: "/products/:productHandle",
+  collection: "/collections/:collectionHandle",
+  collectionList: "/collections",
+  page: "/pages/:pageHandle",
+  policy: "/policies/:policyHandle",
+  blog: "/blogs/:blogHandle",
+  article: "/blogs/:blogHandle/:articleHandle",
+  productInCollection: "/collections/:collectionHandle/products/:productHandle",
+  cart: "/cart",
+  search: "/search",
+};
 
 describe("standard routes", () => {
+  it("returns Shopify's default template for each route that you leave out", () => {
+    const routes = { product: "/p/:productHandle" } as const;
+
+    expect(defineShopifyRouteTemplates({})).toEqual(SHOPIFY_DEFAULT_ROUTE_TEMPLATES);
+    expect(defineShopifyRouteTemplates(routes)).toEqual({
+      ...SHOPIFY_DEFAULT_ROUTE_TEMPLATES,
+      product: "/p/:productHandle",
+    });
+    expect(routes).toEqual({ product: "/p/:productHandle" });
+  });
+
+  it("returns the same templates from the deprecated createShopifyRouteTemplates", () => {
+    expect(createShopifyRouteTemplates({})).toEqual(SHOPIFY_DEFAULT_ROUTE_TEMPLATES);
+    expect(createShopifyRouteTemplates({ collection: "/c/:collectionHandle" })).toEqual({
+      ...SHOPIFY_DEFAULT_ROUTE_TEMPLATES,
+      collection: "/c/:collectionHandle",
+    });
+  });
+
+  it("does not resolve routes that keep Shopify's default template", () => {
+    const routeTemplates = defineShopifyRouteTemplates({ product: "/p/:productHandle" });
+
+    expect(resolveStandardRouteUrl({ routeTemplates, url: "/products" })).toBe("/products");
+    expect(resolveStandardRouteUrl({ routeTemplates, url: "/collections/snow+board" })).toBe(
+      "/collections/snow+board",
+    );
+    expect(resolveStandardRouteUrl({ routeTemplates, url: "/products/snow+board" })).toBe(
+      "/p/snow%2Bboard",
+    );
+    expect(
+      resolveStandardRouteUrl({
+        routeTemplates: defineShopifyRouteTemplates({ collectionList: "/collections" }),
+        url: "/products",
+      }),
+    ).toBe("/products");
+  });
+
   it("builds default Shopify standard routes", () => {
-    const routeTemplates = createShopifyRouteTemplates({});
+    const routeTemplates = defineShopifyRouteTemplates({});
 
     expect(getStandardRoute(routeTemplates, "product", { productHandle: "snow board" })).toBe(
       "/products/snow%20board",
@@ -30,7 +85,7 @@ describe("standard routes", () => {
   });
 
   it("builds configured standard routes", () => {
-    const routeTemplates = createShopifyRouteTemplates({
+    const routeTemplates = defineShopifyRouteTemplates({
       article: "/journal/:blogHandle/:articleHandle",
       cart: "/basket",
       collectionList: "/catalog",
@@ -59,7 +114,7 @@ describe("standard routes", () => {
   });
 
   it("resolves standard route URLs to configured route templates", () => {
-    const routeTemplates = createShopifyRouteTemplates({
+    const routeTemplates = defineShopifyRouteTemplates({
       product: "/p/:productHandle",
     });
 
@@ -72,7 +127,7 @@ describe("standard routes", () => {
   });
 
   it("matches configured route templates", () => {
-    const routeTemplates = createShopifyRouteTemplates({
+    const routeTemplates = defineShopifyRouteTemplates({
       article: "/journal/:blogHandle/:articleHandle",
       product: "/p/:productHandle",
     });
@@ -105,7 +160,7 @@ describe("standard routes", () => {
   });
 
   it("matches default standard routes even when custom templates are configured", () => {
-    const routeTemplates = createShopifyRouteTemplates({
+    const routeTemplates = defineShopifyRouteTemplates({
       product: "/p/:productHandle",
     });
 
@@ -132,7 +187,7 @@ describe("standard routes", () => {
   });
 
   it("prefers Shopify default route identities over overlapping configured templates", () => {
-    const routeTemplates = createShopifyRouteTemplates({
+    const routeTemplates = defineShopifyRouteTemplates({
       policy: "/pages/:policyHandle",
       productInCollection: "/products/:productHandle",
     });
@@ -149,8 +204,27 @@ describe("standard routes", () => {
     });
   });
 
+  it("gives a collection-scoped product match without a collection handle the product's standard path", () => {
+    const routeTemplates = defineShopifyRouteTemplates({
+      productInCollection: "/shop/:productHandle",
+    });
+
+    expect(
+      matchStandardRouteUrl({ routeTemplates, pathPrefix: "/fr-ca", url: "/fr-ca/shop/snowboard" }),
+    ).toEqual({
+      route: "productInCollection",
+      pageTemplateName: "product",
+      params: { productHandle: "snowboard" },
+      standardPathname: "/fr-ca/products/snowboard",
+      templates: {
+        standard: "/products/:productHandle",
+        custom: "/shop/:productHandle",
+      },
+    });
+  });
+
   it("matches the root as the index route", () => {
-    const routeTemplates = createShopifyRouteTemplates({ collectionList: "/" });
+    const routeTemplates = defineShopifyRouteTemplates({ collectionList: "/" });
 
     expect(resolveStandardRouteUrl({ routeTemplates, url: "/collections" })).toBe("/");
 
@@ -210,13 +284,13 @@ describe("standard routes", () => {
       },
     },
   ] as const)("matches the Liquid page template for $url", ({ url, expected }) => {
-    const routeTemplates = createShopifyRouteTemplates({});
+    const routeTemplates = defineShopifyRouteTemplates({});
 
     expect(matchStandardRouteUrl({ routeTemplates, url })).toMatchObject(expected);
   });
 
   it("matches configured storefront utility routes", () => {
-    const routeTemplates = createShopifyRouteTemplates({
+    const routeTemplates = defineShopifyRouteTemplates({
       cart: "/basket",
       collectionList: "/catalog",
       policy: "/legal/:policyHandle",
@@ -248,7 +322,7 @@ describe("standard routes", () => {
   });
 
   it("resolves canonical and legacy collection-listing routes", () => {
-    const routeTemplates = createShopifyRouteTemplates({ collectionList: "/catalog" });
+    const routeTemplates = defineShopifyRouteTemplates({ collectionList: "/catalog" });
 
     expect(resolveStandardRouteUrl({ routeTemplates, url: "/collections" })).toBe("/catalog");
     expect(resolveStandardRouteUrl({ routeTemplates, url: "/products" })).toBe("/catalog");
@@ -265,7 +339,7 @@ describe("standard routes", () => {
   });
 
   it("resolves standard route URLs with an i18n path prefix", () => {
-    const routeTemplates = createShopifyRouteTemplates({
+    const routeTemplates = defineShopifyRouteTemplates({
       article: "/journal/:blogHandle/:articleHandle",
     });
 
@@ -279,7 +353,7 @@ describe("standard routes", () => {
   });
 
   it("matches route templates with an i18n path prefix", () => {
-    const routeTemplates = createShopifyRouteTemplates({
+    const routeTemplates = defineShopifyRouteTemplates({
       productInCollection: "/c/:collectionHandle/p/:productHandle",
     });
 
@@ -302,7 +376,7 @@ describe("standard routes", () => {
   });
 
   it("preserves URLs without matching route templates", () => {
-    const routeTemplates = createShopifyRouteTemplates({
+    const routeTemplates = defineShopifyRouteTemplates({
       product: "/p/:productHandle",
     });
 
@@ -325,8 +399,30 @@ describe("standard routes", () => {
     expect(prependPathPrefix("/products", " /fr-ca/ ")).toBe("/fr-ca/products");
   });
 
+  it.each([
+    { url: "/api/cart", pathPrefix: "/fr-ca", expected: "/fr-ca/api/cart" },
+    { url: "/api/cart?step=1", pathPrefix: " /fr-ca/ ", expected: "/fr-ca/api/cart?step=1" },
+    { url: "/api/cart", pathPrefix: "", expected: "/api/cart" },
+    { url: "/api/cart", pathPrefix: undefined, expected: "/api/cart" },
+    { url: "/fr-ca/api/cart", pathPrefix: "/fr-ca", expected: "/fr-ca/api/cart" },
+    { url: "/fr-ca?step=1", pathPrefix: "/fr-ca", expected: "/fr-ca/?step=1" },
+    { url: "/fr-ca#top", pathPrefix: "/fr-ca", expected: "/fr-ca/#top" },
+    {
+      url: "https://cart.example/api/cart",
+      pathPrefix: "/fr-ca",
+      expected: "https://cart.example/api/cart",
+    },
+    { url: "//cart.example/api/cart", pathPrefix: "/fr-ca", expected: "//cart.example/api/cart" },
+    { url: "api/cart", pathPrefix: "/fr-ca", expected: "api/cart" },
+  ])(
+    "puts the request URL $url under the locale path prefix $pathPrefix as $expected",
+    ({ url, pathPrefix, expected }) => {
+      expect(applyI18nPathPrefix(url, pathPrefix)).toBe(expected);
+    },
+  );
+
   it("does not match external or unknown URLs", () => {
-    const routeTemplates = createShopifyRouteTemplates({
+    const routeTemplates = defineShopifyRouteTemplates({
       product: "/p/:productHandle",
     });
 
@@ -338,5 +434,18 @@ describe("standard routes", () => {
         url: "https://cdn.example/products/snowboard",
       }),
     ).toBeNull();
+  });
+
+  it("matches paths with long runs of slashes in linear time", () => {
+    const routeTemplates = defineShopifyRouteTemplates({});
+    const slashes = "/".repeat(65_536);
+    const start = performance.now();
+
+    expect(matchStandardRouteUrl({ routeTemplates, url: `/products/a${slashes}b` })).toBeNull();
+    expect(matchStandardRouteUrl({ routeTemplates, url: `/products/a${slashes}` })).toMatchObject({
+      params: { productHandle: "a" },
+    });
+    // The quadratic regex took over a second here; the loop takes well under a millisecond.
+    expect(performance.now() - start).toBeLessThan(100);
   });
 });

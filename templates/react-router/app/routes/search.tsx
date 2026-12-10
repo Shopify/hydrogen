@@ -2,6 +2,7 @@ import {
   AnalyticsEvent,
   createPredictiveSearchFormRegister,
   getSortByValue,
+  withStorefrontRateLimit,
 } from "@shopify/hydrogen";
 import { CollectionProvider } from "@shopify/hydrogen/react";
 import { useEffect } from "react";
@@ -34,10 +35,10 @@ export function meta({ matches }: Route.MetaArgs) {
   ];
 }
 
-export async function loader({ context, request }: Route.LoaderArgs) {
+export const loader = withStorefrontRateLimit(async ({ context, url }: Route.LoaderArgs) => {
   const storefrontClient = context.get(storefrontClientContext);
-  return loadSearchPage({ storefrontClient, request });
-}
+  return loadSearchPage({ storefrontClient, url });
+});
 
 type PerformedSearchData = Extract<SearchPageData, { performed: true }>;
 type ProductNode = PerformedSearchData["products"][number];
@@ -170,7 +171,7 @@ function ProductGrid({ products }: { products: readonly ProductNode[] }) {
       >
         {products.map((product, index) => (
           <li key={`${product.handle}-${index}`}>
-            <ProductCard product={product} priority={index < 3} />
+            <ProductCard product={product} context="search" priority={index < 3} />
           </li>
         ))}
       </ul>
@@ -229,6 +230,7 @@ function SearchResults({ loaderData }: { loaderData: PerformedSearchData }) {
             extraHiddenInputs={hiddenQuery}
           />
           <ActiveFilterChips
+            availableFilters={loaderData.availableFilters}
             basePath={searchPath}
             clearAllTo={searchPath}
             currencyCode={loaderData.currencyCode}

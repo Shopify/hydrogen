@@ -1,3 +1,4 @@
+export { ShopifyAccount } from "./account";
 export { createCartComponents, useCartAnalytics } from "./cart";
 export type { CartActions } from "./cart";
 export type { ShopifyGlobal } from "../globals";
@@ -8,6 +9,7 @@ export {
   useCollectionForm,
 } from "./collection";
 export type { CollectionActions, CollectionData } from "./collection";
+export { LocaleProvider, useLocale } from "./locale";
 export {
   PredictiveSearchProvider,
   usePredictiveSearch,
@@ -21,6 +23,10 @@ export type {
   PredictiveSearchQueryInputPropsOptions,
 } from "./predictive-search";
 export { createProductComponents, useProductForm } from "./product";
+export { CollectionView } from "./collection-view";
+export type { CollectionViewProps } from "./collection-view";
+export { ProductView } from "./product-view";
+export type { ProductViewProps } from "./product-view";
 export { ShopPayButton } from "./shop-pay";
 export type { ShopPayButtonProps } from "./shop-pay";
 export { ShopifyScripts } from "./shopify-scripts";

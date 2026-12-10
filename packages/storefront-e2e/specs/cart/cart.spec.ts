@@ -12,6 +12,8 @@ const DECREASE_CONTROL_NAME = /decrease|^[-−]$/i;
 const CART_ENDPOINT_PATTERN = "**/api/cart";
 const CART_TOTALS_UPDATING_TEXT = "Updating cart totals";
 const CART_TOTALS_UPDATED_TEXT = "Cart totals updated";
+// How much slower than the host CPU the slow-device test runs the page.
+const SLOW_DEVICE_CPU_THROTTLING_RATE = 6;
 
 type CartExpectation = {
   readonly cartPath: string;
@@ -20,6 +22,16 @@ type CartExpectation = {
 };
 
 test("cart accepts selected variant", async ({ data, page }) => {
+  await addProductToCart(page, data.products, data.paths.cart);
+});
+
+// A slow device hydrates the page late, so an add can settle before cart UI that waits for the
+// cart's first load has mounted. The status region must still report the change.
+test("cart status reports an add on a slow device", async ({ browserName, data, page }) => {
+  test.skip(browserName !== "chromium", "CPU throttling needs the Chrome DevTools Protocol");
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setCPUThrottlingRate", { rate: SLOW_DEVICE_CPU_THROTTLING_RATE });
+
   await addProductToCart(page, data.products, data.paths.cart);
 });
 
@@ -60,18 +72,31 @@ test("cart rolls back an optimistic add beyond available stock", async ({ data, 
     });
   }
   await setCartLineQuantity(page, expectation, product.maxQuantity);
-  await page.goto(product.path);
 
   const requestGate = createRequestGate();
+  const firstReadGate = createRequestGate();
+  let firstReadSeen = false;
+  // A storefront may load the cart in the browser. Hold that first read until after the click, so
+  // the add starts during the load and must still build on the line already at the stock limit.
+  // Hold the change until the test has checked the optimistic quantity.
+  const productPathname = new URL(product.path, "http://storefront.test").pathname;
   await page.route(CART_ENDPOINT_PATTERN, async (route) => {
-    await requestGate.wait;
+    const request = route.request();
+    if (request.method() === "POST") {
+      await requestGate.wait;
+    } else if (!firstReadSeen && new URL(request.frame().url()).pathname === productPathname) {
+      firstReadSeen = true;
+      await firstReadGate.wait;
+    }
     await route.continue();
   });
+  await page.goto(product.path);
 
   const addToCart = page.getByRole("button", { name: ADD_TO_CART_NAME }).first();
 
   try {
     await addToCart.click();
+    firstReadGate.release();
     const line = await openCartOverlayFor(page, product.productTitle);
     await expect(line).toBeVisible({ timeout: CART_SETTLE_TIMEOUT_MS });
     const quantityInput = await quantityInputFor(line, product.path);
@@ -90,6 +115,7 @@ test("cart rolls back an optimistic add beyond available stock", async ({ data, 
       .toBe(product.maxQuantity);
     await expectCartTotalsStatus(page, CART_TOTALS_UPDATED_TEXT, data.paths.cart);
   } finally {
+    firstReadGate.release();
     requestGate.release();
     await page.unroute(CART_ENDPOINT_PATTERN);
   }
@@ -255,7 +281,11 @@ async function openCartOverlayFor(page: Page, productTitle: string): Promise<Loc
   const line = cartOverlayLineFor(page, productTitle);
   if (await line.isVisible().catch(() => false)) return line;
 
-  await page.getByRole("button", { name: CART_CONTROL_NAME }).first().click();
+  await page
+    .getByRole("button", { name: CART_CONTROL_NAME })
+    .or(page.getByRole("link", { name: CART_CONTROL_NAME }))
+    .first()
+    .click();
   return line;
 }
 
