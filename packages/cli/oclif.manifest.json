@@ -602,7 +602,8 @@
           "type": "boolean"
         },
         "no-verify": {
-          "description": "Skip the routability verification step after deployment.",
+          "description": "Deprecated: routability verification has been removed; this flag has no effect.",
+          "hidden": true,
           "name": "no-verify",
           "required": false,
           "allowNo": false,

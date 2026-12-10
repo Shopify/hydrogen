@@ -111,9 +111,11 @@ export default class Deploy extends Command {
       required: false,
     }),
     'no-verify': Flags.boolean({
-      description: 'Skip the routability verification step after deployment.',
+      description:
+        'Deprecated: routability verification has been removed; this flag has no effect.',
       default: false,
       required: false,
+      hidden: true,
     }),
     'auth-bypass-token': Flags.boolean({
       description:
@@ -229,7 +231,7 @@ interface OxygenDeploymentOptions {
   environmentFile?: string;
   force: boolean;
   forceClientSourcemap?: boolean;
-  noVerify: boolean;
+  noVerify?: boolean;
   lockfileCheck: boolean;
   jsonOutput: boolean;
   path: string;
@@ -354,7 +356,6 @@ export async function executeDeploy(
     environmentFile,
     force,
     forceClientSourcemap = false,
-    noVerify,
     lockfileCheck,
     jsonOutput,
     path: root,
@@ -605,7 +606,6 @@ export async function executeDeploy(
       fallbackEnvironmentTag,
     generateAuthBypassToken,
     authBypassTokenDuration,
-    verificationMaxDuration: 180,
     metadata: {
       ...(metadataDescription ? {description: metadataDescription} : {}),
       ...(metadataUrl ? {url: metadataUrl} : {}),
@@ -615,7 +615,6 @@ export async function executeDeploy(
         ? {hydrogenVersion: metadataHydrogenVersion}
         : {}),
     },
-    skipVerification: noVerify,
     rootPath: root,
     skipBuild: false,
     workerOnly: false,
@@ -657,11 +656,6 @@ Continue?`.value,
     resolveUpload = resolve;
   });
 
-  let resolveRoutableCheck: () => void;
-  const routableCheckPromise = new Promise<void>((resolve) => {
-    resolveRoutableCheck = resolve;
-  });
-
   let resolveDeploymentCompletedVerification: () => void;
   const deploymentCompletedVerificationPromise = new Promise<void>(
     (resolve) => {
@@ -680,7 +674,6 @@ Continue?`.value,
 
   const hooks: DeploymentHooks = {
     onDeploymentCompleted: () => resolveDeploymentCompletedVerification(),
-    onVerificationComplete: () => resolveRoutableCheck(),
     onDeploymentCompletedVerificationError() {
       deployError = new AbortError(
         'Unable to verify the deployment was completed successfully',
@@ -692,12 +685,6 @@ Continue?`.value,
     },
     onUploadFilesStart: () => uploadStart(),
     onUploadFilesComplete: () => resolveUpload(),
-    onVerificationError: (error: Error) => {
-      deployError = new AbortError(
-        error.message,
-        'Please verify the deployment status in the Shopify Admin and retry deploying if necessary.',
-      );
-    },
     onUploadFilesError: (error: Error) => {
       deployError = new AbortError(
         error.message,
@@ -794,11 +781,6 @@ Continue?`.value,
       {
         title: 'Verifying deployment has been completed',
         task: async () => await deploymentCompletedVerificationPromise,
-      },
-      {
-        title: 'Verifying deployment is routable',
-        task: async () => await routableCheckPromise,
-        skip: () => noVerify,
       },
     ]);
   };
