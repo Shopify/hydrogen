@@ -317,8 +317,8 @@ importers:
         specifier: workspace:*
         version: link:../hydrogen-codegen
       '@shopify/oxygen-cli':
-        specifier: 4.6.18
-        version: 4.6.18(@oclif/core@4.8.3)(@shopify/cli-kit@5.0.0(@types/react@18.3.28))(graphql@16.14.2)
+        specifier: 6.0.1
+        version: 6.0.1(@oclif/core@4.8.3)(@shopify/cli-kit@5.0.0(@types/react@18.3.28))(graphql@16.14.2)
       ansi-escapes:
         specifier: ^6.2.0
         version: 6.2.1
@@ -1264,29 +1264,17 @@ packages:
   '@bugsnag/browser@8.10.0':
     resolution: {integrity: sha512-RucooYQMoLSD+aU3YOh3d22/rgqIt0pDr6bgSokvandS0mt1IOK318QwEsBq6aZ68j7vhhMt84Z3Tdum64QsOA==, tarball: https://registry.npmjs.org/@bugsnag/browser/-/browser-8.10.0.tgz}
 
-  '@bugsnag/browser@8.8.1':
-    resolution: {integrity: sha512-wdDFZQtZBKlVkNWx57VWuOf+NKF3Pp+INn8E2SdYNwN42PQdsgsx7NliSMqY5MPiW0GeE9mgc7QMIMixOWp8Lw==, tarball: https://registry.npmjs.org/@bugsnag/browser/-/browser-8.8.1.tgz}
-
-  '@bugsnag/core@8.8.0':
-    resolution: {integrity: sha512-N9Z1znQ2EnhKlGNrxYx0XZ87IhcJ0V9NO9lmxOmOq0g8XMMaEnnqFj5f/YSO5H/NPFF/eVAyzDGDeuxsDWdK+w==, tarball: https://registry.npmjs.org/@bugsnag/core/-/core-8.8.0.tgz}
-
   '@bugsnag/core@8.9.0':
     resolution: {integrity: sha512-SrXO0isIZfrCem06/WDvC5MSd1Tj6Yjm4Wqdlv6jyjTvsow+cppvt7rS9Bps3qOeXfYCqWHN4ev02OdwnfZ1PQ==, tarball: https://registry.npmjs.org/@bugsnag/core/-/core-8.9.0.tgz}
 
   '@bugsnag/cuid@3.2.1':
     resolution: {integrity: sha512-zpvN8xQ5rdRWakMd/BcVkdn2F8HKlDSbM3l7duueK590WmI1T0ObTLc1V/1e55r14WNjPd5AJTYX4yPEAFVi+Q==, tarball: https://registry.npmjs.org/@bugsnag/cuid/-/cuid-3.2.1.tgz}
 
-  '@bugsnag/js@8.8.1':
-    resolution: {integrity: sha512-qjio+9OxHXXG75ywWy156kUmqcqqyLBzOIKs+kFgLK4znx8pXBjtpFBo8e1Y/IXrbCJjFetn+TdFy+P4yYZM5Q==, tarball: https://registry.npmjs.org/@bugsnag/js/-/js-8.8.1.tgz}
-
   '@bugsnag/js@8.9.0':
     resolution: {integrity: sha512-ChjKFVBF2CgepDXfMBkbEdcFUniJNN8py5V+tinaB8+vpJbr/fD1+VLFhkruSEn3jOafXrc1XJe9WHtsu9ht0g==, tarball: https://registry.npmjs.org/@bugsnag/js/-/js-8.9.0.tgz}
 
   '@bugsnag/node@8.10.0':
     resolution: {integrity: sha512-xLDSk3EBUDIAwYyECxzdEpsgZv6Mwn/WAV57vQBiKsTgia7cnjE83VeR9O6uu4oAUhye160LAVzRCvmJNac+nw==, tarball: https://registry.npmjs.org/@bugsnag/node/-/node-8.10.0.tgz}
-
-  '@bugsnag/node@8.8.0':
-    resolution: {integrity: sha512-ODajeAIRAICO8JXnrWkjzBmA0Qslt6n7aMEZQ3OJXDTsgXgdK1qoLjlScJqOoeQNR/kXUXl2allvJdrB4u2pdg==, tarball: https://registry.npmjs.org/@bugsnag/node/-/node-8.8.0.tgz}
 
   '@bugsnag/safe-json-stringify@6.1.0':
     resolution: {integrity: sha512-ImA35rnM7bGr+J30R979FQ95BhRB4UO1KfJA0J2sVqc8nwnrS9hhE5mkTmQWMs8Vh1Da+hkLKs5jJB4JjNZp4A==, tarball: https://registry.npmjs.org/@bugsnag/safe-json-stringify/-/safe-json-stringify-6.1.0.tgz}
@@ -2918,8 +2906,8 @@ packages:
     peerDependencies:
       graphql: ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0 || ^14.0.0 || ^15.0.0 || ^16.0.0
 
-  '@shopify/oxygen-cli@4.6.18':
-    resolution: {integrity: sha512-LxJUkHL1Oudxy712XHTBd1se3Gq2w+/FYVyj5rAmyiNSFfbXD3zHWHjB5zbeeFjbRIPhbJW3OgRjJgn7VIo8EA==, tarball: https://registry.npmjs.org/@shopify/oxygen-cli/-/oxygen-cli-4.6.18.tgz}
+  '@shopify/oxygen-cli@6.0.1':
+    resolution: {integrity: sha512-Xan1wRxXDOD9SzYv8DxYpcwVOIwSEqQYgW+BZhjbLrtK6kN4NvXUHEZ99C+kC+FgWiN/bvQw5MiSduf2gX7nWA==, tarball: https://registry.npmjs.org/@shopify/oxygen-cli/-/oxygen-cli-6.0.1.tgz}
     engines: {node: '>=18.12.0'}
     os: [darwin, linux, win32]
     hasBin: true
@@ -9485,18 +9473,6 @@ snapshots:
     dependencies:
       '@bugsnag/core': 8.9.0
 
-  '@bugsnag/browser@8.8.1':
-    dependencies:
-      '@bugsnag/core': 8.8.0
-
-  '@bugsnag/core@8.8.0':
-    dependencies:
-      '@bugsnag/cuid': 3.2.1
-      '@bugsnag/safe-json-stringify': 6.1.0
-      error-stack-parser: 2.1.4
-      iserror: 0.0.2
-      stack-generator: 2.0.10
-
   '@bugsnag/core@8.9.0':
     dependencies:
       '@bugsnag/cuid': 3.2.1
@@ -9507,11 +9483,6 @@ snapshots:
 
   '@bugsnag/cuid@3.2.1': {}
 
-  '@bugsnag/js@8.8.1':
-    dependencies:
-      '@bugsnag/browser': 8.8.1
-      '@bugsnag/node': 8.8.0
-
   '@bugsnag/js@8.9.0':
     dependencies:
       '@bugsnag/browser': 8.10.0
@@ -9520,15 +9491,6 @@ snapshots:
   '@bugsnag/node@8.10.0':
     dependencies:
       '@bugsnag/core': 8.9.0
-      byline: 5.0.0
-      error-stack-parser: 2.1.4
-      iserror: 0.0.2
-      pump: 3.0.3
-      stack-generator: 2.0.10
-
-  '@bugsnag/node@8.8.0':
-    dependencies:
-      '@bugsnag/core': 8.8.0
       byline: 5.0.0
       error-stack-parser: 2.1.4
       iserror: 0.0.2
@@ -11603,11 +11565,11 @@ snapshots:
       - encoding
       - graphql-sock
 
-  '@shopify/oxygen-cli@4.6.18(@oclif/core@4.8.3)(@shopify/cli-kit@5.0.0(@types/react@18.3.28))(graphql@16.14.2)':
+  '@shopify/oxygen-cli@6.0.1(@oclif/core@4.8.3)(@shopify/cli-kit@5.0.0(@types/react@18.3.28))(graphql@16.14.2)':
     dependencies:
-      '@bugsnag/core': 8.8.0
-      '@bugsnag/js': 8.8.1
-      '@bugsnag/node': 8.8.0
+      '@bugsnag/core': 8.9.0
+      '@bugsnag/js': 8.9.0
+      '@bugsnag/node': 8.10.0
       '@oclif/core': 4.8.3
       '@shopify/cli-kit': 5.0.0(@types/react@18.3.28)
       async: 3.2.6

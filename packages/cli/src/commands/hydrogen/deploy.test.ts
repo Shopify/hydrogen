@@ -18,6 +18,7 @@ import {
   renderSelectPrompt,
   renderFatalError,
   renderSuccess,
+  renderTasks,
   renderWarning,
 } from '@shopify/cli-kit/node/ui';
 import {
@@ -205,14 +206,12 @@ describe('deploy', async () => {
     environmentTag: undefined,
     generateAuthBypassToken: true,
     authBypassTokenDuration: undefined,
-    verificationMaxDuration: 180,
     metadata: {
       url: deployParams.metadataUrl,
       user: deployParams.metadataUser,
       version: deployParams.metadataVersion,
     },
     overriddenEnvironmentVariables: undefined,
-    skipVerification: true,
     rootPath: deployParams.path,
     skipBuild: false,
     workerOnly: false,
@@ -224,8 +223,6 @@ describe('deploy', async () => {
     onDeploymentCompleted: expect.any(Function),
     onDeploymentFailed: expect.any(Function),
     onDeploymentCompletedVerificationError: expect.any(Function),
-    onVerificationComplete: expect.any(Function),
-    onVerificationError: expect.any(Function),
     onUploadFilesStart: expect.any(Function),
     onUploadFilesComplete: expect.any(Function),
     onUploadFilesError: expect.any(Function),
@@ -1231,35 +1228,33 @@ describe('deploy', async () => {
     }
   });
 
-  it('handles error during deployment routability verification', async () => {
-    const mockRenderFatalError = vi.fn();
-    vi.mocked(renderFatalError).mockImplementation(mockRenderFatalError);
-
-    const error = new Error('Cloudflare is down!');
-
-    vi.mocked(createDeploy).mockImplementation((options) => {
-      options.hooks?.onUploadFilesStart?.();
-      options.hooks?.onUploadFilesComplete?.();
-      options.hooks?.onVerificationError?.(error);
-
-      return new Promise((_resolve, reject) => {
-        reject(error);
-      }) as Promise<CompletedDeployment | undefined>;
+  it('completes deploy tasks after upload and deployment completion without a routability verification hook', async () => {
+    let tasksPromise: Promise<void> | undefined;
+    vi.mocked(renderTasks).mockImplementation(async (tasks) => {
+      expect(tasks.map((t) => t.title)).toEqual([
+        'Uploading files',
+        'Verifying deployment has been completed',
+      ]);
+      for (const t of tasks) {
+        await t.task({} as any, {} as any);
+      }
     });
 
-    try {
-      await runDeploy(deployParams);
-      expect(true).toBe(false);
-    } catch (err) {
-      if (err instanceof AbortError) {
-        expect(err.message).toBe(error.message);
-        expect(err.tryMessage).toBe(
-          'Please verify the deployment status in the Shopify Admin and retry deploying if necessary.',
-        );
-      } else {
-        expect(true).toBe(false);
-      }
-    }
+    vi.mocked(createDeploy).mockImplementation(async (options) => {
+      tasksPromise = options.hooks?.onUploadFilesStart?.() as
+        | Promise<void>
+        | undefined;
+      options.hooks?.onUploadFilesComplete?.();
+      options.hooks?.onDeploymentCompleted?.();
+      await tasksPromise;
+      return {
+        authBypassToken: 'some-token',
+        url: 'https://a-lovely-deployment.com',
+      };
+    });
+
+    await runDeploy({...deployParams, noVerify: false});
+    expect(renderTasks).toHaveBeenCalledTimes(1);
   });
 
   it('handles error during deployment completion verification', async () => {
