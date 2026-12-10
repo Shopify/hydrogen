@@ -317,13 +317,13 @@ getCartLineItems() {
 **Prerequisites:**
 - Shopify CLI authenticated: `cd templates/skeleton && pnpm exec shopify auth login`
 - Skeleton linked to benchmark store: `cd templates/skeleton && pnpm exec shopify hydrogen link`
-- ejson configured (`./scripts/setup-ejson-private-key.sh`) — required for both the test email and the loadtest header (OTP bypass)
+- `HYDROGEN_E2E_CUSTOMER_ACCOUNT_EMAIL` and `HYDROGEN_E2E_LOADTEST_HEADER` set — the test email and the loadtest header (OTP bypass)
 
 ```bash
-# With ejson configured:
+# With the HYDROGEN_E2E_* variables set:
 pnpm exec playwright test --project=skeleton e2e/specs/skeleton/customerAccount.spec.ts
 
-# Override test email (ejson is still required for the loadtest header):
+# Override test email (HYDROGEN_E2E_LOADTEST_HEADER is still required):
 CUSTOMER_ACCOUNT_TEST_EMAIL="hydrogen-e2e-test@example.com" \
   pnpm exec playwright test --project=skeleton e2e/specs/skeleton/customerAccount.spec.ts
 

@@ -190,11 +190,6 @@ Consider how to provide the best developer experience when using this component 
 
 ## Secrets
 
-We use the ejson file `secrets.ejson` to store all our secrets. You can add new secrets to this file and they will be automatically encrypted when you commit the changes. Secrets can also be manually encrypted by running `pnpm run encrypt`. The public key (which is inside the `secrets.ejson` file) is used to encrypt secrets.
+The E2E tests read their secrets from environment variables named `HYDROGEN_E2E_<KEY>`, such as `HYDROGEN_E2E_LOADTEST_HEADER`. CI reads them from the repository's GitHub Actions secrets with the same names.
 
-Secrets can only be decrypted if you have the private key. If you are new to the Shopify Hydrogen team, ask one of the other team members to send you a hush link with the private key.
-
-Once you have the hush link, paste this command in your terminal **WITHOUT running it yet**, then copy the private key value (from the hush link) to your clipboard and run the command:
-```
-./scripts/setup-ejson-private-key.sh
-```
+To run those tests locally, ask a member of the Shopify Hydrogen team for the values, and export them in your shell. Never commit them.

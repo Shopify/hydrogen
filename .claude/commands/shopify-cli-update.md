@@ -223,16 +223,9 @@ EOF
 
 ### Phase 5: Post-PR Steps (Only for urgent/timely minor/patch releases)
 
-1. **Send Slack notification for review**
+1. **Ask for review in Slack**
 
-   a. **Decrypt webhook URL**
-      ```bash
-      pnpm run decrypt
-      ```
-      - If this fails, abort and notify user
-      - The webhook URL is stored in `secrets.ejson` as `slack_cli_release_request_webhook_url`
-
-   b. **Determine which message version to use**
+   a. **Determine which message version to use**
       - **Version 1**: For main PR only scenarios
       - **Version 2**: For both main and stable PR scenarios
 
@@ -241,82 +234,35 @@ EOF
       - For timely (immediate): `timely - we would like to do a new release within the next few days`
       - For timely (wait): `timely - we would like this version bump to be in the upcoming CLI release`
 
-   c. **Get user approval**
-      - Show the exact message that will be posted (formatted as it will appear in Slack)
-      - Wait for explicit approval before posting
+   b. **Give the message to the user**
+      - Show the exact message, formatted as it will appear in Slack
       - Apply any requested changes and iterate
-
-   d. **POST to webhook** (SOURCE OF TRUTH for message templates)
-      - Read the decrypted `slack_cli_release_request_webhook_url` from `secrets.json`
-      - POST the approved message using pure Node.js to avoid bash escaping:
-      - **CRITICAL**: Must use Node.js exactly as shown below. Do NOT use bash, Python, or other methods as they will cause extra backslashes to appear in the posted message
+      - The user posts it in Slack. Do not post it yourself.
 
       **Message Version 1: Main PR Only**
       Use when: Timely release that will wait for scheduled CLI release
-      ```bash
-      node -e "
-      const https = require('https');
+      ```text
+      Hello! Could we please get some eyes on this @shopify/cli-hydrogen upgrade PR? :cli:
+      - [MAIN_PR_URL] - main
 
-      // MESSAGE VERSION 1: Main PR only (for timely/wait scenario)
-      const message = 'Hello! Could we please get some eyes on this @shopify/cli-hydrogen upgrade PR? :cli:\\n- [MAIN_PR_URL] - main\\n\\nThis request is [URGENCY_WITH_EXPLANATION].\\n\\nThank you on behalf of @headless-devs! :hydrogen-party:';
+      This request is [URGENCY_WITH_EXPLANATION].
 
-      const payload = JSON.stringify({ message: message });
-
-      const options = {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': payload.length
-        }
-      };
-
-      const req = https.request('[WEBHOOK_URL]', options, (res) => {
-        let data = '';
-        res.on('data', (chunk) => { data += chunk; });
-        res.on('end', () => { console.log(data); });
-      });
-
-      req.write(payload);
-      req.end();
-      "
+      Thank you on behalf of @headless-devs! :hydrogen-party:
       ```
 
       **Message Version 2: Both Main and Stable PRs**
       Use when: Urgent release OR Timely release with immediate patch request
-      ```bash
-      node -e "
-      const https = require('https');
+      ```text
+      Hello! Could we please get some eyes on this @shopify/cli-hydrogen upgrade PR? :cli:
+      - [STABLE_PR_URL] - latest stable release branch
 
-      // MESSAGE VERSION 2: Both main and stable PRs (for urgent or timely/immediate scenarios)
-      const message = 'Hello! Could we please get some eyes on this @shopify/cli-hydrogen upgrade PR? :cli:\\n- [STABLE_PR_URL] - latest stable release branch\\n\\nThis request is [URGENCY_WITH_EXPLANATION].\\n\\nEquivalent PR to main branch (without changeset):\\n- [MAIN_PR_URL]\\n\\nThank you on behalf of @headless-devs! :hydrogen-party:';
+      This request is [URGENCY_WITH_EXPLANATION].
 
-      const payload = JSON.stringify({ message: message });
+      Equivalent PR to main branch (without changeset):
+      - [MAIN_PR_URL]
 
-      const options = {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': payload.length
-        }
-      };
-
-      const req = https.request('[WEBHOOK_URL]', options, (res) => {
-        let data = '';
-        res.on('data', (chunk) => { data += chunk; });
-        res.on('end', () => { console.log(data); });
-      });
-
-      req.write(payload);
-      req.end();
-      "
+      Thank you on behalf of @headless-devs! :hydrogen-party:
       ```
-
-      - **Important**: The webhook expects a JSON object with a `"message"` field (not `"text"`)
-      - Message must be hardcoded in the Node.js script to avoid bash escaping of special characters
-      - Replace `[MAIN_PR_URL]`, `[STABLE_PR_URL]` (version 2 only), `[URGENCY_WITH_EXPLANATION]`, and `[WEBHOOK_URL]` directly in the script
-      - I will select the appropriate version based on the scenario automatically
-      - Expected successful response: `{"ok":true}`
-      - **Why Node.js**: Using bash curl, Python, or other methods will cause extra backslashes to appear in the Slack message. The Node.js approach shown above is the only reliable method
 
 2. **Monitor for cli-kit version**
    - After release, cli-kit might be one version behind
