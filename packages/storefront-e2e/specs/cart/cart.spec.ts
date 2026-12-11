@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { createContractError } from "../../src/contract";
+import { clickScriptedSubmit, isScriptRequest } from "../../src/scripted-submit";
 import { test, type CartTestProduct } from "./config";
 
 const CART_SETTLE_TIMEOUT_MS = 15_000;
@@ -82,9 +83,15 @@ test("cart rolls back an optimistic add beyond available stock", async ({ data, 
   const productPathname = new URL(product.path, "http://storefront.test").pathname;
   await page.route(CART_ENDPOINT_PATTERN, async (route) => {
     const request = route.request();
-    if (request.method() === "POST") {
+    // Hold only the script's requests. A held document load keeps the page waiting for it.
+    const fromScript = isScriptRequest(request);
+    if (fromScript && request.method() === "POST") {
       await requestGate.wait;
-    } else if (!firstReadSeen && new URL(request.frame().url()).pathname === productPathname) {
+    } else if (
+      fromScript &&
+      !firstReadSeen &&
+      new URL(request.frame().url()).pathname === productPathname
+    ) {
       firstReadSeen = true;
       await firstReadGate.wait;
     }
@@ -95,7 +102,7 @@ test("cart rolls back an optimistic add beyond available stock", async ({ data, 
   const addToCart = page.getByRole("button", { name: ADD_TO_CART_NAME }).first();
 
   try {
-    await addToCart.click();
+    await clickScriptedSubmit(page, addToCart, CART_SETTLE_TIMEOUT_MS);
     firstReadGate.release();
     const line = await openCartOverlayFor(page, product.productTitle);
     await expect(line).toBeVisible({ timeout: CART_SETTLE_TIMEOUT_MS });
@@ -117,9 +124,16 @@ test("cart rolls back an optimistic add beyond available stock", async ({ data, 
   } finally {
     firstReadGate.release();
     requestGate.release();
-    await page.unroute(CART_ENDPOINT_PATTERN);
+    await unrouteAfterHeldRequests(page);
   }
 });
+
+// Removes the page's routes after the requests that they hold continue. When `page.unroute`
+// removes the last route first, Playwright continues the held requests itself, and the late
+// `route.continue()` in the handler throws "Route is already handled!".
+async function unrouteAfterHeldRequests(page: Page): Promise<void> {
+  await page.unrouteAll({ behavior: "wait" });
+}
 
 function createRequestGate(): { wait: Promise<void>; release: () => void } {
   let release: (() => void) | undefined;
@@ -169,7 +183,7 @@ async function tryAddProductToCart(
   const isCartEnabled = isCartVisible && (await addToCart.isEnabled().catch(() => false));
   if (!isCartEnabled) return null;
 
-  await addToCart.click();
+  await clickScriptedSubmit(page, addToCart, CART_SETTLE_TIMEOUT_MS);
   const line = cartOverlayLineFor(page, expectation.productTitle);
   await expect(line).toBeVisible({
     timeout: CART_SETTLE_TIMEOUT_MS,
@@ -190,7 +204,7 @@ async function setCartLineQuantity(
   const quantityInput = await quantityInputFor(line, expectation.cartPath);
   const requestGate = createRequestGate();
   await page.route(CART_ENDPOINT_PATTERN, async (route) => {
-    await requestGate.wait;
+    if (isScriptRequest(route.request())) await requestGate.wait;
     await route.continue();
   });
 
@@ -207,7 +221,7 @@ async function setCartLineQuantity(
     await expectCartTotalsStatus(page, CART_TOTALS_UPDATED_TEXT, expectation.cartPath);
   } finally {
     requestGate.release();
-    await page.unroute(CART_ENDPOINT_PATTERN);
+    await unrouteAfterHeldRequests(page);
   }
 }
 
@@ -279,13 +293,16 @@ function cartOverlayLineFor(page: Page, productTitle: string): Locator {
 
 async function openCartOverlayFor(page: Page, productTitle: string): Promise<Locator> {
   const line = cartOverlayLineFor(page, productTitle);
-  if (await line.isVisible().catch(() => false)) return line;
-
-  await page
+  const cartControl = page
     .getByRole("button", { name: CART_CONTROL_NAME })
     .or(page.getByRole("link", { name: CART_CONTROL_NAME }))
-    .first()
-    .click();
+    .first();
+  // `isVisible()` has no timeout, and it waits for a document load in progress. This bounded check
+  // waits for the same load, so a page that never finishes loading fails here.
+  await expect(line.or(cartControl).first()).toBeVisible({ timeout: CART_SETTLE_TIMEOUT_MS });
+  if (await line.isVisible()) return line;
+
+  await cartControl.click();
   return line;
 }
 
