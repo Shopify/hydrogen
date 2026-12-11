@@ -11,6 +11,7 @@ catalogs:
       version: 5.9.3
 
 overrides:
+  '@remix-run/node-fetch-server': 1.1.0
   '@shopify/hydrogen': workspace:*
   parse5@>=7 <8: 8.1.1
   tinypool@>=2 <2.1.2: 2.1.2
@@ -3689,11 +3690,8 @@ packages:
   '@remix-run/headers@0.21.1':
     resolution: {integrity: sha512-DRhRveigepAQDUIi0MrOFhpcl3/KTv/fkpIhulv7Asv1pUwM8RpY2ENjdI8lfii6Z3MEsWtYhGt6If8bi6bYpQ==}
 
-  '@remix-run/node-fetch-server@0.13.1':
-    resolution: {integrity: sha512-dOL+A/C84EA47gO/ps52KGrVSiYy96512rwtbXmJfWKYFm1FbrbjA3jao1hcIfao+jwVNEaZ1kTMwFjiino+HQ==}
-
-  '@remix-run/node-fetch-server@0.14.2':
-    resolution: {integrity: sha512-1cpM/f5i1ka/9CUMBwZXZp7Bn92x8VQjzg+F4eEe88DlVdNHkAKrf/vvbZoYgdkfy2bWHtGC6LQGLmojEqOF4Q==}
+  '@remix-run/node-fetch-server@1.1.0':
+    resolution: {integrity: sha512-sNE3nIfTI3eUI30uxfNk6Ed9Tb+spmvBFO4vWCExVxgI62r+5uJR0dE1cx2AYu4rfsq5Smq7NtPRYu+XPB0aug==}
 
   '@remix-run/route-pattern@0.22.1':
     resolution: {integrity: sha512-czdGJWh09Lapvcqt7Vb09KlrU2PhRJ8xQaI+AItTuD9aDJ5MAgxnS38lnys6Ll+6RJEqPiaUqTwIQhVLwFvv+w==}
@@ -14143,7 +14141,7 @@ snapshots:
       '@babel/traverse': 7.29.18
       '@babel/types': 7.29.18
       '@react-router/node': 7.18.5(react-router@7.18.5(react-dom@19.2.5(react@19.2.5))(react@19.2.5))(typescript@5.9.3)
-      '@remix-run/node-fetch-server': 0.13.1
+      '@remix-run/node-fetch-server': 1.1.0
       arg: 5.0.2
       babel-dead-code-elimination: 1.0.12
       chokidar: 4.0.3
@@ -14190,7 +14188,7 @@ snapshots:
       '@babel/traverse': 7.29.14
       '@babel/types': 7.29.14
       '@react-router/node': 8.5.1(react-router@8.5.1(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(typescript@5.9.3)
-      '@remix-run/node-fetch-server': 0.14.2
+      '@remix-run/node-fetch-server': 1.1.0
       babel-dead-code-elimination: 1.0.12
       chokidar: 5.0.0
       dedent: 1.7.2
@@ -14238,7 +14236,7 @@ snapshots:
 
   '@react-router/node@8.5.1(react-router@8.5.1(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(typescript@5.9.3)':
     dependencies:
-      '@remix-run/node-fetch-server': 0.14.2
+      '@remix-run/node-fetch-server': 1.1.0
       react-router: 8.5.1(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
     optionalDependencies:
       typescript: 5.9.3
@@ -14249,9 +14247,7 @@ snapshots:
 
   '@remix-run/headers@0.21.1': {}
 
-  '@remix-run/node-fetch-server@0.13.1': {}
-
-  '@remix-run/node-fetch-server@0.14.2': {}
+  '@remix-run/node-fetch-server@1.1.0': {}
 
   '@remix-run/route-pattern@0.22.1': {}
 
