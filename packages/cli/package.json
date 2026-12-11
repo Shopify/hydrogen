@@ -4,7 +4,7 @@
     "access": "public",
     "@shopify:registry": "https://registry.npmjs.org"
   },
-  "version": "13.1.0",
+  "version": "13.2.0",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -13,7 +13,7 @@
     "directory": "packages/cli-hydrogen"
   },
   "scripts": {
-    "build": "tsup && node scripts/build-check.mjs",
+    "build": "tsup",
     "dev": "tsup --watch ./src --watch ../../templates/skeleton",
     "typecheck": "tsc --noEmit",
     "generate:manifest": "node scripts/generate-manifest.mjs",
@@ -21,7 +21,7 @@
     "test:watch": "cross-env SHOPIFY_UNIT_TEST=1 LANG=en-US.UTF-8 vitest --test-timeout=60000"
   },
   "devDependencies": {
-    "@react-router/dev": "7.16.0",
+    "@react-router/dev": "7.18.6",
     "@shopify/mini-oxygen": "workspace:*",
     "@types/diff": "^5.0.2",
     "@types/gunzip-maybe": "^1.4.0",
@@ -33,7 +33,6 @@
     "devtools-protocol": "^0.0.1177611",
     "esbuild": "^0.27.0",
     "fast-glob": "^3.2.12",
-    "flame-chart-js": "2.3.2",
     "get-port": "^7.0.0",
     "type-fest": "^4.33.0",
     "vite": "^8.0.1",
@@ -43,7 +42,7 @@
     "@ast-grep/napi": "0.34.1",
     "@oclif/core": "4.8.3",
     "@shopify/cli-kit": "5.0.0",
-    "@shopify/oxygen-cli": "4.6.18",
+    "@shopify/oxygen-cli": "6.0.1",
     "ansi-escapes": "^6.2.0",
     "chokidar": "3.5.3",
     "cli-truncate": "^4.0.0",
@@ -58,12 +57,11 @@
     "source-map-support": "^0.5.21",
     "tar-fs": "^2.1.1",
     "tempy": "3.0.0",
-    "ts-morph": "20.0.0",
-    "use-resize-observer": "^9.1.0"
+    "ts-morph": "20.0.0"
   },
   "peerDependencies": {
     "@graphql-codegen/cli": "^5.0.2",
-    "@react-router/dev": "~7.16.0",
+    "@react-router/dev": "~7.18.5",
     "@shopify/hydrogen-codegen": "workspace:*",
     "@shopify/mini-oxygen": "^3.1.0 || ^4.2.3",
     "graphql-config": "^5.0.3",

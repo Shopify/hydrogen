@@ -1216,6 +1216,36 @@ describe('customer', () => {
           ).toBe('/account');
         });
       });
+
+      it.each(['return_to', 'redirect'])(
+        'Saves the default path and warns for a %s param without a leading slash',
+        async (param) => {
+          const warnSpy = vi
+            .spyOn(console, 'warn')
+            .mockImplementation(() => {});
+          const customer = createCustomerAccountClient({
+            session,
+            customerAccountId: 'customerAccountId',
+            shopId: '1',
+            request: new Request(
+              `https://localhost/account/login?${new URLSearchParams({
+                [param]: 'account/orders',
+              })}`,
+            ),
+            waitUntil: vi.fn(),
+          });
+
+          await customer.login();
+
+          expect(session.set).toHaveBeenCalledWith(
+            CUSTOMER_ACCOUNT_SESSION_KEY,
+            expect.objectContaining({redirectPath: '/account'}),
+          );
+          expect(warnSpy).toHaveBeenCalledWith(
+            `Ignoring ${param} because it isn't a same-origin path. Tried to redirect from /account/login?${param}=account%2Forders to account/orders`,
+          );
+        },
+      );
     });
   });
 
@@ -1532,6 +1562,38 @@ describe('customer', () => {
             refreshToken: 'shcrt_refresh_token',
           }),
         );
+      });
+
+      it('Redirects to the default path when the saved redirectPath is not same-origin', async () => {
+        session.get = vi.fn(() => ({
+          ...mockCustomerAccountSession,
+          redirectPath: 'https://other.example/',
+        })) as HydrogenSession['get'];
+
+        const customer = createCustomerAccountClient({
+          session,
+          customerAccountId: 'customerAccountId',
+          shopId: '1',
+          request: new Request('https://localhost?state=state&code=code'),
+          waitUntil: vi.fn(),
+        });
+
+        fetch.mockResolvedValue(
+          createFetchResponse(
+            {
+              access_token: 'shcat_access_token',
+              expires_in: '',
+              id_token: `${btoa('{}')}.${btoa('{"nonce": "nonce"}')}.signature`,
+              refresh_token: 'shcrt_refresh_token',
+            },
+            {ok: true},
+          ),
+        );
+
+        const response = await customer.authorize();
+
+        expect(response.status).toBe(302);
+        expect(response.headers.get('location')).toBe('/account');
       });
 
       it('Warns with useCustomAuthDomain when calling authorize in development', async () => {

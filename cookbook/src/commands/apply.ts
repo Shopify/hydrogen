@@ -1,6 +1,5 @@
 import {CommandModule} from 'yargs';
 import {applyRecipe} from '../lib/apply';
-import {withResolvedCatalog} from '../lib/workspace';
 
 type ApplyArgs = {
   recipe: string;
@@ -26,11 +25,12 @@ export const apply: CommandModule<{}, ApplyArgs> = {
   handler,
 };
 
+// Recipe patches are made against the committed template, so they apply to the
+// `workspace:` and `catalog:` references as they are. Resolving them first
+// breaks every hunk that has one of those lines as context.
 function handler(args: ApplyArgs) {
-  withResolvedCatalog(() => {
-    applyRecipe({
-      recipeTitle: args.recipe,
-      templatePath: args.template,
-    });
+  applyRecipe({
+    recipeTitle: args.recipe,
+    templatePath: args.template,
   });
 }
