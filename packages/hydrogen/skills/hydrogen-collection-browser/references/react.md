@@ -68,8 +68,7 @@ export async function loader({ context, params, request }: Route.LoaderArgs) {
     variables: {
       handle: params.handle,
       first: 24,
-      filters:
-        browse.filters.length > 0 ? (browse.filters as StorefrontApiProductFilter[]) : undefined,
+      filters: browse.filters.length > 0 ? browse.filters : undefined,
       sortKey: browse.sortKey,
       reverse: browse.reverse || undefined,
     },

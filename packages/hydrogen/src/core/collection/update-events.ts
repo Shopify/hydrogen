@@ -1,7 +1,7 @@
 import type * as StandardEvents from "../../../vendor/standard-events";
 import { getLogger } from "../logging";
 import { withStandardEvents } from "../shopify-scripts/load-standard-events";
-import type { CollectionState } from "./state";
+import type { CollectionState, ProductFilter } from "./state";
 
 const log = getLogger("collection");
 
@@ -12,6 +12,7 @@ const TIMEOUT_MS = 30_000;
 export type BrowseState = Pick<CollectionState, "filters" | "sortKey" | "reverse">;
 
 type CollectionPayload = Omit<StandardEvents.CollectionUpdatePayload, "promise">;
+type StandardProductFilter = NonNullable<CollectionPayload["productFilters"]>[number];
 
 /** What makes one kind of update event, such as `shopify:collection:update`. */
 interface UpdateEventsSpec<Payload, Result> {
@@ -133,7 +134,67 @@ export function createCollectionUpdatePayload(
   { filters, sortKey }: BrowseState,
 ): CollectionPayload {
   const payload: CollectionPayload = { collection };
-  if (filters.length > 0) payload.productFilters = filters;
+  if (filters.length > 0) payload.productFilters = filters.map(toStandardProductFilter);
   if (sortKey !== undefined) payload.sortKey = sortKey;
   return payload;
+}
+
+/** Converts Storefront API filters to the older Standard Events payload shape. */
+function toStandardProductFilter(filter: ProductFilter): StandardProductFilter {
+  return {
+    ...optionalStandardField("available", filter.available),
+    ...optionalStandardField("category", filter.category),
+    ...optionalStandardField("price", toStandardPriceFilter(filter.price)),
+    ...optionalStandardField("productMetafield", toStandardMetafield(filter.productMetafield)),
+    ...optionalStandardField("productType", filter.productType),
+    ...optionalStandardField("productVendor", filter.productVendor),
+    ...optionalStandardField("tag", filter.tag),
+    ...optionalStandardField(
+      "taxonomyMetafield",
+      toStandardTaxonomyMetafield(filter.taxonomyMetafield),
+    ),
+    ...optionalStandardField("variantMetafield", toStandardMetafield(filter.variantMetafield)),
+    ...optionalStandardField("variantOption", filter.variantOption),
+  };
+}
+
+function optionalStandardField<K extends keyof StandardProductFilter>(
+  key: K,
+  value: StandardProductFilter[K] | null | undefined,
+): Partial<StandardProductFilter> {
+  return value == null ? {} : { [key]: value };
+}
+
+function toStandardPriceFilter(
+  price: ProductFilter["price"],
+): StandardProductFilter["price"] | undefined {
+  if (price == null || (price.min == null && price.max == null)) return undefined;
+
+  return {
+    ...(price.min == null ? {} : { min: price.min }),
+    ...(price.max == null ? {} : { max: price.max }),
+  };
+}
+
+function toStandardMetafield(
+  metafield: ProductFilter["productMetafield"] | ProductFilter["variantMetafield"],
+): StandardProductFilter["productMetafield"] | undefined {
+  if (metafield == null) return undefined;
+
+  return {
+    namespace: metafield.namespace,
+    key: metafield.key,
+    ...(metafield.value == null ? {} : { value: metafield.value }),
+  };
+}
+
+function toStandardTaxonomyMetafield(
+  metafield: ProductFilter["taxonomyMetafield"],
+): StandardProductFilter["taxonomyMetafield"] | undefined {
+  if (metafield == null) return undefined;
+
+  return {
+    key: `${metafield.namespace}.${metafield.key}`,
+    value: metafield.value,
+  };
 }
