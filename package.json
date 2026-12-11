@@ -58,6 +58,7 @@
   "pnpm": {
     "overrides": {
       "@shopify/hydrogen": "workspace:*",
+      "parse5@>=7 <8": "8.1.1",
       "tinypool@>=2 <2.1.2": "2.1.2",
       "@ai-sdk/provider-utils@3>undici": "6.29.1",
       "astro@6>esbuild": "^0.28.1",
