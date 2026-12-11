@@ -18,6 +18,11 @@ analytics, and a consent banner wired up.
   predictive search drawer)
 - `/cart` — cart with Shop Pay (also the no-JS fallback for the cart drawer)
 - `/account` — Customer Account sign-in, log out, and order history
+- `/robots.txt` — crawler rules, with a `Sitemap:` line pointing at `/sitemap.xml`
+- `/sitemap.xml` — sitemap index of the home page, `/collections`, and every product and
+  collection, read from the Storefront API. When you add a page type (such as `/pages/:handle`
+  or a blog), add it to `SITEMAP_TYPES` in `app/lib/sitemap.ts` and add its route file,
+  `app/routes/sitemap-<name>[.xml].ts`, so the sitemap stays complete
 
 ## What it demonstrates
 

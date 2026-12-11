@@ -4,10 +4,14 @@ import { fileURLToPath } from "node:url";
 
 import { loader } from "../app/routes/robots[.]txt.ts";
 
+const ORIGIN = "https://shop.example";
+
 async function readRobotsTxt() {
-  const response = loader();
+  const request = new Request(`${ORIGIN}/robots.txt`);
+  const response = loader({ request } as Parameters<typeof loader>[0]);
   const body = await response.text();
   const groups = new Map<string, string[]>();
+  const sitemaps: string[] = [];
   let current: string[] | undefined;
   for (const line of body.split("\n")) {
     if (line === "" || line.startsWith("#")) continue;
@@ -20,11 +24,13 @@ async function readRobotsTxt() {
       groups.set(value, current);
     } else if (field === "Disallow" && current) {
       current.push(value);
+    } else if (field === "Sitemap") {
+      sitemaps.push(value);
     } else {
       assert.fail(`unexpected robots.txt line: ${line}`);
     }
   }
-  return { response, groups };
+  return { response, groups, sitemaps };
 }
 
 test("registers the route at /robots.txt", async () => {
@@ -71,4 +77,10 @@ test("gives AdsBot its own group without blocking collection landing pages", asy
 
   assert.deepEqual(groups.get("adsbot-google"), ["/cart", "/account", "/checkout", "/search"]);
   assert.equal(groups.size, 2);
+});
+
+test("points crawlers at the sitemap index on the request's origin", async () => {
+  const { sitemaps } = await readRobotsTxt();
+
+  assert.deepEqual(sitemaps, [`${ORIGIN}/sitemap.xml`]);
 });
