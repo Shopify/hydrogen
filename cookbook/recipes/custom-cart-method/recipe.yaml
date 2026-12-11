@@ -65,13 +65,6 @@ steps:
     diffs:
       - file: app/routes/cart.tsx
         patchFile: cart.tsx.825f67.patch
-  - type: PATCH
-    step: "6"
-    name: package.json
-    description: null
-    diffs:
-      - file: package.json
-        patchFile: package.json.8e0ff5.patch
 nextSteps: null
 llms:
   userQueries: []

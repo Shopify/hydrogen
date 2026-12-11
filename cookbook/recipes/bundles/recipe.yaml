@@ -112,13 +112,6 @@ steps:
       - file: app/components/ProductImage.tsx
         patchFile: ProductImage.tsx.a62ff5.patch
   - type: PATCH
-    step: "10"
-    name: package.json
-    description: null
-    diffs:
-      - file: package.json
-        patchFile: package.json.8e0ff5.patch
-  - type: PATCH
     step: "11"
     name: Show bundle badges on product cards
     description: |

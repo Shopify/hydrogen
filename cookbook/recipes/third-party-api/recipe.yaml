@@ -86,13 +86,6 @@ steps:
     diffs:
       - file: app/routes/_index.tsx
         patchFile: _index.tsx.8ba83c.patch
-  - type: PATCH
-    step: "4"
-    name: package.json
-    description: null
-    diffs:
-      - file: package.json
-        patchFile: package.json.8e0ff5.patch
 nextSteps: |
   After applying this recipe, you can:
 

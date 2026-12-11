@@ -71,14 +71,14 @@ Update the README file with custom cart method documentation and an implementati
 -# Hydrogen template: Skeleton
 +# Hydrogen template: Custom Cart Method
  
--Hydrogen is Shopify’s stack for headless commerce. Hydrogen is designed to dovetail with [Remix](https://remix.run/), Shopify’s full stack web framework. This template contains a **minimal setup** of components, queries and tooling to get started with Hydrogen.
-+This Hydrogen template demonstrates how to implement custom cart methods for inline product option editing. Hydrogen is Shopify's stack for headless commerce, designed to work with [Remix](https://remix.run/), Shopify's full stack web framework.
+-Hydrogen is Shopify’s stack for headless commerce. Hydrogen is designed to dovetail with [React Router](https://reactrouter.com/), the modern multi-strategy router for React. This template contains a **minimal setup** of components, queries and tooling to get started with Hydrogen.
++This Hydrogen template demonstrates how to implement custom cart methods for inline product option editing. Hydrogen is Shopify's stack for headless commerce, designed to work with [React Router](https://reactrouter.com/), the modern multi-strategy router for React.
 +
 +This template shows how to enable users to change product variants (size, color, etc.) directly within the cart without removing and re-adding items, providing a smoother shopping experience.
  
  [Check out Hydrogen docs](https://shopify.dev/custom-storefronts/hydrogen)
- [Get familiar with Remix](https://remix.run/docs/en/v1)
-@@ -16,7 +18,29 @@ Hydrogen is Shopify’s stack for headless commerce. Hydrogen is designed to dov
+ [Get familiar with React Router](https://reactrouter.com/start/framework/routing)
+@@ -16,7 +18,29 @@
  - Prettier
  - GraphQL generator
  - TypeScript and JavaScript flavors
@@ -109,7 +109,7 @@ Update the README file with custom cart method documentation and an implementati
  
  ## Getting started
  
-@@ -28,6 +52,25 @@ Hydrogen is Shopify’s stack for headless commerce. Hydrogen is designed to dov
+@@ -28,6 +52,25 @@
  npm create @shopify/hydrogen@latest
  ```
  
@@ -135,7 +135,7 @@ Update the README file with custom cart method documentation and an implementati
  ## Building for production
  
  ```bash
-@@ -40,6 +83,21 @@ npm run build
+@@ -40,6 +83,21 @@
  npm run dev
  ```
  
@@ -156,9 +156,7 @@ Update the README file with custom cart method documentation and an implementati
 +
  ## Setup for using Customer Account API (`/account` section)
  
--Follow step 1 and 2 of <https://shopify.dev/docs/custom-storefronts/building-with-the-customer-account-api/hydrogen#step-1-set-up-a-public-domain-for-local-development>
-+Follow step 1 and 2 of <https://shopify.dev/docs/custom-storefronts/building-with-the-customer-account-api/hydrogen#step-1-set-up-a-public-domain-for-local-development>
-\ No newline at end of file
+ Follow step 1 and 2 of <https://shopify.dev/docs/custom-storefronts/building-with-the-customer-account-api/hydrogen#step-1-set-up-a-public-domain-for-local-development>
 ~~~
 
 ### Step 2: Let customers change variants directly in the cart
@@ -325,7 +323,7 @@ Extend HydrogenCart context with updateLineByOptions method for variant switchin
 #### File: /app/lib/context.ts
 
 ~~~diff
-@@ -1,6 +1,15 @@
+@@ -1,7 +1,16 @@
 -import {createHydrogenContext} from '@shopify/hydrogen';
 +import {
 +  createHydrogenContext,
@@ -336,6 +334,7 @@ Extend HydrogenCart context with updateLineByOptions method for variant switchin
  import {AppSession} from '~/lib/session';
 -import {CART_QUERY_FRAGMENT} from '~/lib/fragments';
 +import {CART_QUERY_FRAGMENT, PRODUCT_VARIANT_QUERY} from '~/lib/fragments';
+ import type {CartApiQueryFragment} from 'storefrontapi.generated';
 +import type {
 +  SelectedOptionInput,
 +  CartLineUpdateInput,
@@ -343,11 +342,11 @@ Extend HydrogenCart context with updateLineByOptions method for variant switchin
  
  // Define the additional context object
  const additionalContext = {
-@@ -16,6 +25,15 @@ type AdditionalContextType = typeof additionalContext;
- 
- declare global {
-   interface HydrogenAdditionalContext extends AdditionalContextType {}
-+  
+@@ -21,6 +30,15 @@
+   // Augment HydrogenCustomCartFragment with the codegen'd cart fragment type so
+   // that context.cart.get() and all cart mutations return the extended cart type.
+   interface HydrogenCustomCartFragment extends CartApiQueryFragment {}
++
 +  // @description Augment the cart with custom methods for variant selection
 +  interface HydrogenCustomCartMethods {
 +    updateLineByOptions: (
@@ -359,7 +358,7 @@ Extend HydrogenCart context with updateLineByOptions method for variant switchin
  }
  
  /**
-@@ -40,7 +58,8 @@ export async function createHydrogenRouterContext(
+@@ -45,7 +63,8 @@
      AppSession.init(request, [env.SESSION_SECRET]),
    ]);
  
@@ -369,7 +368,7 @@ Extend HydrogenCart context with updateLineByOptions method for variant switchin
      {
        env,
        request,
-@@ -51,6 +70,33 @@ export async function createHydrogenRouterContext(
+@@ -56,6 +75,33 @@
        i18n: {language: 'EN', country: 'US'},
        cart: {
          queryFragment: CART_QUERY_FRAGMENT,
@@ -513,51 +512,6 @@ Implement the CustomUpdateLineByOptions action handler for processing variant ch
      case CartForm.ACTIONS.LinesAdd:
        result = await cart.addLines(inputs.lines);
        break;
-~~~
-
-### Step 6: package.json
-
-
-
-#### File: /package.json
-
-~~~diff
-@@ -14,12 +14,12 @@
-   },
-   "prettier": "@shopify/prettier-config",
-   "dependencies": {
--    "@shopify/hydrogen": "workspace:*",
-+    "@shopify/hydrogen": "2026.4.0",
-     "graphql": "^16.10.0",
-     "graphql-tag": "^2.12.6",
-     "isbot": "^5.1.22",
--    "react": "catalog:",
--    "react-dom": "catalog:",
-+    "react": "^18.3.1",
-+    "react-dom": "^18.3.1",
-     "react-router": "7.14.0",
-     "react-router-dom": "7.14.0"
-   },
-@@ -31,14 +31,14 @@
-     "@react-router/dev": "7.14.0",
-     "@react-router/fs-routes": "7.14.0",
-     "@shopify/cli": "3.93.2",
--    "@shopify/hydrogen-codegen": "workspace:*",
--    "@shopify/mini-oxygen": "workspace:*",
-+    "@shopify/hydrogen-codegen": "0.3.3",
-+    "@shopify/mini-oxygen": "4.0.2",
-     "@shopify/oxygen-workers-types": "^4.1.6",
--    "@shopify/prettier-config": "catalog:",
-+    "@shopify/prettier-config": "^1.1.2",
-     "@total-typescript/ts-reset": "^0.6.1",
-     "@types/eslint": "^9.6.1",
--    "@types/react": "catalog:",
--    "@types/react-dom": "catalog:",
-+    "@types/react": "^18.3.28",
-+    "@types/react-dom": "^18.3.7",
-     "@typescript-eslint/eslint-plugin": "^8.21.0",
-     "@typescript-eslint/parser": "^8.21.0",
-     "eslint": "^9.18.0",
 ~~~
 
 </recipe_implementation>
