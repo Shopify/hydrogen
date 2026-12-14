@@ -33,8 +33,9 @@ export default defineConfig({
     channel: process.env.PLAYWRIGHT_BROWSER_CHANNEL || "chrome",
     // Capture screenshot on failure
     screenshot: "only-on-failure",
-    // Record trace on first retry (helps debug flaky tests)
-    trace: "on-first-retry",
+    // Record trace on first retry locally; disabled in CI so request headers
+    // set via extraHTTPHeaders are not written into CI report artifacts.
+    trace: isCI ? "off" : "on-first-retry",
     // Loadtest header so Shopify's bot-priority system recognises our
     // traffic as internal Playwright e2e tests.
     // WARNING: Any spec that calls test.use({ extraHTTPHeaders }) REPLACES
