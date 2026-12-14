@@ -70,7 +70,11 @@ type ProxyDescriptor = {
   mapError?: MapProxyError;
 };
 
-type ProxyRequestInit = { upstreamUrl: URL; init: RequestInit & { duplex?: "half" } };
+type ProxyRequestInit = {
+  upstreamUrl: URL;
+  init: RequestInit & { duplex?: "half" };
+  sent: number;
+};
 
 export function createProxyInterceptor(descriptor: ProxyDescriptor): HydrogenRouteInterceptor {
   const log = getLogger(descriptor.scope);
@@ -110,30 +114,47 @@ export function createProxyInterceptor(descriptor: ProxyDescriptor): HydrogenRou
       );
     }
 
-    let requestInit: ProxyRequestInit;
-    try {
-      requestInit = createProxyRequestInit(descriptor, options, url);
-    } catch (error) {
-      log.error("request failed", { error });
-      return Promise.resolve(
-        createProxyErrorResponse(error, "setup", descriptor.mapError, formatError, request.method),
-      );
-    }
+    // The assignment settles within its own 1 s cap and never rejects, so the wait is bounded.
+    // The proxied request then carries the session the assignment returned.
+    const inFlight =
+      descriptor.requestHeaders.applyStorefrontHeaders === false
+        ? undefined
+        : options.requestContext.rolloutsAssignmentInFlight();
+    if (inFlight) return inFlight.then(forward);
+    return forward();
 
-    return fetch(requestInit.upstreamUrl, requestInit.init)
-      .then((upstreamResponse) =>
-        buildProxyResponse(upstreamResponse, descriptor, options, url, log),
-      )
-      .catch((error) => {
+    function forward(): Promise<Response> {
+      let requestInit: ProxyRequestInit;
+      try {
+        requestInit = createProxyRequestInit(descriptor, options, url);
+      } catch (error) {
         log.error("request failed", { error });
-        return createProxyErrorResponse(
-          error,
-          "fetch",
-          descriptor.mapError,
-          formatError,
-          request.method,
+        return Promise.resolve(
+          createProxyErrorResponse(
+            error,
+            "setup",
+            descriptor.mapError,
+            formatError,
+            request.method,
+          ),
         );
-      });
+      }
+
+      return fetch(requestInit.upstreamUrl, requestInit.init)
+        .then((upstreamResponse) =>
+          buildProxyResponse(upstreamResponse, descriptor, options, url, log, requestInit.sent),
+        )
+        .catch((error) => {
+          log.error("request failed", { error });
+          return createProxyErrorResponse(
+            error,
+            "fetch",
+            descriptor.mapError,
+            formatError,
+            request.method,
+          );
+        });
+    }
   };
 }
 
@@ -146,17 +167,18 @@ function createProxyRequestInit(
   const upstreamPathname = descriptor.rewritePathname?.(url.pathname) ?? url.pathname;
   const search = descriptor.forwardSearch === false ? "" : url.search;
   const upstreamUrl = new URL(upstreamPathname + search, storefrontClient.storeUrl);
+  const { headers, sent } = createProxyRequestHeaders(descriptor, { ...options, url });
   const init: RequestInit & { duplex?: "half" } = {
     method: request.method,
     body: request.body,
-    headers: createProxyRequestHeaders(descriptor, { ...options, url }),
+    headers,
     signal: AbortSignal.timeout(descriptor.timeoutMs ?? PROXY_TIMEOUT_MS),
     redirect: descriptor.redirect ?? "manual",
   };
 
   // Node's fetch requires this when forwarding a streaming request body.
   if (request.body) init.duplex = "half";
-  return { upstreamUrl, init };
+  return { upstreamUrl, init, sent };
 }
 
 function buildProxyResponse(
@@ -165,6 +187,7 @@ function buildProxyResponse(
   options: HydrogenRouteInterceptorOptions,
   url: URL,
   log: ScopedLogger,
+  sent: number,
 ): Response {
   const upstream: ProxyUpstreamInfo = {
     ok: upstreamResponse.ok,
@@ -187,7 +210,7 @@ function buildProxyResponse(
     descriptor.responseHeaders?.allow,
   );
   descriptor.responseHeaders?.prepare?.(headers, { ...options, url, response: upstream });
-  options.requestContext.consumeStorefrontResponseHeaders(headers);
+  options.requestContext.consumeStorefrontResponseHeaders(headers, sent);
 
   return new Response(upstreamResponse.body, {
     status: upstreamResponse.status,
@@ -227,21 +250,22 @@ function createProxyRejectionResponse(rejection: ProxyResponseRejection, method:
 function createProxyRequestHeaders(
   descriptor: ProxyDescriptor,
   options: ProxyHeaderContext,
-): Headers {
+): { headers: Headers; sent: number } {
   const { request, requestContext } = options;
   const { allow, deny, prepare } = descriptor.requestHeaders;
   const headers = allow
     ? new Headers(extractHeaders((key) => request.headers.get(key), allow))
     : new Headers(request.headers);
 
-  if (descriptor.requestHeaders.applyStorefrontHeaders !== false) {
-    requestContext.applyStorefrontRequestHeaders(headers);
-  }
+  const sent =
+    descriptor.requestHeaders.applyStorefrontHeaders === false
+      ? 0
+      : requestContext.applyStorefrontRequestHeaders(headers);
 
   for (const header of deny ?? []) headers.delete(header);
   prepare?.(headers, options);
 
-  return headers;
+  return { headers, sent };
 }
 
 function buildProxyResponseHeaders(upstreamHeaders: Headers, allow?: readonly string[]): Headers {
@@ -256,10 +280,18 @@ function buildProxyResponseHeaders(upstreamHeaders: Headers, allow?: readonly st
   return createProxyResponseHeaders(upstreamHeaders);
 }
 
-export function createProxyResponseHeaders(upstreamHeaders: Headers): Headers {
+function createProxyResponseHeaders(upstreamHeaders: Headers): Headers {
   const headers = new Headers(upstreamHeaders);
   headers.delete("content-encoding");
   headers.delete("content-length");
   headers.delete("server-timing");
+  return headers;
+}
+
+export function createStorefrontRouteResponseHeaders(resultHeaders: Headers): Headers {
+  const headers = createProxyResponseHeaders(resultHeaders);
+  // The client already saved these cookies in the request context, and applyResponseHeaders()
+  // decides whether the response may carry them.
+  headers.delete("set-cookie");
   return headers;
 }

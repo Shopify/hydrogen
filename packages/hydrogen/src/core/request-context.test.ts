@@ -430,7 +430,10 @@ describe("createShopifyRequestContext", () => {
     const subrequestHeaders = new Headers();
     subrequestHeaders.append("set-cookie", "_shopify_y=collected-y; Path=/; Secure");
     subrequestHeaders.append("set-cookie", "_shopify_s=collected-s; Path=/; Secure");
-    context.captureSubrequestHeaders(subrequestHeaders);
+    context.captureSubrequestHeaders(
+      subrequestHeaders,
+      context.applyStorefrontRequestHeaders(new Headers()),
+    );
     const headers = new Headers({
       "cache-control": "public, max-age=60",
       "content-type": "application/json",
@@ -453,7 +456,10 @@ describe("createShopifyRequestContext", () => {
     );
     const subrequestHeaders = new Headers();
     subrequestHeaders.append("set-cookie", "_shopify_essential=updated; Path=/; Secure; HttpOnly");
-    context.captureSubrequestHeaders(subrequestHeaders);
+    context.captureSubrequestHeaders(
+      subrequestHeaders,
+      context.applyStorefrontRequestHeaders(new Headers()),
+    );
     const headers = new Headers({
       "cache-control": "public, max-age=60",
       "content-type": "application/json",
@@ -473,7 +479,10 @@ describe("createShopifyRequestContext", () => {
     subrequestHeaders.append("set-cookie", "_shopify_essential=cold; Path=/; Secure; HttpOnly");
     subrequestHeaders.append("set-cookie", "_shopify_analytics=cold; Path=/; Secure; HttpOnly");
     subrequestHeaders.append("set-cookie", "unknown_cookie=not-returned; Path=/; Secure; HttpOnly");
-    context.captureSubrequestHeaders(subrequestHeaders);
+    context.captureSubrequestHeaders(
+      subrequestHeaders,
+      context.applyStorefrontRequestHeaders(new Headers()),
+    );
     const headers = new Headers({ "content-type": "application/json" });
 
     context.applyResponseHeaders(headers);
@@ -490,7 +499,10 @@ describe("createShopifyRequestContext", () => {
     );
     const subrequestHeaders = new Headers();
     subrequestHeaders.append("set-cookie", "_shopify_essential=updated; Path=/; Secure; HttpOnly");
-    context.consumeStorefrontResponseHeaders(subrequestHeaders);
+    context.consumeStorefrontResponseHeaders(
+      subrequestHeaders,
+      context.applyStorefrontRequestHeaders(new Headers()),
+    );
     const headers = new Headers({
       "cache-control": "public, max-age=60",
       "content-type": "application/json",
@@ -515,7 +527,10 @@ describe("createShopifyRequestContext", () => {
     const subrequestHeaders = new Headers();
     subrequestHeaders.append("set-cookie", "unknown_cookie=returned; Path=/; Secure; HttpOnly");
     subrequestHeaders.append("set-cookie", "unknown_cookie=returned; Path=/; Secure; HttpOnly");
-    context.captureSubrequestHeaders(subrequestHeaders);
+    context.captureSubrequestHeaders(
+      subrequestHeaders,
+      context.applyStorefrontRequestHeaders(new Headers()),
+    );
     const headers = new Headers({
       "cache-control": "public, max-age=60",
       "content-type": "application/json",
@@ -536,7 +551,10 @@ describe("createShopifyRequestContext", () => {
     );
     const subrequestHeaders = new Headers();
     subrequestHeaders.append("set-cookie", "unknown_cookie=returned; Path=/; Secure; HttpOnly");
-    context.captureSubrequestHeaders(subrequestHeaders);
+    context.captureSubrequestHeaders(
+      subrequestHeaders,
+      context.applyStorefrontRequestHeaders(new Headers()),
+    );
     const headers = new Headers({
       "cache-control": "public, max-age=60",
       "content-type": "application/json",
@@ -559,7 +577,10 @@ describe("createShopifyRequestContext", () => {
     const upstreamHeaders = new Headers({
       "server-timing": '_y;desc="unique", _s;desc="visit"',
     });
-    context.consumeStorefrontResponseHeaders(upstreamHeaders);
+    context.consumeStorefrontResponseHeaders(
+      upstreamHeaders,
+      context.applyStorefrontRequestHeaders(new Headers()),
+    );
     const headers = new Headers({
       "content-type": "application/json",
       "cache-control": "public, max-age=60",
@@ -645,7 +666,10 @@ describe("createShopifyRequestContext", () => {
     );
     const subrequestHeaders = new Headers();
     subrequestHeaders.append("set-cookie", "_shopify_essential=updated; Path=/; Secure; HttpOnly");
-    context.captureSubrequestHeaders(subrequestHeaders);
+    context.captureSubrequestHeaders(
+      subrequestHeaders,
+      context.applyStorefrontRequestHeaders(new Headers()),
+    );
     const headers = new Headers({ "content-type": "text/html" });
 
     context.applyResponseHeaders(headers);
@@ -653,28 +677,74 @@ describe("createShopifyRequestContext", () => {
     expect(headers.getSetCookie()).toEqual([]);
   });
 
-  it("keeps the first cookie-bearing SFAPI response, ignoring earlier timing-only responses", () => {
+  // Review ask: every Shopify cookie comes from the call sent last, whichever reply arrives first,
+  // so one call's `_shopify_essential` is never paired with another call's analytics cookie.
+  it.each([
+    ["the call sent last replies last", ["first", "second"]],
+    ["the call sent last replies first", ["second", "first"]],
+  ] as const)("keeps the Shopify cookies of the request sent last when %s", (_name, replyOrder) => {
     const context = createTestRequestContext(
       new Request("https://example.com", {
         method: "POST",
         headers: { cookie: "_shopify_essential=established" },
       }),
     );
+    const timing = context.applyStorefrontRequestHeaders(new Headers());
+    const sent = {
+      first: context.applyStorefrontRequestHeaders(new Headers()),
+      second: context.applyStorefrontRequestHeaders(new Headers()),
+    };
     context.captureSubrequestHeaders(
       new Headers({ "server-timing": '_y;desc="first-y", _s;desc="first-s"' }),
+      timing,
     );
-    context.captureSubrequestHeaders(
-      new Headers({ "set-cookie": "_shopify_essential=first; Path=/" }),
-    );
-    context.captureSubrequestHeaders(
-      new Headers({ "set-cookie": "_shopify_essential=second; Path=/" }),
-    );
+    for (const call of replyOrder) {
+      const replyHeaders = new Headers();
+      replyHeaders.append("set-cookie", `_shopify_essential=${call}; Path=/`);
+      replyHeaders.append("set-cookie", `_shopify_analytics=${call}; Path=/`);
+      context.captureSubrequestHeaders(replyHeaders, sent[call]);
+    }
     const headers = new Headers();
 
     context.applyResponseHeaders(headers);
 
-    expect(headers.getSetCookie()).toEqual(["_shopify_essential=first; Path=/"]);
+    expect(headers.getSetCookie()).toEqual([
+      "_shopify_analytics=second; Path=/",
+      "_shopify_essential=second; Path=/",
+    ]);
   });
+
+  // Review ask: a call sent later that sets only `_shopify_essential` doesn't keep an earlier
+  // call's analytics cookie beside its session.
+  it.each([
+    ["the call sent last replies last", ["first", "second"]],
+    ["the call sent last replies first", ["second", "first"]],
+  ] as const)(
+    "drops an earlier call's analytics cookie when the call sent last sets only _shopify_essential and %s",
+    (_name, replyOrder) => {
+      const context = createTestRequestContext(
+        new Request("https://example.com", {
+          method: "POST",
+          headers: { cookie: "_shopify_essential=established" },
+        }),
+      );
+      const sent = {
+        first: context.applyStorefrontRequestHeaders(new Headers()),
+        second: context.applyStorefrontRequestHeaders(new Headers()),
+      };
+      for (const call of replyOrder) {
+        const replyHeaders = new Headers();
+        replyHeaders.append("set-cookie", `_shopify_essential=${call}; Path=/`);
+        if (call === "first") replyHeaders.append("set-cookie", "_shopify_analytics=first; Path=/");
+        context.captureSubrequestHeaders(replyHeaders, sent[call]);
+      }
+      const headers = new Headers();
+
+      context.applyResponseHeaders(headers);
+
+      expect(headers.getSetCookie()).toEqual(["_shopify_essential=second; Path=/"]);
+    },
+  );
 
   it("forces no-store cache headers for personalized responses", () => {
     const context = createTestRequestContext(new Request("https://example.com/account"));
@@ -723,7 +793,10 @@ describe("createShopifyRequestContext", () => {
     );
     const subrequestHeaders = new Headers();
     subrequestHeaders.append("set-cookie", "session=1; Path=/; Secure");
-    context.captureSubrequestHeaders(subrequestHeaders);
+    context.captureSubrequestHeaders(
+      subrequestHeaders,
+      context.applyStorefrontRequestHeaders(new Headers()),
+    );
     context.markResponseAsPersonalized("customer-account-test");
     const headers = new Headers({
       "cache-control": "public, s-maxage=600",
