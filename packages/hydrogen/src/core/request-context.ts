@@ -22,6 +22,15 @@ import type {
 } from "./i18n/types";
 import { getLogger } from "./logging";
 import { getSafeRetryAfterValue, RATE_LIMITED_STATUS } from "./request-routing/rate-limit";
+import {
+  type AssignmentReply,
+  essentialSetCookie,
+  init as initRolloutsSession,
+  isEssentialSetCookie,
+  SHOPIFY_ESSENTIAL_COOKIE,
+  step as stepRolloutsSession,
+  type Event as RolloutsSessionEvent,
+} from "./rollouts/session";
 import { normalizePathPrefix } from "./standard-routes/path";
 
 export type { ShopifyCountryCode, ShopifyLanguageCode } from "./i18n/types";
@@ -63,8 +72,6 @@ type RequestLocale<TI18n extends ShopifyI18n | I18nConfig> = TI18n extends Shopi
   : TI18n extends I18nConfig
     ? NormalizedI18nConfig<TI18n>
     : never;
-
-const SHOPIFY_ESSENTIAL_COOKIE = "_shopify_essential";
 
 /** The incoming request's headers, plus its method, abort signal, and URL when the framework provides them. */
 type StorefrontRequest = Pick<Request, "headers"> &
@@ -149,23 +156,50 @@ type ShopifyRequestContextBase = {
    */
   storefrontOrigin?: string;
   /**
-   * Adds the Hydrogen SDK headers and the customer's cookie, privacy, and origin headers to a
-   * Storefront API request. The Storefront API client and the API proxies call the method for you.
+   * Adds the Hydrogen SDK headers and the customer's current Shopify session, cookie, privacy, and
+   * origin headers to a Storefront API request, and returns the request's place in the order the
+   * context sent its requests. Pass `isRolloutsAssignment` for the Rollouts assignment request, so
+   * the context remembers the session that request was sent with. The Storefront API client and the
+   * API proxies call the method for you.
    * @internal
    */
-  applyStorefrontRequestHeaders(headers: Headers): void;
+  applyStorefrontRequestHeaders(headers: Headers, isRolloutsAssignment?: boolean): number;
   /**
-   * Saves the cookies from the first Storefront API response that sets cookies. The Storefront API
-   * client calls the method for you, and `applyResponseHeaders()` can add the cookies to your response.
+   * Saves the cookies from a Storefront API response. Pass the number that
+   * `applyStorefrontRequestHeaders()` returned for its request. The context keeps the
+   * `_shopify_essential` cookie of the request sent last and sends it on later Storefront API
+   * requests. It keeps the other cookies of the request sent last that sets any. The Storefront API
+   * client calls the method for you, and `applyResponseHeaders()` can add the cookies to your
+   * response.
    * @internal
    */
-  captureSubrequestHeaders(headers: Headers): void;
+  captureSubrequestHeaders(headers: Headers, sent: number): void;
   /**
-   * Saves the cookies from a proxied Storefront API response and removes the `set-cookie` header
-   * from that response. The API proxies in `handleShopifyRoutes` call the method for you.
+   * Saves the cookies from a proxied Storefront API response like `captureSubrequestHeaders()`, and
+   * removes the `set-cookie` header from that response. The API proxies in `handleShopifyRoutes`
+   * call the method for you.
    * @internal
    */
-  consumeStorefrontResponseHeaders(headers: Headers): void;
+  consumeStorefrontResponseHeaders(headers: Headers, sent: number): void;
+  /**
+   * Whether the request can take a Rollouts assignment. A `write` request can, including a form
+   * posted to a page. A `read` request (`GET` or `HEAD`, including a page load) can't return the
+   * session an assignment makes, and an `unknown` request has no method.
+   * @internal
+   */
+  readonly rolloutsRequest: "write" | "read" | "unknown";
+  /**
+   * Runs the request's one Rollouts assignment with `assign`, and shares it with every later
+   * caller. An opted-in private Storefront API client calls the method on a `write` request before
+   * sending a cart create or add mutation.
+   * @internal
+   */
+  prepareRollouts(assign: () => Promise<AssignmentReply>): Promise<void>;
+  /**
+   * The Rollouts assignment in flight, which Storefront API requests wait for before they are sent.
+   * @internal
+   */
+  rolloutsAssignmentInFlight(): Promise<void> | undefined;
   /**
    * Tracks Storefront API `429` responses and the latest valid retry deadline, independent of
    * completion order. Delay-seconds start at capture time; HTTP dates specify absolute deadlines.
@@ -311,37 +345,96 @@ export function createShopifyRequestContext<const TI18n extends ShopifyI18n>(
   } as Context<ShopifyI18n | I18nConfig>;
   const advertisesUcpProfile = isUcpProfileHost(url);
 
-  let capturedCookies: string[] | undefined;
+  const cookieReplies: { sent: number; essential: string | undefined; others: string[] }[] = [];
+  const rolloutsRequest =
+    requestMethod === undefined
+      ? "unknown"
+      : requestMethod === "GET" || requestMethod === "HEAD" || context.documentRequest === true
+        ? "read"
+        : "write";
+
+  let rolloutsSession = initRolloutsSession({
+    readRequest: rolloutsRequest !== "write",
+    essential: inboundCookies.get(SHOPIFY_ESSENTIAL_COOKIE),
+  });
+  let rolloutsAssignment: Promise<void> | undefined;
   let personalizedResponseReason: string | undefined;
   let sessionEstablishingReason: string | undefined;
   let storefrontRateLimited = false;
   let storefrontRetryDeadline: bigint | undefined;
   let warnedMissingStatus = false;
 
-  const captureSubrequestHeaders = (headers: Headers): void => {
-    // Capture the first fresh response cookies to increase the
-    // chance of returning them from the main server response. The main response
-    // needs headers set at send time, while the body can stream later, so this
-    // may not be used if subrequests finish after the main response is sent.
+  const dispatch = (event: RolloutsSessionEvent): boolean => {
+    const [next, effects] = stepRolloutsSession(rolloutsSession, event);
+    rolloutsSession = next;
+    return effects.length > 0;
+  };
+
+  const currentCookie = (): string | undefined => {
+    const { session } = rolloutsSession;
+    return session.from === "request"
+      ? context.cookie
+      : withEssential(context.cookie, session.essential);
+  };
+
+  const captureSubrequestHeaders = (headers: Headers, sent: number): void => {
+    // The main response's headers are set when it is sent, while its body can stream later, so a
+    // reply that arrives after that is not returned.
     const cookies = headers.getSetCookie();
-    if (cookies.length > 0) capturedCookies ??= cookies;
+    const essential = essentialSetCookie(cookies);
+    dispatch({ type: "CallReplied", seq: sent, setCookie: essential });
+    const others = cookies.filter((cookie) => !isEssentialSetCookie(cookie));
+    if (cookies.length > 0) cookieReplies.push({ sent, essential, others });
+  };
+
+  // A call's analytics and marketing cookies are returned only with the `_shopify_essential` that
+  // the same call set, so one call's session is never paired with another call's cookies: a session
+  // that the assignment set returns none. While the buyer keeps their own session, the cookies come
+  // from the call sent last that set no `_shopify_essential`, whichever reply arrives first.
+  const companionCookies = (): string[] => {
+    const { session } = rolloutsSession;
+    const setCookie = session.from === "request" ? undefined : session.setCookie;
+    let match: (typeof cookieReplies)[number] | undefined;
+    for (const reply of cookieReplies) {
+      if (reply.essential === setCookie && (match === undefined || reply.sent > match.sent)) {
+        match = reply;
+      }
+    }
+    return match?.others ?? [];
   };
 
   return {
     ...context,
     getForwardedRequestHeaders() {
       const headers = new Headers(request.headers);
-      applyStorefrontRequestHeaders(context, headers);
+      applyStorefrontRequestHeaders(context, headers, currentCookie());
       if (context.url) headers.set(STOREFRONT_URL_HEADER, context.url);
       return headers;
     },
-    applyStorefrontRequestHeaders(headers) {
-      applyStorefrontRequestHeaders(context, headers);
+    rolloutsRequest,
+    applyStorefrontRequestHeaders(headers, isRolloutsAssignment) {
+      applyStorefrontRequestHeaders(context, headers, currentCookie());
+      const sent = rolloutsSession.nextSeq;
+      dispatch({ type: "CallSent", assignment: isRolloutsAssignment === true });
+      return sent;
     },
     captureSubrequestHeaders,
-    consumeStorefrontResponseHeaders(headers) {
-      captureSubrequestHeaders(headers);
+    consumeStorefrontResponseHeaders(headers, sent) {
+      captureSubrequestHeaders(headers, sent);
       headers.delete("set-cookie");
+    },
+    prepareRollouts(assign) {
+      if (dispatch({ type: "PrepareRequested" })) {
+        rolloutsAssignment = assign()
+          .catch((): AssignmentReply => ({ type: "Failed" }))
+          .then((reply) => {
+            dispatch({ type: "AssignmentReplied", reply });
+          });
+      }
+      return rolloutsAssignment ?? Promise.resolve();
+    },
+    rolloutsAssignmentInFlight() {
+      return rolloutsSession.assignment === "Assigning" ? rolloutsAssignment : undefined;
     },
     captureStorefrontRateLimit(retryAfter) {
       storefrontRateLimited = true;
@@ -397,31 +490,42 @@ export function createShopifyRequestContext<const TI18n extends ShopifyI18n>(
         context.documentRequest || (headers.get("content-type")?.startsWith("text/html") ?? false);
 
       // Keep GET and HEAD responses cacheable, and fail closed when the request method is unknown.
-      // Cold sessions may only be established by the explicitly marked consent request.
-      const mayReturnShopifyState =
-        requestMethod !== undefined &&
-        requestMethod !== "GET" &&
-        requestMethod !== "HEAD" &&
-        !isDocumentResponse &&
+      // Cold sessions may only be established by the marked consent request or a session-establishing response.
+      const establishesSession =
+        sessionEstablishingReason !== undefined || rolloutsSession.establishing;
+      const isWriteResponse = rolloutsRequest === "write" && !isDocumentResponse;
+
+      // A successful assignment opens the gate for `_shopify_essential` only, so a cold add can't
+      // also return analytics or marketing cookies that no other signal allows.
+      if (
+        isWriteResponse &&
         (hasEssentialCookie ||
           isConsentManagementRequest ||
-          sessionEstablishingReason !== undefined);
-
-      // Replay cookies captured from fresh SFAPI and proxy responses when allowed.
-      if (capturedCookies && mayReturnShopifyState) {
-        const existingSetCookies = new Set(headers.getSetCookie());
-        for (const value of capturedCookies) {
-          if (existingSetCookies.has(value)) continue;
-          headers.append("set-cookie", value);
-          existingSetCookies.add(value);
-        }
+          sessionEstablishingReason !== undefined)
+      ) {
+        appendMissingSetCookies(headers, companionCookies());
+      }
+      const { session } = rolloutsSession;
+      if (
+        isWriteResponse &&
+        session.from !== "request" &&
+        (hasEssentialCookie || isConsentManagementRequest || establishesSession)
+      ) {
+        // The context's session replaces an older `_shopify_essential`, such as one forwarded from
+        // an earlier call's response, so the response sets the cookie at most once. A session
+        // without a `setCookie` is the buyer's own, which the browser already holds, so the older
+        // value is removed and nothing replaces it.
+        const others = headers.getSetCookie().filter((cookie) => !isEssentialSetCookie(cookie));
+        headers.delete("set-cookie");
+        for (const cookie of others) headers.append("set-cookie", cookie);
+        if (session.setCookie !== undefined) headers.append("set-cookie", session.setCookie);
       }
 
       // Consent/session responses can contain private state in the body without setting cookies.
       if (
         personalizedResponseReason ||
         isConsentManagementRequest ||
-        sessionEstablishingReason !== undefined ||
+        establishesSession ||
         headers.has("set-cookie")
       ) {
         applyPrivateResponseCacheHeaders(headers);
@@ -461,14 +565,18 @@ function isI18nDefinition(i18n: RequestContextInput["i18n"] | undefined): i18n i
   );
 }
 
-function applyStorefrontRequestHeaders(context: Context, headers: Headers): void {
+function applyStorefrontRequestHeaders(
+  context: Context,
+  headers: Headers,
+  cookie: string | undefined,
+): void {
   headers.set(SDK_VARIANT_HEADER, "hydrogen");
   headers.set(SDK_VARIANT_SOURCE_HEADER, "kit");
   headers.set(SDK_VERSION_HEADER, STOREFRONT_API_VERSION);
   headers.set(HYDROGEN_VERSION_HEADER, __HYDROGEN_VERSION__);
   headers.set(REQUEST_GROUP_ID_HEADER, context.requestGroupId);
 
-  if (context.cookie) headers.set("cookie", context.cookie);
+  if (cookie) headers.set("cookie", cookie);
   else headers.delete("cookie");
   if (context.globalPrivacyControl !== undefined) {
     headers.set(SEC_GPC_HEADER, context.globalPrivacyControl);
@@ -476,6 +584,24 @@ function applyStorefrontRequestHeaders(context: Context, headers: Headers): void
   if (context.storefrontOrigin) {
     headers.set(SHOPIFY_STOREFRONT_ORIGIN_HEADER, context.storefrontOrigin);
   } else headers.delete(SHOPIFY_STOREFRONT_ORIGIN_HEADER);
+}
+
+function appendMissingSetCookies(headers: Headers, cookies: readonly string[]): void {
+  const existing = new Set(headers.getSetCookie());
+  for (const value of cookies) {
+    if (existing.has(value)) continue;
+    headers.append("set-cookie", value);
+    existing.add(value);
+  }
+}
+
+function withEssential(cookieHeader: string | undefined, essential: string): string | undefined {
+  const others = (cookieHeader ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part && !part.startsWith(`${SHOPIFY_ESSENTIAL_COOKIE}=`));
+  const parts = essential ? [...others, `${SHOPIFY_ESSENTIAL_COOKIE}=${essential}`] : others;
+  return parts.length > 0 ? parts.join("; ") : undefined;
 }
 
 function isUcpProfileHost(url: string | undefined): boolean {
