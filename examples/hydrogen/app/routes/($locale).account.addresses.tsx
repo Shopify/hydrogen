@@ -372,7 +372,10 @@ export function AddressForm({
           required
           type="text"
         />
-        <label htmlFor="zoneCode">State / Province*</label>
+        {/* Most countries have no state or province field, and many have no postal code, so these
+            two aren't required here. The Customer Account API checks them per country and returns
+            a userError (such as ZONE_CODE_MISSING) that this form shows. */}
+        <label htmlFor="zoneCode">State / Province</label>
         <input
           aria-label="State/Province"
           autoComplete="address-level1"
@@ -380,10 +383,9 @@ export function AddressForm({
           id="zoneCode"
           name="zoneCode"
           placeholder="State / Province"
-          required
           type="text"
         />
-        <label htmlFor="zip">Zip / Postal Code*</label>
+        <label htmlFor="zip">Zip / Postal Code</label>
         <input
           aria-label="Zip"
           autoComplete="postal-code"
@@ -391,7 +393,6 @@ export function AddressForm({
           id="zip"
           name="zip"
           placeholder="Zip / Postal Code"
-          required
           type="text"
         />
         <label htmlFor="countryCode">Country Code*</label>
