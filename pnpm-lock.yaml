@@ -522,6 +522,24 @@ importers:
         specifier: ^4.1.12
         version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@22.19.15)(happy-dom@21.0.4(bufferutil@4.1.0))(msw@2.14.3(@types/node@22.19.15)(typescript@5.9.3))(vite@8.4.1(@types/node@22.19.15)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
 
+  packages/storefront-analytics:
+    devDependencies:
+      '@shopify/hydrogen':
+        specifier: workspace:*
+        version: link:../hydrogen
+      happy-dom:
+        specifier: ^21.0.4
+        version: 21.0.4(bufferutil@4.1.0)
+      tsdown:
+        specifier: ^0.21.10
+        version: 0.21.10(@arethetypeswrong/core@0.18.3)(typescript@5.9.3)
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@opentelemetry/api@1.9.0)(@types/node@25.8.0)(happy-dom@21.0.4(bufferutil@4.1.0))(msw@2.14.3(@types/node@25.8.0)(typescript@5.9.3))(vite@8.4.1(@types/node@25.8.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
+
   packages/storefront-e2e:
     dependencies:
       '@shopify/hydrogen':
