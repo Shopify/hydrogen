@@ -37,9 +37,6 @@ patchedDependencies:
   '@shopify/eslint-plugin-cli@4.0.0':
     hash: 8dfec8827f7c44bc9bb5354ba74387604769ea1f62dd88c7583f3b6a7e5b9f89
     path: patches/@shopify__eslint-plugin-cli@4.0.0.patch
-  playwright-core@1.58.2:
-    hash: cf5ef0ed82970738c44b997858405fc55eaff48b143d0d9ba947778bfb3cac50
-    path: patches/playwright-core@1.58.2.patch
 
 importers:
 
@@ -17272,11 +17269,11 @@ snapshots:
       exsolve: 1.0.8
       pathe: 2.0.3
 
-  playwright-core@1.58.2(patch_hash=cf5ef0ed82970738c44b997858405fc55eaff48b143d0d9ba947778bfb3cac50): {}
+  playwright-core@1.58.2: {}
 
   playwright@1.58.2:
     dependencies:
-      playwright-core: 1.58.2(patch_hash=cf5ef0ed82970738c44b997858405fc55eaff48b143d0d9ba947778bfb3cac50)
+      playwright-core: 1.58.2
     optionalDependencies:
       fsevents: 2.3.2
 

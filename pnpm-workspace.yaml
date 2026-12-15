@@ -29,5 +29,3 @@ catalog:
 
 patchedDependencies:
   '@shopify/eslint-plugin-cli@4.0.0': patches/@shopify__eslint-plugin-cli@4.0.0.patch
-  # Header names and values can contain secrets even when tracing is off.
-  playwright-core@1.58.2: patches/playwright-core@1.58.2.patch
