@@ -218,9 +218,6 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
 
-      - name: Check Playwright header redaction
-        run: node --test e2e/reporters/redact-secrets.test.mjs
-
       - name: 📦 Build packages and templates
         run: SHOPIFY_HYDROGEN_FLAG_LOCKFILE_CHECK=false pnpm run build:all
 
@@ -247,6 +244,9 @@ jobs:
             exit 1
           fi
           echo "Google Chrome $version"
+
+      - name: Check Playwright header redaction
+        run: node --test e2e/reporters/redact-secrets.test.mjs
 
       - name: 🔐 Install ejson
         run: |
