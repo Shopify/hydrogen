@@ -1,5 +1,5 @@
 {
-  "name": "hydrogen",
+  "name": "@shopify/hydrogen-example-hydrogen-classic",
   "version": "2026.4.2",
   "private": true,
   "type": "module",

@@ -63,7 +63,7 @@ function getTestEmail(): string {
     throw new Error(
       "Customer account test email not available.\n\n" +
         "Set CUSTOMER_ACCOUNT_TEST_EMAIL, or set HYDROGEN_E2E_SECRETS_FILE to a JSON file\n" +
-        "with customer_account_email. In a checkout with examples/hydrogen/secrets.ejson,\n" +
+        "with customer_account_email. In a checkout with examples/hydrogen-classic/secrets.ejson,\n" +
         "you can instead configure ejson: pnpm run examples:secrets:setup\n",
     );
   }
@@ -79,7 +79,7 @@ test.beforeAll(() => {
     throw new Error(
       "Loadtest header not available — OTP bypass will not work.\n" +
         "Set HYDROGEN_E2E_SECRETS_FILE to a JSON file with loadtest_header, or, in a checkout\n" +
-        "with examples/hydrogen/secrets.ejson, configure ejson: pnpm run examples:secrets:setup",
+        "with examples/hydrogen-classic/secrets.ejson, configure ejson: pnpm run examples:secrets:setup",
     );
   }
 });

@@ -114,7 +114,7 @@ importers:
         specifier: ^14.2.4
         version: 14.2.6
 
-  examples/hydrogen:
+  examples/hydrogen-classic:
     dependencies:
       '@shopify/hydrogen':
         specifier: workspace:*

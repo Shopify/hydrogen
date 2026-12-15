@@ -8,7 +8,7 @@ These projects are development examples for exercising Hydrogen across framework
 - `nuxt/` — Nuxt 4 using Hydrogen's Vue binding layer.
 - `solid-start/` — SolidStart v1 with `query`, `createAsync`, and signal-driven product state.
 - `sveltekit/` — SvelteKit 3 and Svelte 5 with server `load`.
-- `hydrogen/` — mirror of the Hydrogen Skeleton template, kept for parity with Hydrogen classic and its E2E suite.
+- `hydrogen-classic/` — mirror of the Skeleton template of classic Hydrogen (Hydrogen 2026-04 and earlier). It exists for backward compatibility: it keeps parity with classic Hydrogen and its E2E suite. It is not a starter for new storefronts.
 - `nextjs/` — Next.js 16 App Router, also used by the storefront E2E suite.
 
 Shared infrastructure:
@@ -30,7 +30,7 @@ From the repository root:
 - `pnpm dev` — run all workspace examples and templates in parallel.
 - `pnpm dev:hub` — run the examples with automatically allocated ports and open the browser hub with status, previews, and logs.
 - `pnpm --filter @shopify/hydrogen-example-<name> dev` — run one example.
-- `pnpm --filter @shopify/hydrogen-example-<name> dev:https` — run an account-enabled example on `https://local.tryhydrogen.dev:5173` when it provides a `dev:https` script. The Hydrogen example uses `--customer-account-push` instead of local certificates.
+- `pnpm --filter @shopify/hydrogen-example-<name> dev:https` — run an account-enabled example on `https://local.tryhydrogen.dev:5173` when it provides a `dev:https` script. The Hydrogen classic example uses `--customer-account-push` instead of local certificates.
 
 The local HTTPS plugin provisions certificates automatically the first time a `dev:https` script starts. It downloads a pinned, checksum-verified [mkcert](https://github.com/FiloSottile/mkcert) release, installs the local certificate authority (this may prompt for your password), and creates trusted `local.tryhydrogen.dev` certificates under `~/.shopify/hydrogen/certs/` so Customer Account OAuth can redirect to `https://local.tryhydrogen.dev:5173/account/authorize`.
 
