@@ -242,7 +242,7 @@ index df87425c5..aa25c6d7c 100644
 @@ -153,8 +154,32 @@ export function Layout({children}: {children?: React.ReactNode}) {
          <link rel="stylesheet" href={appStyles}></link>
          <Meta />
-         <Links />
+         <Links nonce={typeof document === 'undefined' ? nonce : ''} />
 +        {/* @description Add Google Tag Manager script to head */}
 +        <Script
 +          nonce={nonce}
