@@ -239,10 +239,13 @@ jobs:
 
       - name: 📤 Upload Playwright Report
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        if: ${{ always() && !cancelled() }}
+        if: ${{ failure() }}
         with:
           name: playwright-report
-          path: playwright-report/
+          path: |
+            playwright-report/
+            !playwright-report/trace/**
+            !playwright-report/data/*.zip
           if-no-files-found: warn
           retention-days: 30
 
@@ -451,10 +454,13 @@ jobs:
 
       - name: 📤 Upload Playwright Report
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        if: ${{ always() && !cancelled() }}
+        if: ${{ failure() }}
         with:
           name: playwright-report-customer-account
-          path: playwright-report/
+          path: |
+            playwright-report/
+            !playwright-report/trace/**
+            !playwright-report/data/*.zip
           if-no-files-found: warn
           retention-days: 30
 

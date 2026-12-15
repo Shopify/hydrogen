@@ -15,8 +15,8 @@ export default defineConfig({
   use: {
     // Capture screenshot on failure
     screenshot: 'only-on-failure',
-    // Record trace on first retry (helps debug flaky tests)
-    trace: 'on-first-retry',
+    // Keep network request headers out of CI reports.
+    trace: isCI ? 'off' : 'on-first-retry',
     // Loadtest header so Shopify's bot-priority system recognises our
     // traffic as internal Playwright e2e tests.
     // WARNING: Any spec that calls test.use({ extraHTTPHeaders }) REPLACES
