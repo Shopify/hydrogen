@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { setTestStore, test, expect } from "../../fixtures";
+import { setTestStore, sitePath, test, expect } from "../../fixtures";
 import { CartUtil } from "../../fixtures/cart-utils";
 import { CURRENCY_FORMATS } from "../../fixtures/currency-formats";
 import { KNOWN_PRODUCT } from "../../fixtures/known-products";
@@ -65,18 +65,22 @@ test.describe("Locale path prefix", () => {
     );
   });
 
-  test("keeps a discount link in the page's locale", async ({ request }) => {
+  test("keeps a discount link in the page's locale", async ({ request, baseURL }) => {
     const getRedirect = async (redirect: string) => {
       const response = await request.get(`${LOCALE_PREFIX}/discount/E2E-REDIRECT`, {
         params: { redirect },
         maxRedirects: 0,
       });
-      return response.headers().location;
+      // The app's 404 redirects to `redirect` with a 301 when the interceptor misses the link.
+      expect(response.status(), `redirect=${redirect}`).toBe(303);
+      return sitePath(response.headers().location, baseURL);
     };
 
     expect(await getRedirect("/collections")).toBe(`${LOCALE_PREFIX}/collections`);
     // A target that names a locale keeps it.
     expect(await getRedirect("/en-ca/collections")).toBe("/en-ca/collections");
+    // Hydrogen answers checkout only without a locale prefix.
+    expect(await getRedirect("/checkout")).toBe("/checkout");
   });
 
   test("keeps navigation in the page's locale", async ({ page }) => {

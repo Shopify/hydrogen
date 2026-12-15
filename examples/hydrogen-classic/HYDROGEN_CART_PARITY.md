@@ -10,5 +10,5 @@ Known gaps compared to the cart in Hydrogen 2026-04 and earlier:
 
 Routes checked during migration:
 
-- `/discount/:code` is still needed. Hydrogen's request handlers serve `/api/cart` and the Shopify and AJAX proxy routes, but not the example's discount-link route.
+- `/discount/:code` is deleted. Hydrogen's request handlers answer discount links, also under a locale prefix, once the cart handlers are registered. They add the code to the cart's codes and attach a new cart to the logged-in customer.
 - `/cart/:lines` is still needed for locale-prefixed permalinks. Hydrogen's request handlers answer unprefixed cart permalinks, such as `/cart/<variant_id>:<quantity>`, before the router runs.
