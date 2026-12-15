@@ -15,6 +15,8 @@ const config = `
 import base from '../playwright.config';
 export default {
   ...base,
+  // On GitHub Actions the PR diff includes this test's dummy secrets.
+  captureGitInfo: {diff: false},
   retries: 0,
   workers: 1,
   outputDir: __dirname + '/results',
