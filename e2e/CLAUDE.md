@@ -341,6 +341,8 @@ Without `CUSTOMER_ACCOUNT_URL`, the test starts a local dev server with `--custo
 
 **Oxygen auth bypass**: Password-protected Oxygen deployments require an `oxygen-auth-bypass-token` HTTP header (not a cookie). This is set via `test.use({extraHTTPHeaders})` at file scope, so it applies to all tests regardless of `storageState` overrides. See [Shopify docs](https://shopify.dev/docs/storefronts/headless/hydrogen/debugging/end-to-end-testing).
 
+**Header secrets**: When adding a secret to a request header, include it in `getHeaderSecrets()` in `e2e/reporters/redact-secrets.ts`. Playwright includes header names and values in error call logs even with tracing off.
+
 **Serial mode**: Tests run serially because they share a session file on disk. Parallel execution would race on that file and break the dependency chain. Cloudflare rate limits are also a concern.
 
 ### CI Split

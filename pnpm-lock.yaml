@@ -30,11 +30,6 @@ overrides:
   vite: ^6.2.1
   cookie: ^0.7.0
 
-patchedDependencies:
-  playwright-core@1.58.2:
-    hash: cf5ef0ed82970738c44b997858405fc55eaff48b143d0d9ba947778bfb3cac50
-    path: patches/playwright-core@1.58.2.patch
-
 importers:
 
   .:
@@ -16258,11 +16253,11 @@ snapshots:
       exsolve: 1.0.8
       pathe: 2.0.3
 
-  playwright-core@1.58.2(patch_hash=cf5ef0ed82970738c44b997858405fc55eaff48b143d0d9ba947778bfb3cac50): {}
+  playwright-core@1.58.2: {}
 
   playwright@1.58.2:
     dependencies:
-      playwright-core: 1.58.2(patch_hash=cf5ef0ed82970738c44b997858405fc55eaff48b143d0d9ba947778bfb3cac50)
+      playwright-core: 1.58.2
     optionalDependencies:
       fsevents: 2.3.2
 

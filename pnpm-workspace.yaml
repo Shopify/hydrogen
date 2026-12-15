@@ -25,7 +25,3 @@ catalog:
   react: '^18.3.1'
   react-dom: '^18.3.1'
   '@shopify/prettier-config': '^1.1.2'
-
-patchedDependencies:
-  # Header names and values can contain secrets even when tracing is off.
-  playwright-core@1.58.2: patches/playwright-core@1.58.2.patch
