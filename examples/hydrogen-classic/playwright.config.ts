@@ -13,6 +13,12 @@ export default defineConfig({
   testMatch: /\.spec\.ts$/,
   retries: isCI ? 1 : 0,
   reporter: [
+    // Runs first: it removes the header secrets from errors before the other
+    // reporters print or save them.
+    [path.join(hydrogenRoot, "e2e/reporters/redact-secrets.ts")],
+    // Playwright adds this reporter only when no listed reporter prints to the
+    // terminal, and then puts it first. Listing it here keeps it after the redaction.
+    [isCI ? "dot" : "line"],
     [
       "html",
       {
