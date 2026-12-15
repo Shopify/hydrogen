@@ -21,6 +21,17 @@ const NEW_ADDRESS: AddressFormData = {
   phoneNumber: "+15035551234",
 };
 
+// Qatar addresses have no state or province and no postal code.
+const ADDRESS_WITHOUT_ZONE_OR_ZIP: AddressFormData = {
+  firstName: "Doha",
+  lastName: "Address",
+  address1: "Al Corniche Street",
+  city: "Doha",
+  zoneCode: "",
+  zip: "",
+  countryCode: "QA",
+};
+
 test.describe("Delivery Addresses", () => {
   // Serial mode is required because MSW mutable state is shared across tests,
   // so CRUD operations accumulate (e.g., Create adds an address that Update
@@ -91,6 +102,19 @@ test.describe("Delivery Addresses", () => {
       await addresses.assertAddressVisible({
         firstName: NEW_ADDRESS.firstName,
         address1: NEW_ADDRESS.address1,
+      });
+    });
+
+    test("creates an address in a country without states or postal codes", async ({
+      addresses,
+    }) => {
+      await addresses.createAddress(ADDRESS_WITHOUT_ZONE_OR_ZIP);
+
+      await addresses.assertAddressVisible({
+        firstName: ADDRESS_WITHOUT_ZONE_OR_ZIP.firstName,
+        countryCode: ADDRESS_WITHOUT_ZONE_OR_ZIP.countryCode,
+        zoneCode: "",
+        zip: "",
       });
     });
   });
