@@ -32,6 +32,7 @@ export { DeliveryAddressUtil } from "./delivery-address-utils";
 export { SubscriptionsUtil } from "./subscriptions-utils";
 export { LegacyCustomerAccountUtil } from "./legacy-customer-account-utils";
 export { MultipassUtil } from "./multipass-utils";
+export { sitePath } from "./site-path";
 
 export const CUSTOMER_ACCOUNT_STORAGE_STATE_PATH = path.resolve(
   fixturesRoot,

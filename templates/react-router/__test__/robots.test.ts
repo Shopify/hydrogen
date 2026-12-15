@@ -64,6 +64,7 @@ test("keeps crawlers off cart, account, checkout handoffs, and Hydrogen endpoint
     "/account",
     "/checkout",
     "/buy/",
+    "/discount/",
     "/api/",
     "/__shopify",
     "/search",

@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
+import {
+  createShopifyRequestContext,
+  createStorefrontClient,
+  handleShopifyRoutes,
+} from "@shopify/hydrogen";
 import { createRequestHandler, type ServerBuild } from "react-router";
 
+import { cartHandlers } from "../app/lib/cart-handlers.ts";
 import { toRoutedRequest } from "../app/lib/routed-request.ts";
+import { createEphemeralSessionManager } from "../app/lib/session.ts";
 
 type Seen = { url: string; method: string; cookie: string | null; body: string | null };
 
@@ -32,8 +39,8 @@ function manifestRoute(
 
 // Runs requests through React Router with a root middleware that hands the
 // routed request to `onRouted`, as the template's root middleware hands it to
-// Hydrogen.
-function handler(onRouted: (request: Request) => Promise<void>, actionBodies: string[]) {
+// Hydrogen. A response from `onRouted` ends the request, as Hydrogen's does.
+function handler(onRouted: (request: Request) => Promise<Response | void>, actionBodies: string[]) {
   const build = {
     entry: {
       module: {
@@ -49,11 +56,16 @@ function handler(onRouted: (request: Request) => Promise<void>, actionBodies: st
           loader: () => null,
           middleware: [
             async ({ request, url }, next) => {
-              await onRouted(toRoutedRequest(request, url));
-              return next();
+              return (await onRouted(toRoutedRequest(request, url))) ?? next();
             },
           ],
         },
+      },
+      splat: {
+        id: "splat",
+        parentId: "root",
+        path: "*",
+        module: { default: () => null, loader: () => null },
       },
       product: {
         id: "product",
@@ -72,6 +84,7 @@ function handler(onRouted: (request: Request) => Promise<void>, actionBodies: st
     assets: {
       routes: {
         root: manifestRoute("root", "", {}),
+        splat: manifestRoute("splat", "*", { parentId: "root" }),
         product: manifestRoute("product", "products/:handle", {
           parentId: "root",
           hasAction: true,
@@ -156,4 +169,48 @@ test("a document request reaches Hydrogen unchanged", async () => {
       body: null,
     },
   ]);
+});
+
+test("a data request for a discount link loads the link as a document without a cart write", async () => {
+  const storefrontFetch = mock.method(globalThis, "fetch", async () => {
+    throw new Error("no Storefront API request was expected");
+  });
+  const response = await handler(async (request) => {
+    const storefrontClient = createStorefrontClient({
+      type: "private",
+      requestContext: createShopifyRequestContext({
+        request,
+        i18n: { country: "US", language: "EN", pathPrefix: "" },
+        buyerIp: "127.0.0.1",
+      }),
+      config: {
+        storeDomain: "test-store.myshopify.com",
+        privateStorefrontToken: "test-private-token",
+      },
+    });
+    return (
+      (await handleShopifyRoutes({
+        request,
+        requestContext: storefrontClient.requestContext,
+        sessionManager: createEphemeralSessionManager(request),
+        storefrontClient,
+        handlers: [cartHandlers],
+      })) ?? undefined
+    );
+  }, [])(
+    // React Router removes `.data` before the middleware, so Hydrogen reads the fetch mode.
+    new Request("https://storefront.example/discount/SAVE10.data?redirect=%2Fcollections", {
+      headers: { cookie: "cart=abc", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" },
+    }),
+  );
+  storefrontFetch.mock.restore();
+
+  assert.equal(response.status, 204);
+  assert.equal(
+    response.headers.get("x-remix-redirect"),
+    "/discount/SAVE10?redirect=%2Fcollections",
+  );
+  assert.equal(response.headers.get("x-remix-reload-document"), "true");
+  assert.equal(response.headers.get("set-cookie"), null);
+  assert.equal(storefrontFetch.mock.callCount(), 0);
 });
