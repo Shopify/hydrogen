@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, posix, resolve, toNamespacedPath, win32 } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { checkGraphQL } from "./gql";
+import { checkGraphQL, getSchemaDirectory } from "./gql";
 
 const TSCONFIG_PATH_ARGUMENT_INDEX = 3;
 const tempDirectories: string[] = [];
@@ -61,12 +61,14 @@ describe("checkGraphQL", () => {
                 schemas: [
                   {
                     name: "storefront",
-                    schema: join(packageRoot, "dist/storefront.schema.json"),
+                    schema: toNamespacedPath(join(packageRoot, "dist", "storefront.schema.json")),
                     tadaOutputLocation: "storefront-graphql-env.d.ts",
                   },
                   {
                     name: "customer-account",
-                    schema: join(packageRoot, "dist/customer-account.schema.json"),
+                    schema: toNamespacedPath(
+                      join(packageRoot, "dist", "customer-account.schema.json"),
+                    ),
                     tadaOutputLocation: "customer-account-graphql-env.d.ts",
                   },
                 ],
@@ -101,6 +103,14 @@ describe("checkGraphQL", () => {
         didRunCommand = true;
         const shadowConfig = JSON.parse(readFileSync(args[TSCONFIG_PATH_ARGUMENT_INDEX], "utf8"));
         expect(shadowConfig.extends).toBe(configuredTsconfigPath);
+
+        // gql.tada fetches a schema that parses as a URL, and resolves any other schema from the
+        // folder of the temporary tsconfig, which here is not `cwd`.
+        const [storefront] = shadowConfig.compilerOptions.plugins[0].schemas;
+        expect(URL.canParse(storefront.schema)).toBe(false);
+        expect(resolve(dirname(args[TSCONFIG_PATH_ARGUMENT_INDEX]), storefront.schema)).toBe(
+          toNamespacedPath(join(packageRoot, "dist", "storefront.schema.json")),
+        );
       },
     });
 
@@ -111,5 +121,42 @@ describe("checkGraphQL", () => {
     await expect(checkGraphQL({ args: ["--level", "verbose"] })).rejects.toThrow(
       "Invalid diagnostic level: verbose",
     );
+  });
+});
+
+function isUrl(value: string): boolean {
+  return URL.canParse(value);
+}
+
+describe("getSchemaDirectory (Windows paths)", () => {
+  it("documents why absolute Windows paths are a problem", () => {
+    expect(isUrl("C:\\pkg\\dist\\storefront.schema.json")).toBe(true);
+  });
+
+  it("returns a namespaced path that gql.tada will not treat as a URL", () => {
+    const result = getSchemaDirectory("C:\\proj\\node_modules\\@shopify\\hydrogen", win32);
+
+    expect(result).toBe("\\\\?\\C:\\proj\\node_modules\\@shopify\\hydrogen\\dist");
+    expect(isUrl(win32.join(result, "storefront.schema.json"))).toBe(false);
+  });
+
+  it("resolves to the same file from a project on another drive", () => {
+    const schema = win32.join(getSchemaDirectory("C:\\pkg", win32), "storefront.schema.json");
+
+    // gql.tada resolves the schema from the folder of the temporary tsconfig.
+    expect(win32.resolve("D:\\proj\\app", schema)).toBe(
+      "\\\\?\\C:\\pkg\\dist\\storefront.schema.json",
+    );
+  });
+
+  it("returns a namespaced UNC path that gql.tada will not treat as a URL", () => {
+    const result = getSchemaDirectory("\\\\server\\share\\pkg", win32);
+
+    expect(result).toBe("\\\\?\\UNC\\server\\share\\pkg\\dist");
+    expect(isUrl(win32.join(result, "storefront.schema.json"))).toBe(false);
+  });
+
+  it("does not change a POSIX path", () => {
+    expect(getSchemaDirectory("/pkg", posix)).toBe("/pkg/dist");
   });
 });
