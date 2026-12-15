@@ -2751,7 +2751,16 @@ async function postCartUpdateToEndpoint(
     signal,
   });
   if (!response.ok) throw new CartNetworkError(response.status);
-  return response.json();
+  const result: UpdateCartResult = await response.json();
+  // A first add that the Storefront API refuses returns `cart: null`, and Standard Actions results
+  // need a cart. Standard Actions' default handler creates an empty cart and retries the add, but
+  // we reject so a refused add creates no cart. The store reads the user errors from the cause.
+  if (!result.cart && result.userErrors?.length) {
+    throw new Error(result.userErrors.map(({ message }) => message).join(", "), {
+      cause: { cartId: null, userErrors: result.userErrors, warnings: result.warnings },
+    });
+  }
+  return result;
 }
 
 function configureUpdateCartOnce(actions: ShopifyStandardActions): void {
