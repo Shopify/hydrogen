@@ -13,10 +13,10 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 
-const HYDROGEN_ROOT = "examples/hydrogen";
+const HYDROGEN_ROOT = "examples/hydrogen-classic";
 const SHARED_EJSON_FILE = "examples/shared/secrets.ejson";
-const HYDROGEN_EJSON_FILE = "examples/hydrogen/secrets.ejson";
-const SOURCE_E2E_ENVS_DIR = "examples/hydrogen/e2e/envs";
+const HYDROGEN_EJSON_FILE = "examples/hydrogen-classic/secrets.ejson";
+const SOURCE_E2E_ENVS_DIR = "examples/hydrogen-classic/e2e/envs";
 const LOCAL_GENERATED_ROOT = ".tmp";
 const DEFAULT_HYDRATED_E2E_ENVS_DIR = ".tmp/e2e-envs";
 const DEFAULT_E2E_SECRETS_FILE = ".tmp/e2e-secrets.json";

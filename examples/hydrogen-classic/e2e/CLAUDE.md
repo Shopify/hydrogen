@@ -4,7 +4,7 @@
 
 ### Worktree Env Fixtures
 
-Hydrogen e2e store env files live in `examples/hydrogen/e2e/envs/.env.*` and are
+Hydrogen e2e store env files live in `examples/hydrogen-classic/e2e/envs/.env.*` and are
 intentionally tracked, matching upstream `~/src/github.com/Shopify/hydrogen/e2e/envs`.
 If they are missing in a worktree, restore them from Git before running e2e.
 
@@ -321,9 +321,9 @@ getCartLineItems() {
 ### Running Locally
 
 **Prerequisites:**
-- Shopify CLI authenticated: `cd examples/hydrogen && pnpm exec shopify auth login`
-- Skeleton linked to benchmark store: `cd examples/hydrogen && pnpm exec shopify hydrogen link`
-- The test email and the loadtest header (OTP bypass). In a checkout with `examples/hydrogen/secrets.ejson`, configure ejson: `pnpm run examples:secrets:setup`. A checkout without it, such as a clone of the public repository, sets `HYDROGEN_E2E_SECRETS_FILE` to a JSON file with `customer_account_email` and `loadtest_header`.
+- Shopify CLI authenticated: `cd examples/hydrogen-classic && pnpm exec shopify auth login`
+- Skeleton linked to benchmark store: `cd examples/hydrogen-classic && pnpm exec shopify hydrogen link`
+- The test email and the loadtest header (OTP bypass). In a checkout with `examples/hydrogen-classic/secrets.ejson`, configure ejson: `pnpm run examples:secrets:setup`. A checkout without it, such as a clone of the public repository, sets `HYDROGEN_E2E_SECRETS_FILE` to a JSON file with `customer_account_email` and `loadtest_header`.
 
 ```bash
 # With ejson configured, or HYDROGEN_E2E_SECRETS_FILE set:

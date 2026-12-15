@@ -15,9 +15,9 @@ When changing the cart store's public surface (`CartStore`, React/Vue `createCar
 
 When changing the cart metafields pattern (app-owned metafield route, custom `CartFragment` reads, or the mutate-then-`refresh()` flow), update these together:
 
-- `examples/hydrogen/app/lib/cart-metafields.server.ts` (app-owned route)
-- `examples/hydrogen/app/lib/cart-handlers.ts` (`CartFragment` reads)
-- `examples/hydrogen/app/components/CartDeliveryInstructions.tsx` (client)
+- `examples/hydrogen-classic/app/lib/cart-metafields.server.ts` (app-owned route)
+- `examples/hydrogen-classic/app/lib/cart-handlers.ts` (`CartFragment` reads)
+- `examples/hydrogen-classic/app/components/CartDeliveryInstructions.tsx` (client)
 - `packages/hydrogen/skills/hydrogen-cart-metafields/SKILL.md`
 - `packages/hydrogen/skills/hydrogen-cart-ui/SKILL.md` (cross-reference)
 

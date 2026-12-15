@@ -60,7 +60,7 @@ export function getTestSecrets(): TestSecrets {
     "Test secrets not available.\n\n" +
       "Set HYDROGEN_E2E_SECRETS_FILE to a JSON file of the secrets.\n" +
       "A clone of the public repository has no secrets.ejson files, so it needs this.\n\n" +
-      "In a checkout with examples/hydrogen/secrets.ejson:\n" +
+      "In a checkout with examples/hydrogen-classic/secrets.ejson:\n" +
       "  Run pnpm run examples:secrets:setup to configure ejson\n\n" +
       "CI environment:\n" +
       "  Run hydrate-e2e-env-secrets.ts and set HYDROGEN_E2E_SECRETS_FILE\n",
@@ -122,7 +122,7 @@ export function getLoadtestHeaders(): Record<string, string> {
       "[loadtest-headers] Failed to load the loadtest header from the E2E test secrets.\n" +
         "Customer account tests will fail without it.\n" +
         "Set HYDROGEN_E2E_SECRETS_FILE to a JSON file with loadtest_header, or, in a checkout\n" +
-        "with examples/hydrogen/secrets.ejson, run pnpm run examples:secrets:setup",
+        "with examples/hydrogen-classic/secrets.ejson, run pnpm run examples:secrets:setup",
     );
   }
   return {};

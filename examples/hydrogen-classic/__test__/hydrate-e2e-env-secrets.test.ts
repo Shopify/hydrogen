@@ -12,7 +12,7 @@ const storeEnv = 'PUBLIC_STORE_DOMAIN="shop.example"\nPRIVATE_STOREFRONT_API_TOK
 
 function createRoot(): string {
   const root = mkdtempSync(join(tmpdir(), "hydrate-e2e-env-secrets-"));
-  const envsDir = join(root, "examples/hydrogen/e2e/envs");
+  const envsDir = join(root, "examples/hydrogen-classic/e2e/envs");
   mkdirSync(envsDir, { recursive: true });
   writeFileSync(join(envsDir, ".env.store"), storeEnv);
   writeFileSync(join(envsDir, ".env.customerAccount"), 'SHOP_ID="1"\n');
@@ -44,8 +44,8 @@ test("copies the env files and writes no secrets when the checkout has no secret
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /Skipped examples\/shared\/secrets\.ejson/);
-  assert.match(result.stderr, /Skipped examples\/hydrogen\/secrets\.ejson/);
-  const generatedDir = join(root, "examples/hydrogen/.tmp");
+  assert.match(result.stderr, /Skipped examples\/hydrogen-classic\/secrets\.ejson/);
+  const generatedDir = join(root, "examples/hydrogen-classic/.tmp");
   assert.equal(readFileSync(join(generatedDir, "e2e-envs/.env.store"), "utf8"), storeEnv);
   assert.equal(
     readFileSync(join(generatedDir, "e2e-envs/.env.customerAccount"), "utf8"),
@@ -57,8 +57,8 @@ test("copies the env files and writes no secrets when the checkout has no secret
 test("keeps the file at HYDROGEN_E2E_SECRETS_FILE when the checkout has no secrets files", (t) => {
   const root = createRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const secretsFile = join(root, "examples/hydrogen/.tmp/my-secrets.json");
-  mkdirSync(join(root, "examples/hydrogen/.tmp"), { recursive: true });
+  const secretsFile = join(root, "examples/hydrogen-classic/.tmp/my-secrets.json");
+  mkdirSync(join(root, "examples/hydrogen-classic/.tmp"), { recursive: true });
   writeFileSync(secretsFile, '{"loadtest_header":"mine"}\n');
 
   const result = runScript(root, { HYDROGEN_E2E_SECRETS_FILE: ".tmp/my-secrets.json" });
