@@ -9,13 +9,13 @@ import {
 } from "@shopify/hydrogen";
 import {
   CollectionProvider,
-  CollectionView,
   useCollection,
+  useCollectionActions,
   useCollectionForm,
 } from "@shopify/hydrogen/react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, type MouseEvent } from "react";
 
 import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { ProductCard, type ProductCardData } from "@/components/ProductCard";
@@ -91,16 +91,21 @@ export function CollectionBrowser(props: CollectionBrowserProps) {
   const searchParams = useSearchParams();
   const urlSearch = searchParams.toString();
 
-  const providerHandle = props.mode === "collection" ? props.handle : `search:${props.term}`;
-
   return (
     <CollectionProvider
-      data={{ handle: providerHandle, dataSearch: props.dataSearch }}
+      data={
+        props.mode === "collection"
+          ? {
+              id: props.collection.id,
+              handle: props.handle,
+              productsCount: props.products.length,
+              dataSearch: props.dataSearch,
+            }
+          : { handle: `search:${props.term}`, dataSearch: props.dataSearch }
+      }
       urlSearch={urlSearch}
-      onChange={(search) => {
-        const href = `${pathname}${search}`;
-        if (urlSearch) router.replace(href, { scroll: false });
-        else router.push(href, { scroll: false });
+      onChange={(search, strategy) => {
+        router[strategy](`${pathname}${search}`, { scroll: false });
         router.refresh();
       }}
     >
@@ -147,7 +152,7 @@ function CollectionPage(props: CollectionPageProps) {
   const router = useRouter();
   const isLoading = state.status === "loading";
   const collectionPath = `/collections/${collection.handle}`;
-  // `<Link>` navigations (active-filter chips, clear-all, load-more) update the
+  // `<Link>` navigations (load-more) update the
   // URL but, under Cache Components / PPR, the RSC payload doesn't re-fetch on a
   // same-segment `searchParams` change unless we explicitly refresh. `onChange`
   // (form-driven) already calls `router.refresh()`; this wires the same refresh
@@ -206,33 +211,30 @@ function CollectionPage(props: CollectionPageProps) {
           <ActiveFilterChips
             activeFilters={state.filters}
             collectionPath={collectionPath}
-            onNavigate={onNavigate}
             currencyCode={currencyCode}
           />
 
-          <CollectionView collection={collection} productsCount={products.length} className="block">
-            {products.length === 0 ? (
-              <p className="text-on-surface-secondary py-12 text-center">
-                {content.collection.noProducts}
-              </p>
-            ) : (
-              <ul
-                role="list"
-                className="grid grid-cols-2 gap-x-1 gap-y-10 contain-paint lg:grid-cols-3"
-              >
-                {products.map((product, index) => (
-                  <li key={product.id} className={isLoading ? "opacity-60" : ""}>
-                    <ProductCard
-                      product={product}
-                      context="collection"
-                      loading={index < 3 ? "eager" : "lazy"}
-                      fetchPriority={index === 0 ? "high" : "auto"}
-                    />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CollectionView>
+          {products.length === 0 ? (
+            <p className="text-on-surface-secondary py-12 text-center">
+              {content.collection.noProducts}
+            </p>
+          ) : (
+            <ul
+              role="list"
+              className="grid grid-cols-2 gap-x-1 gap-y-10 contain-paint lg:grid-cols-3"
+            >
+              {products.map((product, index) => (
+                <li key={product.id} className={isLoading ? "opacity-60" : ""}>
+                  <ProductCard
+                    product={product}
+                    context="collection"
+                    loading={index < 3 ? "eager" : "lazy"}
+                    fetchPriority={index === 0 ? "high" : "auto"}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
 
           <LoadMore pageInfo={pageInfo} collectionPath={collectionPath} onNavigate={onNavigate} />
 
@@ -476,14 +478,13 @@ function FilterSidebar({
 function ActiveFilterChips({
   activeFilters,
   collectionPath,
-  onNavigate,
   currencyCode,
 }: {
   activeFilters: ProductFilter[];
   collectionPath: string;
-  onNavigate: () => void;
   currencyCode: string;
 }) {
+  const { toggleFilter, reset } = useCollectionActions();
   if (activeFilters.length === 0) return null;
 
   return (
@@ -503,7 +504,11 @@ function ActiveFilterChips({
             <li key={`${filter.toString()}-${index}`}>
               <Link
                 href={href}
-                onClick={onNavigate}
+                onClick={(event) => {
+                  if (!isPlainClick(event)) return;
+                  event.preventDefault();
+                  toggleFilter(filter, { history: "push" });
+                }}
                 aria-label={`Remove filter: ${filterLabel}`}
                 className="chip-filled inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm no-underline"
               >
@@ -516,7 +521,11 @@ function ActiveFilterChips({
       <li>
         <Link
           href={collectionPath}
-          onClick={onNavigate}
+          onClick={(event) => {
+            if (!isPlainClick(event)) return;
+            event.preventDefault();
+            reset({ history: "push" });
+          }}
           className="text-link inline-flex items-center rounded-full px-3 py-1 text-sm no-underline underline"
         >
           {content.collection.clearAll}
@@ -524,6 +533,11 @@ function ActiveFilterChips({
       </li>
     </ul>
   );
+}
+
+// A plain left click runs the store action. Other clicks, and no JavaScript, follow the link.
+function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
 function describeFilter(filter: ProductFilter, currencyCode = "USD"): string {

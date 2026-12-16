@@ -268,20 +268,9 @@ export default function SearchRoute({ loaderData }: Route.ComponentProps) {
     <CollectionProvider
       data={{ handle: `search:${loaderData.searchTerm}`, dataSearch: loaderData.dataSearch }}
       urlSearch={searchParams.toString()}
-      onChange={(search) => {
-        const nextParams = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-        if (loaderData.searchTerm && !nextParams.has("q"))
-          nextParams.set("q", loaderData.searchTerm);
-        nextParams.delete("after");
-        const nextSearch = nextParams.toString();
-        void navigate(
-          { search: nextSearch ? `?${nextSearch}` : "" },
-          {
-            replace: searchParams.size > 0,
-            preventScrollReset: true,
-          },
-        );
-      }}
+      onChange={(search, strategy) =>
+        void navigate({ search }, { replace: strategy === "replace", preventScrollReset: true })
+      }
     >
       {loaderData.performed ? (
         <SearchViewedTracker

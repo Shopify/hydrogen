@@ -9,8 +9,16 @@ import {
   type MoneyV2,
   type ProductFilter,
 } from "@shopify/hydrogen";
-import { useCollection, useCollectionForm } from "@shopify/hydrogen/react";
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCollection, useCollectionActions, useCollectionForm } from "@shopify/hydrogen/react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Link, useFetcher, useLocation } from "react-router";
 
 import { DEFAULT_MONEY_LOCALE, formatPrice } from "~/lib/money";
@@ -703,6 +711,7 @@ export function ActiveFilterChips({
   currencyCode: string;
 }) {
   const state: CollectionState = useCollection();
+  const { toggleFilter, reset } = useCollectionActions();
   if (state.filters.length === 0) return null;
 
   const currentParams = serializeCollectionParams(state);
@@ -725,6 +734,7 @@ export function ActiveFilterChips({
             preventScrollReset
             className="chip-filled hover:bg-border min-h-touch-target inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-sm no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current motion-safe:transition-[color,background-color,border-color,transform] motion-safe:active:scale-[0.97]"
             aria-label={`Remove ${label} filter`}
+            onClick={onPlainClick(() => toggleFilter(filter, { history: "push" }))}
           >
             {label}
             <span
@@ -736,11 +746,27 @@ export function ActiveFilterChips({
           </Link>
         );
       })}
-      <Link to={clearAllTo} preventScrollReset className="text-accent text-sm hover:underline">
+      <Link
+        to={clearAllTo}
+        preventScrollReset
+        className="text-accent text-sm hover:underline"
+        onClick={onPlainClick(() => reset({ history: "push" }))}
+      >
         Clear all
       </Link>
     </div>
   );
+}
+
+// A plain left click runs the store action. Other clicks, and no JavaScript, follow the link.
+export function onPlainClick(run: () => void) {
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    run();
+  };
 }
 
 export function useLoadMore<T>(
@@ -749,17 +775,29 @@ export function useLoadMore<T>(
   dataSearch: string,
 ) {
   const fetcher = useFetcher();
-  const [nodes, setNodes] = useState<readonly T[]>(initialNodes);
-  const [pageInfo, setPageInfo] = useState<BrowsePageInfo>(initialPageInfo);
+  const { reset: resetFetcher } = fetcher;
+  // Only the pages that "load more" appended, and the loader results they extend.
+  const [appended, setAppended] = useState<{
+    base: readonly T[];
+    nodes: readonly T[];
+    pageInfo: BrowsePageInfo;
+  } | null>(null);
   const requestedSearch = useRef<string | null>(null);
   const appendedSearches = useRef(new Set<string>());
 
+  // Derive the products in render, so they never lag behind new loader results: new results drop
+  // the appended pages. Pass this count to CollectionProvider as `productsCount`.
+  const current = appended?.base === initialNodes ? appended : null;
+  const nodes = current ? [...initialNodes, ...current.nodes] : initialNodes;
+  const pageInfo = current?.pageInfo ?? initialPageInfo;
+
   useEffect(() => {
-    setNodes(initialNodes);
-    setPageInfo(initialPageInfo);
     requestedSearch.current = null;
     appendedSearches.current.clear();
-  }, [dataSearch, initialNodes, initialPageInfo]);
+    // New results, such as another collection or a Back navigation, start a new list, so stop a
+    // "Load more" request for the old one. Otherwise "Load more" stays loading until it ends.
+    resetFetcher();
+  }, [dataSearch, initialNodes, initialPageInfo, resetFetcher]);
 
   useEffect(() => {
     const data = fetcher.data as LoadMoreResponse<T> | undefined;
@@ -768,9 +806,13 @@ export function useLoadMore<T>(
 
     appendedSearches.current.add(data.dataSearch);
     requestedSearch.current = null;
-    setNodes((current) => [...current, ...data.products]);
-    setPageInfo(data.pageInfo);
-  }, [fetcher.data]);
+    setAppended((previous) => ({
+      base: initialNodes,
+      nodes: [...(previous?.base === initialNodes ? previous.nodes : []), ...data.products],
+      pageInfo: data.pageInfo,
+    }));
+    // New results reset `requestedSearch` in the effect above, so a stale response is not appended.
+  }, [fetcher.data, initialNodes]);
 
   return {
     nodes,
