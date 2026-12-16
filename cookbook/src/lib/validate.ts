@@ -463,15 +463,17 @@ export function validateRecipe(params: {
       // This is an optional safety check; subsequent validation commands (typecheck, build) will catch any real issues.
     }
 
-    const validationResult = withResolvedCatalog(() => {
+    const packageManager = getPackageManager();
+
+    const runValidationCommands = () => {
       const validationCommands: Command[] = [
         ...(hydrogenPackagesVersion != null
-          ? [installHydrogenPackages(hydrogenPackagesVersion)]
+          ? [installHydrogenPackages(hydrogenPackagesVersion, packageManager)]
           : []),
-        installDependencies(),
-        runCodegen(),
-        runTypecheck(),
-        buildSkeleton(),
+        installDependencies(packageManager),
+        runCodegen(packageManager),
+        runTypecheck(packageManager),
+        buildSkeleton(packageManager),
       ];
 
       for (const {command, options} of validationCommands) {
@@ -504,7 +506,15 @@ export function validateRecipe(params: {
       }
 
       return true;
-    });
+    };
+
+    // pnpm resolves `workspace:` and `catalog:` protocols natively; rewriting
+    // `workspace:*` to a version breaks validation on release PRs before the
+    // bumped version is published to npm.
+    const validationResult =
+      packageManager === 'pnpm'
+        ? runValidationCommands()
+        : withResolvedCatalog(runValidationCommands);
 
     if (!validationResult) return false;
 
@@ -549,9 +559,10 @@ function getPackageManager(): PackageManager {
   return 'npm';
 }
 
-const packageManager = getPackageManager();
-
-function runScriptCommand(script: string): string {
+function runScriptCommand(
+  script: string,
+  packageManager: PackageManager,
+): string {
   if (packageManager === 'pnpm') {
     return `pnpm run ${script}`;
   }
@@ -559,11 +570,11 @@ function runScriptCommand(script: string): string {
   return `npm run ${script}`;
 }
 
-function installDependencies(): Command {
+function installDependencies(packageManager: PackageManager): Command {
   return {
-    // The install runs while `workspace:` and `catalog:` references are
-    // resolved, so the manifests no longer match the committed lockfile. pnpm
-    // uses a frozen lockfile in CI by default and would refuse to install.
+    // Recipes can add or update dependencies in templates/skeleton/package.json,
+    // so the manifest may not match the committed lockfile; pnpm defaults to a
+    // frozen lockfile in CI and would refuse to install.
     command:
       packageManager === 'pnpm'
         ? 'pnpm install --no-frozen-lockfile'
@@ -572,28 +583,31 @@ function installDependencies(): Command {
   };
 }
 
-function runCodegen(): Command {
+function runCodegen(packageManager: PackageManager): Command {
   return {
-    command: runScriptCommand('codegen'),
+    command: runScriptCommand('codegen', packageManager),
     options: {cwd: TEMPLATE_PATH, encoding: 'buffer'},
   };
 }
 
-function runTypecheck(): Command {
+function runTypecheck(packageManager: PackageManager): Command {
   return {
-    command: runScriptCommand('typecheck'),
+    command: runScriptCommand('typecheck', packageManager),
     options: {cwd: TEMPLATE_PATH, encoding: 'buffer'},
   };
 }
 
-function buildSkeleton(): Command {
+function buildSkeleton(packageManager: PackageManager): Command {
   return {
-    command: runScriptCommand('build'),
+    command: runScriptCommand('build', packageManager),
     options: {cwd: TEMPLATE_PATH, encoding: 'buffer'},
   };
 }
 
-function installHydrogenPackages(version: string): Command {
+function installHydrogenPackages(
+  version: string,
+  packageManager: PackageManager,
+): Command {
   rmSync(path.join(TEMPLATE_PATH, 'package-lock.json'), {force: true});
   rmSync(path.join(TEMPLATE_PATH, 'pnpm-lock.yaml'), {force: true});
   const packages = [

@@ -11,12 +11,13 @@ import {
   validateRecipe,
   formatValidationError,
 } from './validate';
+import * as workspaceModule from './workspace';
 import {
   resolveCatalogProtocol,
   withResolvedCatalog,
   _resetWorkspaceVersionsCache,
 } from './workspace';
-import {execFileSync} from 'child_process';
+import {execFileSync, execSync} from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import {COOKBOOK_PATH, REPO_ROOT, TEMPLATE_PATH} from './constants';
@@ -895,6 +896,96 @@ commit: abc123
 
     expect(errorOutput).toContain('validateLlmPromptExists');
     expect(errorOutput).toContain('LLM prompt file not found');
+  });
+
+  const validMockRecipe: Recipe = {
+    gid: '550e8400-e29b-41d4-a716-446655440000',
+    title: 'Valid Recipe',
+    summary: 'Test',
+    description: 'Test',
+    ingredients: [],
+    steps: [
+      {
+        type: 'PATCH',
+        step: '1',
+        name: 'README.md',
+        description: 'Update README',
+        diffs: [{file: 'README.md', patchFile: 'readme.patch'}],
+      },
+    ],
+    commit: 'abc123',
+    llms: {userQueries: [], troubleshooting: []},
+  };
+
+  it('should not rewrite workspace/catalog protocols when validating with pnpm', () => {
+    mockLoadRecipe.mockReturnValue(validMockRecipe);
+    mockExistsSync.mockReturnValue(true);
+    mockReaddirSync.mockImplementation((dirPath: fs.PathOrFileDescriptor) => {
+      if (dirPath.toString().includes('patches')) {
+        return [{name: 'readme.patch', isFile: () => true}] as fs.Dirent[];
+      }
+      return [] as fs.Dirent[];
+    });
+    vi.spyOn(fs, 'readFileSync').mockImplementation((filePath: any) => {
+      if (filePath === path.join(REPO_ROOT, 'package.json')) {
+        return JSON.stringify({packageManager: 'pnpm@10.16.1'});
+      }
+      throw new Error(`Unexpected read: ${filePath}`);
+    });
+    const withResolvedCatalogSpy = vi.spyOn(
+      workspaceModule,
+      'withResolvedCatalog',
+    );
+    const writeFileSyncSpy = vi.spyOn(fs, 'writeFileSync');
+    const mockedExecSync = vi.mocked(execSync);
+    mockedExecSync.mockClear();
+    mockedExecSync.mockImplementation(() => Buffer.from(''));
+
+    const result = validateRecipe({recipeTitle: 'valid-recipe'});
+
+    expect(result).toBe(true);
+    expect(withResolvedCatalogSpy).not.toHaveBeenCalled();
+    expect(writeFileSyncSpy).not.toHaveBeenCalled();
+    expect(mockedExecSync).toHaveBeenCalledWith(
+      'pnpm install --no-frozen-lockfile',
+      expect.objectContaining({cwd: TEMPLATE_PATH}),
+    );
+  });
+
+  it('should resolve workspace/catalog protocols when validating with npm', () => {
+    mockLoadRecipe.mockReturnValue(validMockRecipe);
+    mockExistsSync.mockReturnValue(true);
+    mockReaddirSync.mockImplementation((dirPath: fs.PathOrFileDescriptor) => {
+      if (dirPath.toString().includes('patches')) {
+        return [{name: 'readme.patch', isFile: () => true}] as fs.Dirent[];
+      }
+      return [] as fs.Dirent[];
+    });
+    vi.spyOn(fs, 'readFileSync').mockImplementation((filePath: any) => {
+      if (filePath === path.join(REPO_ROOT, 'package.json')) {
+        return JSON.stringify({name: 'hydrogen'});
+      }
+      if (filePath === path.join(REPO_ROOT, 'pnpm-workspace.yaml')) {
+        return 'packages: []\n';
+      }
+      throw new Error(`Unexpected read: ${filePath}`);
+    });
+    const withResolvedCatalogSpy = vi.spyOn(
+      workspaceModule,
+      'withResolvedCatalog',
+    );
+    const mockedExecSync = vi.mocked(execSync);
+    mockedExecSync.mockClear();
+    mockedExecSync.mockImplementation(() => Buffer.from(''));
+
+    const result = validateRecipe({recipeTitle: 'valid-recipe'});
+
+    expect(result).toBe(true);
+    expect(withResolvedCatalogSpy).toHaveBeenCalledTimes(1);
+    expect(mockedExecSync).toHaveBeenCalledWith(
+      'npm install',
+      expect.objectContaining({cwd: TEMPLATE_PATH}),
+    );
   });
 });
 
