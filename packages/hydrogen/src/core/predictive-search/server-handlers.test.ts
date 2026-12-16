@@ -134,6 +134,10 @@ describe("createPredictiveSearchServerHandlers", () => {
         "cache-control": "public, s-maxage=600",
         "cdn-cache-control": "public, s-maxage=600",
       });
+      headers.append(
+        "set-cookie",
+        "_shopify_essential=refreshed-session; Path=/; HttpOnly; Secure",
+      );
       mockFetch.mockResolvedValueOnce(mockGqlResponse({ predictiveSearch: MOCK_ITEMS }, headers));
       const request = createPredictiveSearchRequest();
       const handlers = createPredictiveSearchServerHandlers();
@@ -152,6 +156,7 @@ describe("createPredictiveSearchServerHandlers", () => {
       expect(new Headers(result.headers).get("server-timing")).toBeNull();
       expect(new Headers(result.headers).get("cache-control")).toBe("public, s-maxage=600");
       expect(new Headers(result.headers).get("cdn-cache-control")).toBe("public, s-maxage=600");
+      expect(new Headers(result.headers).getSetCookie()).toEqual([]);
     });
   });
 
