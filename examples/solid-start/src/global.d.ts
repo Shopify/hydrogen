@@ -5,7 +5,8 @@ import type { ContentSecurityPolicy } from "@shopify/hydrogen";
 import type { CustomerAccountLocals } from "./lib/customer-account";
 import type { StorefrontLocals } from "./lib/request-storefront";
 
-// Hydrogen's view event element (`VIEW_EVENT_TAG_NAME`). Solid needs `attr:` for its attributes.
+// Hydrogen's view event element (`VIEW_EVENT_TAG_NAME`), which `ProductView` renders. Solid needs
+// `attr:` for its attributes.
 declare module "solid-js" {
   namespace JSX {
     interface IntrinsicElements {
