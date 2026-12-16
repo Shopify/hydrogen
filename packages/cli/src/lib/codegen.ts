@@ -237,18 +237,44 @@ export async function watchCodegen(
   let cycle = 0;
   try {
     await new Promise<void>((resolve, reject) => {
-      watcher.once('ready', resolve);
-      watcher.once('error', reject);
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      const cleanup = () => {
+        watcher.removeListener('ready', onReady);
+        watcher.removeListener('error', onError);
+        signal.removeEventListener('abort', onAbort);
+      };
+      const onReady = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = (error: Error) => {
+        cleanup();
+        reject(error);
+      };
+      const onAbort = () => {
+        cleanup();
+        resolve();
+      };
+      watcher.once('ready', onReady);
+      watcher.once('error', onError);
+      signal.addEventListener('abort', onAbort, {once: true});
     });
+    if (signal.aborted) return;
     let hasReactRouter = true;
     try {
       await execAsync('npx react-router --version', {
         cwd: options.rootDirectory,
+        signal,
       });
     } catch {
+      if (signal.aborted) return;
       hasReactRouter = false;
       renderInfo({body: 'React Router not found, skipping typegen'});
     }
+    if (signal.aborted) return;
     while (!signal.aborted) {
       if (watcherError) throw watcherError;
       if (!pending) {
@@ -264,8 +290,10 @@ export async function watchCodegen(
         if (hasReactRouter) {
           await execAsync('npx react-router typegen', {
             cwd: options.rootDirectory,
+            signal,
           });
         }
+        if (signal.aborted) break;
         generated = await runGraphQLCodegen({
           ...options,
           watch: false,
@@ -286,6 +314,7 @@ export async function watchCodegen(
           },
         });
       } catch (error) {
+        if (signal.aborted) break;
         onRecord({
           type: 'generation-failed',
           cycle,

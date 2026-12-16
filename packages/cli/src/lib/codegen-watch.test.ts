@@ -1,5 +1,6 @@
 import {beforeEach, expect, it, vi} from 'vitest';
 import {
+  fileExists,
   inTemporaryDirectory,
   mkdir,
   readFile,
@@ -217,7 +218,76 @@ it('does not regenerate when output is captured inside the project', async () =>
   });
 });
 
-it('awaits route type generation before writing a completed cycle or shutting down', async () => {
+it.each(['resolve', 'abort'] as const)(
+  'passes abort signal to route typegen and skips GraphQL generation when stopped during typegen (%s)',
+  async (outcome) => {
+    await inTemporaryDirectory(async (rootDirectory) => {
+      const configFilePath = joinPath(rootDirectory, 'codegen.ts');
+      await writeFile(
+        configFilePath,
+        `export default {
+      schema: 'type Query { hello: String }',
+      pluginLoader: async () => ({plugin: () => 'export type Generated = string;'}),
+      generates: {'generated.ts': {plugins: ['fixture']}},
+    };`,
+      );
+      let settleTypegen!: () => void;
+      const typegen = new Promise<{stdout: string; stderr: string}>(
+        (resolve, reject) => {
+          settleTypegen = () => {
+            if (outcome === 'abort') {
+              const error = new Error('The operation was aborted');
+              error.name = 'AbortError';
+              reject(error);
+            } else {
+              resolve({stdout: '', stderr: ''});
+            }
+          };
+        },
+      );
+      vi.mocked(execAsync)
+        .mockResolvedValueOnce({stdout: '', stderr: ''})
+        .mockReturnValueOnce(typegen as ReturnType<typeof execAsync>);
+      const controller = new AbortController();
+      const records: CodegenWatchRecord[] = [];
+      let stopped = false;
+      const running = watchCodegen(
+        {rootDirectory, configFilePath},
+        controller.signal,
+        (record) => records.push(record),
+      ).finally(() => {
+        stopped = true;
+      });
+      try {
+        await vi.waitFor(() => expect(execAsync).toHaveBeenCalledTimes(2));
+        expect(execAsync).toHaveBeenNthCalledWith(
+          1,
+          'npx react-router --version',
+          {cwd: rootDirectory, signal: controller.signal},
+        );
+        expect(execAsync).toHaveBeenNthCalledWith(
+          2,
+          'npx react-router typegen',
+          {cwd: rootDirectory, signal: controller.signal},
+        );
+        controller.abort();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(stopped).toBe(false);
+        expect(records).toEqual([{type: 'generation-started', cycle: 1}]);
+      } finally {
+        controller.abort();
+        settleTypegen?.();
+        await running;
+      }
+      expect(records).toEqual([{type: 'generation-started', cycle: 1}]);
+      expect(await fileExists(joinPath(rootDirectory, 'generated.ts'))).toBe(
+        false,
+      );
+    });
+  },
+);
+
+it('stops without starting generation when aborted during the React Router version probe', async () => {
   await inTemporaryDirectory(async (rootDirectory) => {
     const configFilePath = joinPath(rootDirectory, 'codegen.ts');
     await writeFile(
@@ -228,34 +298,38 @@ it('awaits route type generation before writing a completed cycle or shutting do
       generates: {'generated.ts': {plugins: ['fixture']}},
     };`,
     );
-    let finishTypegen!: () => void;
-    const typegen = new Promise<{stdout: string; stderr: string}>((resolve) => {
-      finishTypegen = () => resolve({stdout: '', stderr: ''});
-    });
-    vi.mocked(execAsync)
-      .mockResolvedValueOnce({stdout: '', stderr: ''})
-      .mockReturnValueOnce(typegen as ReturnType<typeof execAsync>);
+    let rejectVersion!: () => void;
+    const versionCheck = new Promise<{stdout: string; stderr: string}>(
+      (_resolve, reject) => {
+        rejectVersion = () => reject(new Error('The operation was aborted'));
+      },
+    );
+    vi.mocked(execAsync).mockReturnValueOnce(
+      versionCheck as ReturnType<typeof execAsync>,
+    );
     const controller = new AbortController();
     const records: CodegenWatchRecord[] = [];
-    let stopped = false;
     const running = watchCodegen(
       {rootDirectory, configFilePath},
       controller.signal,
       (record) => records.push(record),
-    ).finally(() => {
-      stopped = true;
-    });
+    );
     try {
-      await vi.waitFor(() => expect(execAsync).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(execAsync).toHaveBeenCalledTimes(1));
+      expect(execAsync).toHaveBeenCalledWith('npx react-router --version', {
+        cwd: rootDirectory,
+        signal: controller.signal,
+      });
       controller.abort();
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(stopped).toBe(false);
-      expect(records).toEqual([{type: 'generation-started', cycle: 1}]);
     } finally {
       controller.abort();
-      finishTypegen?.();
+      rejectVersion?.();
       await running;
     }
-    expect(records.at(-1)?.type).toBe('generation-completed');
+    expect(records).toEqual([]);
+    expect(execAsync).toHaveBeenCalledTimes(1);
+    expect(await fileExists(joinPath(rootDirectory, 'generated.ts'))).toBe(
+      false,
+    );
   });
 });
