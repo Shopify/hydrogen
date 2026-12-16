@@ -1,6 +1,7 @@
-import { EncryptedCookieCustomerSession } from "@shared/customer-session";
 import { createCookieSessionStorage } from "react-router";
 
+// Relative: Vite 8.4+ applies tsconfig path aliases only to files the tsconfig includes, and it skips e2e/.
+import { EncryptedCookieCustomerSession } from "../../../../shared/customer-session";
 import type { MswScenarioMeta } from "./handlers";
 
 const installedKey = Symbol.for("hydrogen.e2e.msw.installed");
