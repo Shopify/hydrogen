@@ -216,6 +216,200 @@ describe('MiniOxygen Worker Runtime', () => {
     );
   });
 
+  it('applies sourcemaps to caught console.error(new Error(...)) logs', async () => {
+    await withFixtures(
+      async ({writeHandler}) => {
+        await writeHandler(
+          () => {
+            function doStuff() {
+              throw new Error('caught test');
+            }
+
+            try {
+              doStuff();
+            } catch (error) {
+              console.error(error);
+            }
+
+            return new Response('ok');
+          },
+          {sourcemap: true},
+        );
+      },
+      async ({fetch, reloadMiniOxygen, miniOxygenOptions}) => {
+        const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        try {
+          const response = await fetch('/');
+          expect(response.status).toEqual(200);
+          await expect(response.text()).resolves.toEqual('ok');
+
+          await vi.waitFor(() =>
+            expect(spy, 'Caught console.error logged with sourcemaps').toHaveBeenCalledWith(
+              expect.objectContaining({
+                stack: expect.stringMatching(
+                  /Error: caught test\nthrow new Error\("caught test"\);\n.*at doStuff \(/s,
+                ),
+              }),
+            ),
+          );
+          expect(spy).toHaveBeenCalledTimes(1);
+
+          spy.mockClear();
+
+          await remove(miniOxygenOptions.sourceMapPath!, {force: true});
+          await reloadMiniOxygen();
+
+          const unmappedResponse = await fetch('/');
+          expect(unmappedResponse.status).toEqual(200);
+
+          await vi.waitFor(() =>
+            expect(spy, 'Caught console.error logged without sourcemaps').toHaveBeenCalledWith(
+              expect.objectContaining({
+                stack: expect.stringMatching(
+                  /Error: caught test\n\s+at \w .*at Object\.fetch/s,
+                ),
+              }),
+            ),
+          );
+          expect(spy).toHaveBeenCalledTimes(1);
+        } finally {
+          spy.mockRestore();
+        }
+      },
+    );
+  });
+
+  it('does not apply the primary worker sourcemap to errors logged by a secondary worker', async () => {
+    const tmpDir = await mkdtemp(path.join(await realpath(tmpdir()), path.sep));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const primaryRelativePath = path.join('dist', 'worker', 'index.js');
+      const secondaryRelativePath = path.join('dist', 'secondary', 'index.js');
+      const primaryAbsolutePath = path.join(tmpDir, primaryRelativePath);
+      const secondaryAbsolutePath = path.join(tmpDir, secondaryRelativePath);
+
+      await mkdir(path.dirname(primaryAbsolutePath), {recursive: true});
+      await mkdir(path.dirname(secondaryAbsolutePath), {recursive: true});
+
+      const primaryBuilt = await transformWithEsbuild(
+        `export default {
+          async fetch(request, env) {
+            function primaryOnlyHelper() {
+              throw new Error('primary failure');
+            }
+            if (new URL(request.url).pathname === '/primary') {
+              try {
+                primaryOnlyHelper();
+              } catch (error) {
+                console.error(error);
+              }
+              return new Response('primary-ok');
+            }
+            return env.SECONDARY.fetch(request);
+          }
+        }`,
+        primaryRelativePath,
+        {minify: true, sourcemap: true},
+      );
+
+      const secondaryBuilt = await transformWithEsbuild(
+        `export default {
+          fetch() {
+            function secondaryBoom() {
+              throw new Error('secondary failure');
+            }
+            try {
+              secondaryBoom();
+            } catch (error) {
+              console.error(error);
+            }
+            return new Response('secondary-ok');
+          }
+        }`,
+        secondaryRelativePath,
+        {minify: true, sourcemap: false},
+      );
+
+      await writeFile(primaryAbsolutePath, primaryBuilt.code, 'utf-8');
+      await writeFile(
+        primaryAbsolutePath + '.map',
+        JSON.stringify(primaryBuilt.map),
+        'utf-8',
+      );
+      await writeFile(secondaryAbsolutePath, secondaryBuilt.code, 'utf-8');
+
+      const miniOxygen = createMiniOxygen({
+        debug: false,
+        requestHook: null,
+        workers: [
+          {
+            name: 'primary',
+            modulesRoot: path.dirname(primaryAbsolutePath),
+            modules: [
+              {
+                type: 'ESModule',
+                path: primaryAbsolutePath,
+                contents: primaryBuilt.code,
+              },
+            ],
+            serviceBindings: {
+              SECONDARY: 'secondary',
+            },
+          },
+          {
+            name: 'secondary',
+            modulesRoot: path.dirname(secondaryAbsolutePath),
+            modules: [
+              {
+                type: 'ESModule',
+                path: secondaryAbsolutePath,
+                contents: secondaryBuilt.code,
+              },
+            ],
+          },
+        ],
+      });
+
+      try {
+        const {workerUrl} = await miniOxygen.ready;
+
+        const secondaryResponse = await fetch(workerUrl.origin + '/secondary');
+        expect(secondaryResponse.status).toBe(200);
+
+        await vi.waitFor(() => {
+          expect(spy).toHaveBeenCalledTimes(1);
+        });
+        const secondaryLogged = spy.mock.calls[0]?.[0] as Error;
+        expect(secondaryLogged).toBeInstanceOf(Error);
+        expect(secondaryLogged.stack).toContain(secondaryAbsolutePath);
+        expect(secondaryLogged.stack).not.toContain('primaryOnlyHelper');
+        expect(secondaryLogged.stack).not.toContain(primaryRelativePath);
+
+        spy.mockClear();
+
+        const primaryResponse = await fetch(workerUrl.origin + '/primary');
+        expect(primaryResponse.status).toBe(200);
+
+        await vi.waitFor(() =>
+          expect(spy).toHaveBeenCalledWith(
+            expect.objectContaining({
+              stack: expect.stringMatching(
+                /Error: primary failure\nthrow new Error\('primary failure'\);\n.*at primaryOnlyHelper \(/s,
+              ),
+            }),
+          ),
+        );
+      } finally {
+        await miniOxygen.dispose();
+      }
+    } finally {
+      spy.mockRestore();
+      await remove(tmpDir, {force: true, recursive: true});
+    }
+  });
+
   it('runs workers whose compatibility date the runtime does not support yet', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 

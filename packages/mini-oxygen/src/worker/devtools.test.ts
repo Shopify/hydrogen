@@ -1,11 +1,14 @@
 import {once} from 'node:events';
 import {request} from 'node:http';
+import {Readable, Writable} from 'node:stream';
 import getPort, {portNumbers} from 'get-port';
+import {Miniflare} from 'miniflare';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {WebSocket, type ClientOptions, type RawData} from 'ws';
 import {createInspectorProxy, type InspectorProxy} from './devtools.js';
 import type {InspectorConnection} from './inspector.js';
 import {createMiniOxygen} from './index.js';
+import {teeReadable} from './logger.js';
 
 const inspectorProxies: InspectorProxy[] = [];
 
@@ -14,6 +17,261 @@ afterEach(async () => {
 });
 
 describe('MiniOxygen inspector proxy', () => {
+  it('does not enable workerd inspector when debug is disabled', async () => {
+    const readySpy = vi.spyOn(Miniflare.prototype, 'ready', 'get');
+
+    const inspectorPort = await findInspectorPort();
+    const miniOxygen = createMiniOxygen({
+      debug: false,
+      inspectorPort,
+      requestHook: null,
+      workers: [
+        {
+          name: 'test',
+          modules: true,
+          script: `export default {
+            fetch() {
+              return new Response('ok');
+            }
+          }`,
+        },
+      ],
+    });
+
+    try {
+      const {workerUrl, inspectorUrl} = await withTimeout(
+        miniOxygen.ready,
+        'MiniOxygen readiness',
+      );
+      expect(inspectorUrl).toBeUndefined();
+
+      const response = await withTimeout(fetch(workerUrl), 'worker request');
+      expect(response.status).toBe(200);
+      const miniflareInstance = readySpy.mock.contexts[0];
+      if (!(miniflareInstance instanceof Miniflare)) {
+        throw new Error('Expected Miniflare instance to be captured');
+      }
+
+      await expect(miniflareInstance.getInspectorURL()).rejects.toThrow(
+        /Inspector not enabled/,
+      );
+
+      await withTimeout(miniOxygen.reload(), 'MiniOxygen reload');
+      await expect(miniflareInstance.getInspectorURL()).rejects.toThrow(
+        /Inspector not enabled/,
+      );
+    } finally {
+      readySpy.mockRestore();
+      await withTimeout(miniOxygen.dispose(), 'MiniOxygen disposal');
+    }
+  });
+
+  it('forwards worker console logs and uncaught rejections without enabling the inspector', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const miniOxygen = createMiniOxygen({
+      debug: false,
+      requestHook: null,
+      workers: [
+        {
+          name: 'test',
+          modules: true,
+          script: `export default {
+            fetch(_request, _env, ctx) {
+              console.log('worker-log-output');
+              console.warn('worker-warn-output');
+              console.error('worker-error-string');
+              ctx.waitUntil(Promise.reject(new Error('background-failure')));
+              return new Response('ok');
+            }
+          }`,
+        },
+      ],
+    });
+
+    try {
+      const {workerUrl} = await withTimeout(
+        miniOxygen.ready,
+        'MiniOxygen readiness',
+      );
+      const response = await withTimeout(fetch(workerUrl), 'worker request');
+      expect(response.status).toBe(200);
+
+      await vi.waitFor(() => {
+        expect(logSpy).toHaveBeenCalledWith('worker-log-output');
+        expect(warnSpy).toHaveBeenCalledWith('worker-warn-output');
+        expect(errorSpy).toHaveBeenCalledWith('worker-error-string');
+        expect(errorSpy).toHaveBeenCalledWith(new Error('background-failure'));
+      });
+    } finally {
+      logSpy.mockRestore();
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+      await withTimeout(miniOxygen.dispose(), 'MiniOxygen disposal');
+    }
+  });
+
+  it('logs worker console output once when debug is enabled', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const inspectorPort = await findInspectorPort();
+    const miniOxygen = createMiniOxygen({
+      debug: true,
+      inspectorPort,
+      requestHook: null,
+      workers: [
+        {
+          name: 'test',
+          modules: true,
+          script: `export default {
+            fetch() {
+              console.log('debug-mode-single-log');
+              return new Response('ok');
+            }
+          }`,
+        },
+      ],
+    });
+
+    try {
+      const {workerUrl} = await withTimeout(
+        miniOxygen.ready,
+        'MiniOxygen readiness',
+      );
+      const response = await withTimeout(fetch(workerUrl), 'worker request');
+      expect(response.status).toBe(200);
+
+      await vi.waitFor(() => {
+        expect(logSpy).toHaveBeenCalledWith('debug-mode-single-log');
+      });
+
+      const matchingCalls = logSpy.mock.calls.filter(
+        ([message]) => message === 'debug-mode-single-log',
+      );
+      expect(matchingCalls).toHaveLength(1);
+    } finally {
+      logSpy.mockRestore();
+      await withTimeout(miniOxygen.dispose(), 'MiniOxygen disposal');
+    }
+  });
+
+  it('forwards worker console logs when a custom handleRuntimeStdio handler is provided', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const capturedStdout: string[] = [];
+
+    const miniOxygen = createMiniOxygen({
+      debug: false,
+      requestHook: null,
+      handleRuntimeStdio(stdout: Readable, stderr: Readable) {
+        stdout.on('data', (chunk: Buffer | string) => {
+          capturedStdout.push(String(chunk));
+        });
+        stderr.resume();
+      },
+      workers: [
+        {
+          name: 'test',
+          modules: true,
+          script: `export default {
+            fetch() {
+              console.log('custom-stdio-log');
+              console.warn('custom-stdio-warn');
+              console.error('custom-stdio-error');
+              return new Response('ok');
+            }
+          }`,
+        },
+      ],
+    });
+
+    try {
+      const {workerUrl} = await withTimeout(
+        miniOxygen.ready,
+        'MiniOxygen readiness',
+      );
+      const response = await withTimeout(fetch(workerUrl), 'worker request');
+      expect(response.status).toBe(200);
+
+      await vi.waitFor(() => {
+        expect(logSpy).toHaveBeenCalledWith('custom-stdio-log');
+        expect(warnSpy).toHaveBeenCalledWith('custom-stdio-warn');
+        expect(errorSpy).toHaveBeenCalledWith('custom-stdio-error');
+        expect(capturedStdout.join('')).toContain('custom-stdio-log');
+      });
+    } finally {
+      logSpy.mockRestore();
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+      await withTimeout(miniOxygen.dispose(), 'MiniOxygen disposal');
+    }
+  });
+
+  it('preserves backpressure when a custom stdout handler pauses behind a slow sink', async () => {
+    const totalChunks = 512;
+    const chunkSize = 16 * 1024;
+    let producedChunks = 0;
+
+    const source = new Readable({
+      highWaterMark: chunkSize,
+      read() {
+        if (producedChunks >= totalChunks) {
+          this.push(null);
+          return;
+        }
+        producedChunks += 1;
+        this.push(Buffer.alloc(chunkSize, 65));
+      },
+    });
+
+    let primaryBytes = 0;
+    let secondaryBytes = 0;
+    let releaseSlowWrite: (() => void) | undefined;
+    const slowSink = new Writable({
+      highWaterMark: chunkSize,
+      write(chunk: Buffer, _encoding, callback) {
+        secondaryBytes += chunk.length;
+        releaseSlowWrite = callback;
+      },
+    });
+
+    let primaryEnded: Promise<unknown> = Promise.resolve();
+    const slowFinished = once(slowSink, 'finish');
+
+    teeReadable(
+      source,
+      (primary) => {
+        primary.on('data', (chunk: Buffer) => {
+          primaryBytes += chunk.length;
+        });
+        primaryEnded = once(primary, 'end');
+      },
+      (secondary) => {
+        secondary.pipe(slowSink);
+      },
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(producedChunks).toBeLessThan(32);
+
+    while (releaseSlowWrite) {
+      const next = releaseSlowWrite;
+      releaseSlowWrite = undefined;
+      next();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    await withTimeout(
+      Promise.all([primaryEnded, slowFinished]),
+      'teeReadable drain',
+    );
+    expect(producedChunks).toBe(totalChunks);
+    expect(primaryBytes).toBe(totalChunks * chunkSize);
+    expect(secondaryBytes).toBe(totalChunks * chunkSize);
+  });
+
   it('listens on IPv4 loopback and advertises loopback URLs', async () => {
     const {port, proxy} = await startInspectorProxy();
     const address = await proxy.ready;
