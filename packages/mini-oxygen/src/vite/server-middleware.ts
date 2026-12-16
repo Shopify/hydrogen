@@ -70,6 +70,11 @@ export type MiniOxygenViteOptions = InternalMiniOxygenOptions & {
   viteDevServer: ViteDevServer;
   entry: string;
   env?: {[key: string]: string};
+  /**
+   * Opens the worker inspector on loopback so you can attach a debugger.
+   * Enable only while actively debugging.
+   * @default false
+   */
   debug?: boolean;
   inspectorPort?: number;
   logRequestLine?: null | RequestHook;

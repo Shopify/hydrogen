@@ -14,6 +14,7 @@ import {
   SHOPIFY_PRIVACY_BANNER_SCRIPT,
   SHOPIFY_SHOP_APP_ORIGIN,
   SHOPIFY_INBOX_SCRIPT,
+  SHOPIFY_STOREFRONT_ANALYTICS_SCRIPT,
   SHOPIFY_STOREFRONT_STANDARD_ACTIONS_SCRIPT,
   SHOPIFY_STOREFRONT_STANDARD_EVENTS_SCRIPT,
   SHOPIFY_STOREFRONT_WEBMCP_SCRIPT,
@@ -235,9 +236,9 @@ describe("ShopifyScripts", () => {
       "&quot;shop&quot;:{&quot;shopId&quot;:&quot;42&quot;,&quot;storefrontId&quot;:&quot;sub-1&quot;,&quot;channel&quot;:&quot;hydrogen&quot;}",
     );
     expect(html.indexOf(SHOPIFY_CONSENT_API_SCRIPT)).toBeLessThan(
-      html.indexOf("storefront/analytics/shopify.js"),
+      html.indexOf(SHOPIFY_STOREFRONT_ANALYTICS_SCRIPT),
     );
-    expect(html.indexOf("storefront/analytics/shopify.js")).toBeLessThan(
+    expect(html.indexOf(SHOPIFY_STOREFRONT_ANALYTICS_SCRIPT)).toBeLessThan(
       html.indexOf(SHOPIFY_PERF_KIT_SCRIPT),
     );
   });
