@@ -8,7 +8,7 @@ export {
   useCollectionActions,
   useCollectionForm,
 } from "./collection";
-export type { CollectionActions, CollectionData } from "./collection";
+export type { CollectionActions, CollectionData, SearchCollectionData } from "./collection";
 export { LocaleProvider, useLocale } from "./locale";
 export {
   PredictiveSearchProvider,
@@ -18,6 +18,7 @@ export {
 } from "./predictive-search";
 export type {
   PredictiveSearchActions,
+  PredictiveSearchFormNavigateOptions,
   PredictiveSearchFormPropsOptions,
   PredictiveSearchFormResult,
   PredictiveSearchQueryInputPropsOptions,

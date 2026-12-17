@@ -1,33 +1,42 @@
 import { getLogger } from "../logging";
+import { connectSearchSubmit, supersedeSearchSubmit } from "../search/search-submit";
 import { loadStandardEvents } from "../shopify-scripts/load-standard-events";
 import { VIEW_EVENT_TAG_NAME } from "../shopify-scripts/view-event-element";
 import {
   createControlledStore,
+  isSearchData,
   type CollectionData,
   type CollectionHistoryStrategy,
   type CollectionStore,
+  type SearchCollectionData,
 } from "./collection";
-import { createCollectionReconciler } from "./reconciler";
+import { createBrowseReconciler } from "./reconciler";
 import {
   collectionUpdateSpec,
-  createCollectionUpdatePayload,
   createUpdateEvents,
+  guard,
+  searchUpdateSpec,
   type BrowseState,
 } from "./update-events";
-import { browseStateEqual } from "./url";
+import { browseStateEqual, collectionSearchEqual } from "./url";
 
 const log = getLogger("collection");
 
+type PageData = CollectionData | SearchCollectionData;
+
 /** Options for `createCollectionController`. */
-export interface CreateCollectionControllerOptions {
-  /** The collection that your loader fetched. */
-  data: CollectionData;
+export interface CreateCollectionControllerOptions<Data extends PageData = PageData> {
+  /**
+   * The collection, or the search results, that your loader fetched. A search page passes
+   * `totalCount` in place of a handle.
+   */
+  data: Data;
   /** Current URL search string from your router, with or without a leading `?`. */
   urlSearch: string;
   /**
-   * Navigates your router to the search string after the customer changes the filters or the
-   * sort. The string starts with `?`, or is empty when no params remain. Push a new history entry
-   * for `push`, and replace the current entry for `replace`.
+   * Navigates your router to the search string after the customer changes the filters, the sort,
+   * or the search term. The string starts with `?`, or is empty when no params remain. Push a new
+   * history entry for `push`, and replace the current entry for `replace`.
    */
   navigate: (searchString: string, strategy: CollectionHistoryStrategy) => void;
 }
@@ -42,7 +51,7 @@ export type CollectionControllerStore = Omit<
 >;
 
 /** The collection store of a page, kept in sync with the URL and your loader data. */
-export interface CollectionController {
+export interface CollectionController<Data extends PageData = PageData> {
   /** The store of the page. It stays the same for the life of the controller. */
   store: CollectionControllerStore;
   /**
@@ -60,7 +69,7 @@ export interface CollectionController {
    * It can call `navigate` before it returns. With signals, call it outside a tracked scope, such
    * as in Svelte `untrack` or Solid `on`.
    */
-  update(input: { urlSearch: string; data: CollectionData }): void;
+  update(input: { urlSearch: string; data: Data }): void;
   /**
    * Stops the events and rejects the pending update promises with an `AbortError`.
    *
@@ -90,9 +99,9 @@ export function suppressCollectionViewEvent(store: CollectionControllerStore): (
 }
 
 /**
- * Creates the collection store of a collection page, and keeps it in sync with the URL and your
- * loader data. Use it on a framework without a Hydrogen binding. In React and Vue,
- * `CollectionProvider` uses it for you.
+ * Creates the collection store of a collection page or a search page, and keeps it in sync with
+ * the URL and your loader data. Use it on a framework without a Hydrogen binding. In React and
+ * Vue, `CollectionProvider` uses it for you.
  *
  * The controller sends Shopify's Standard Events from the document, or from the submitted form
  * while the form is on the page:
@@ -101,9 +110,13 @@ export function suppressCollectionViewEvent(store: CollectionControllerStore): (
  *   sort change of the customer. The update promise resolves with the `productsCount` of the new
  *   data. Without `initializeShopifyScripts`, which registers the view element, the controller
  *   sends no view event.
+ * - On a search page: `shopify:search:update` for each change of the search term, the filters, or
+ *   the sort. An empty search term sends no event. The promise resolves with the `totalCount` of
+ *   the new data.
  *
  * A change from the URL, such as on back or forward navigation, sends no event and rejects the
- * pending promises with an `AbortError`. A promise rejects with a `TimeoutError` after 30 seconds.
+ * pending promises with an `AbortError`. A new search term also rejects the pending promises of
+ * the earlier term with an `AbortError`. A promise rejects with a `TimeoutError` after 30 seconds.
  *
  * @param options - The loader data, the current URL search string, and the navigate function.
  * @returns The controller with the store, `update()`, and `destroy()`.
@@ -121,11 +134,27 @@ export function suppressCollectionViewEvent(store: CollectionControllerStore): (
  * ```
  * @publicDocs
  */
+export function createCollectionController(
+  options: CreateCollectionControllerOptions<CollectionData>,
+): CollectionController<CollectionData>;
+/** On a search page, `update()` takes only search data. */
+export function createCollectionController(
+  options: CreateCollectionControllerOptions<SearchCollectionData>,
+): CollectionController<SearchCollectionData>;
+/**
+ * With data of either kind, such as in a binding, `update()` takes data of either kind. It throws a
+ * `TypeError` when the kind changes: create a new controller when the page changes between a
+ * collection page and a search page.
+ */
+export function createCollectionController(
+  options: CreateCollectionControllerOptions,
+): CollectionController;
 export function createCollectionController({
   data,
   urlSearch,
   navigate,
 }: CreateCollectionControllerOptions): CollectionController {
+  const search = isSearchData(data);
   // A copy, so a caller that changes its data object in place, such as a Vue reactive object,
   // doesn't also change the data that `update()` compares with.
   let current = { ...data };
@@ -133,46 +162,37 @@ export function createCollectionController({
   let connected = false;
   // Changes on each start and stop, so a view event that waits for the module checks it.
   let generation = 0;
+  let submit: ReturnType<typeof connectSearchSubmit> | undefined;
   const suppression = { count: 0 };
   let warnedPartialData = false;
-  // The filters and sort of the last change.
+  // The search term, filters, and sort of the last change.
   let lastChange: BrowseState;
-  const updates = createUpdateEvents(collectionUpdateSpec);
+  const updates = search
+    ? createUpdateEvents(searchUpdateSpec)
+    : createUpdateEvents(collectionUpdateSpec);
 
   const { store, reinit } = createControlledStore(data, urlSearch, (state, source, form) =>
     guard(() => {
-      if (source === "settle") return settle();
+      if (source === "settle") return updates.resolve(current, state);
       if (browseStateEqual(state, lastChange)) return;
       lastChange = state;
-      const payload = connected && source === "action" && createPayload(state);
-      if (!payload) return updates.abort();
-      updates.send(payload, () => (form?.isConnected ? form : document));
-    }),
+      if (!connected || source !== "action") return updates.abort();
+      if (search) supersedeSearchSubmit(state.query);
+      updates.send(current, state, () => (form?.isConnected ? form : document));
+    }, "collection events failed"),
   );
   lastChange = store.getState();
   viewSuppressions.set(store, suppression);
 
-  const reconciler = createCollectionReconciler(
+  const reconciler = createBrowseReconciler(
     { getStore: () => store, readUrlSearch: () => currentUrlSearch, emitChange: navigate },
     urlSearch,
+    search,
   );
   store.setOnBrowseChange(reconciler.handleBrowseChange);
 
-  const createPayload = (state: BrowseState) => {
-    const { id, handle, productsCount } = current;
-    if (id === undefined || productsCount === undefined) return undefined;
-    return createCollectionUpdatePayload({ id, handle, productsCount }, state);
-  };
-
-  const settle = () => {
-    const count = current.productsCount;
-    // The store is idle after this settle, so no later data resolves the pending updates.
-    if (count === undefined) return updates.abort();
-    updates.resolve({ productsCount: count });
-  };
-
   const sendView = () => {
-    if (typeof customElements === "undefined") return;
+    if (typeof customElements === "undefined" || isSearchData(current)) return;
     const { id, handle, productsCount } = current;
     if (id === undefined || productsCount === undefined) return;
     const viewGeneration = generation;
@@ -185,13 +205,13 @@ export function createCollectionController({
           document.dispatchEvent(
             new CollectionViewEvent({ collection: { id, handle, productsCount } }),
           );
-        }),
+        }, "collection events failed"),
       () => {},
     );
   };
 
-  const warnOnPartialData = (next: CollectionData) => {
-    if (warnedPartialData) return;
+  const warnOnPartialData = (next: PageData) => {
+    if (warnedPartialData || isSearchData(next)) return;
     if ((next.id === undefined) === (next.productsCount === undefined)) return;
     warnedPartialData = true;
     log.warn(
@@ -203,27 +223,45 @@ export function createCollectionController({
     connected = true;
     generation++;
     sendView();
+    if (search) {
+      // Loads the module ahead, so the first update event dispatches right away from its form.
+      if (typeof document !== "undefined") loadStandardEvents().catch(() => {});
+      // The data counts only once it matches the URL, as the store settles only then.
+      submit = connectSearchSubmit(store, () =>
+        isSearchData(current) && collectionSearchEqual(current.dataSearch, currentUrlSearch, true)
+          ? { totalCount: current.totalCount }
+          : undefined,
+      );
+    }
   };
+
+  // Data that matches the URL can arrive while the store is already idle, such as on a page that
+  // kept earlier results, so no store change checks the search submission. `update()` checks it.
+  const checkSubmit = () => submit?.check();
 
   return {
     store,
     update(input) {
+      if (isSearchData(input.data) !== search) {
+        throw new TypeError(
+          "Create a new collection controller when the page changes between a collection page and a search page.",
+        );
+      }
       if (__DEV__) warnOnPartialData(input.data);
       const previous = current;
       const previousUrlSearch = currentUrlSearch;
       current = { ...input.data };
       currentUrlSearch = input.urlSearch;
-      const newCollection = input.data.handle !== previous.handle;
+      const newCollection = !search && input.data.handle !== previous.handle;
       if (newCollection) {
         updates.abort();
-        reinit(input.data.handle, input.urlSearch);
+        reinit(input.data.handle ?? "", input.urlSearch);
         lastChange = store.getState();
         reconciler.reset(input.urlSearch);
         generation++;
         if (connected) sendView();
       }
       const starting = !connected;
-      if (starting) start();
       if (
         starting ||
         newCollection ||
@@ -232,21 +270,18 @@ export function createCollectionController({
       ) {
         reconciler.reconcile(input.urlSearch, input.data.dataSearch);
       }
+      // After the first reconcile, so a pending search submission checks the term of this URL, not
+      // the term that the store kept while the controller was stopped.
+      if (starting) start();
+      checkSubmit();
     },
     destroy() {
       if (!connected) return;
       connected = false;
       generation++;
+      submit?.stop();
+      submit = undefined;
       updates.stop();
     },
   };
-}
-
-// Analytics must never stop the navigation or the store updates.
-function guard(run: () => void): void {
-  try {
-    run();
-  } catch (error) {
-    log.error("collection events failed", { error });
-  }
 }

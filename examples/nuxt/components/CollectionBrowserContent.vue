@@ -218,7 +218,7 @@ function visibleFilters(filters: AvailableFilter[]) {
 </script>
 
 <template>
-  <main class="mx-auto max-w-[1480px] px-6 py-16 md:py-20">
+  <main id="main-content" tabindex="-1" class="mx-auto max-w-[1480px] px-6 py-16 md:py-20">
     <!-- Header -->
     <header class="max-w-2xl">
       <h1 class="text-6xl font-black tracking-tight md:text-8xl">{{ title }}</h1>

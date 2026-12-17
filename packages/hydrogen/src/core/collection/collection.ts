@@ -7,9 +7,9 @@ import {
   filterEquals,
   getFilterRemovalUrl,
   isDirectionalSortKey,
-  parseCollectionParams,
+  parseBrowseParams,
   parseSortByValue,
-  serializeCollectionParams,
+  serializeBrowseParams,
 } from "./url";
 
 /** How the router records a collection navigation in the browser history. */
@@ -24,9 +24,7 @@ export type CollectionActionOptions = {
 /** The collection and the search string that your loader fetched products for. */
 export type CollectionData = {
   /**
-   * Collection handle, such as `shoes`.
-   *
-   * On search pages, pass a handle such as `search:${term}` to keep separate filter and sort state for each search term. When the handle changes, the collection provider reads the filters and sort from the URL again.
+   * Collection handle, such as `shoes`. When the handle changes, the collection provider reads the filters and sort from the URL again.
    */
   handle: string;
   /**
@@ -44,6 +42,24 @@ export type CollectionData = {
    * Number of products that the page shows, from the same data as the results. The Storefront API has no product total for a collection.
    */
   productsCount?: number;
+  totalCount?: never;
+};
+
+/**
+ * The search string that your search page loader fetched results for, and the total number of results.
+ */
+export type SearchCollectionData = {
+  /**
+   * Search string that your loader used for the Storefront API query, with or without a leading `?`.
+   *
+   * Pass the exact string. The status stays `loading` until this string and the URL search hold the same search term, filters, sort key, and sort direction.
+   */
+  dataSearch: string;
+  /**
+   * Total number of results, from the `totalCount` field of the Storefront API `search` query. Pass `undefined` when the loader ran no search, such as for an empty search term.
+   */
+  totalCount: number | undefined;
+  handle?: never;
 };
 
 /**
@@ -92,7 +108,7 @@ export type CollectionStore = {
   setSortKey(sortKey: ProductCollectionSortKeys, reverse?: boolean): void;
 
   /**
-   * Clears all filters, restores the collection's default sort, and sets the status to `loading`.
+   * Clears all filters, restores the collection's default sort, and sets the status to `loading`. On a search page, the search term stays.
    * Pass `{ history: "push" }` to make the navigation add a history entry, such as for a link that the change replaces.
    */
   reset(): void;
@@ -116,7 +132,7 @@ export type CollectionStore = {
 
   /**
    * Returns the filters and sort as URL search params.
-   * The result holds only the `filter.*` and `sort_by` keys.
+   * The result holds only the `filter.*` and `sort_by` keys, and on a search page the `q` key when the search term isn't empty.
    */
   serializeToParams(): URLSearchParams;
 
@@ -130,7 +146,7 @@ export type CollectionStore = {
 
   /**
    * Applies a submitted filter form to the store.
-   * The form's filter fields replace the active filters. The sort changes only when the form includes a `sort_by` field.
+   * The form's filter fields replace the active filters. The sort changes only when the form includes a `sort_by` field. On a search page, the search term changes only when the form includes a `q` field.
    *
    * Call `event.preventDefault()` first, or the browser submits the form and leaves the page. The method throws a `TypeError` when the event target isn't a form element.
    */
@@ -206,9 +222,14 @@ export type StoreChangeListener = (
 type CollectionStoreContext = {
   observable: ReturnType<typeof createObservable<CollectionState>>;
   handle: string;
+  /** `true` for a search page store, which owns the `q` search term. */
+  search: boolean;
   onBrowseChange: ((options: CollectionActionOptions) => void) | null;
   onChange?: StoreChangeListener;
 };
+
+/** The handle of every search page store. The store stays the same when the search term changes. */
+const SEARCH_STORE_HANDLE = "search";
 
 /**
  * A store and a function that starts it again for another collection.
@@ -222,26 +243,46 @@ export interface ControlledStore {
 }
 
 /**
- * Creates a collection store that reports the source of each change to `onChange`.
+ * Creates a collection or search page store that reports the source of each change to `onChange`.
  *
  * @internal
  */
 export function createControlledStore(
-  data: CollectionData,
+  data: CollectionData | SearchCollectionData,
   urlSearch: string,
   onChange: StoreChangeListener,
 ): ControlledStore {
-  const context = createContext({ data, urlSearch });
+  const search = isSearchData(data);
+  const context = createContext(
+    {
+      data: { handle: data.handle ?? SEARCH_STORE_HANDLE, dataSearch: data.dataSearch },
+      urlSearch,
+    },
+    search,
+  );
   context.onChange = onChange;
+  const store = createStoreFromContext(context);
   return {
-    store: createStoreFromContext(context),
+    store,
     reinit(handle, nextUrlSearch) {
       context.handle = handle;
       context.observable.setState(() =>
-        buildInitialState({ data: { handle, dataSearch: "" }, urlSearch: nextUrlSearch }),
+        buildInitialState({ data: { handle, dataSearch: "" }, urlSearch: nextUrlSearch }, search),
       );
     },
   };
+}
+
+/**
+ * Returns `true` for the data of a search page, which has no handle. Data with a handle, such as a
+ * `search:` handle, stays collection data, also with `totalCount`.
+ *
+ * @internal
+ */
+export function isSearchData(
+  data: CollectionData | SearchCollectionData,
+): data is SearchCollectionData {
+  return data.handle === undefined;
 }
 
 /**
@@ -264,18 +305,23 @@ export function createControlledStore(
  * @publicDocs
  */
 export function createCollectionStore(options: CreateCollectionStoreOptions): CollectionStore {
-  return createStoreFromContext(createContext(options));
+  return createStoreFromContext(createContext(options, false));
 }
 
-function createContext(options: CreateCollectionStoreOptions): CollectionStoreContext {
+function createContext(
+  options: CreateCollectionStoreOptions,
+  search: boolean,
+): CollectionStoreContext {
   return {
-    observable: createObservable<CollectionState>(buildInitialState(options)),
+    observable: createObservable<CollectionState>(buildInitialState(options, search)),
     handle: options.data.handle,
+    search,
     onBrowseChange: options.onBrowseChange ?? null,
   };
 }
 
 function createStoreFromContext(context: CollectionStoreContext): CollectionStore {
+  const { search } = context;
   return {
     getState: () => context.observable.state,
     subscribe: (listener) => context.observable.subscribe(listener),
@@ -287,9 +333,9 @@ function createStoreFromContext(context: CollectionStoreContext): CollectionStor
     matchesParams: (searchParams) => matchesParams(context, searchParams),
     syncFromParams: (searchParams) => syncFromParams(context, searchParams),
     settle: () => settleStore(context),
-    serializeToParams: () => serializeCollectionParams(context.observable.state),
+    serializeToParams: () => serializeBrowseParams(context.observable.state, search),
     getFilterRemovalUrl: (filter) =>
-      getFilterRemovalUrl(serializeCollectionParams(context.observable.state), filter),
+      getFilterRemovalUrl(serializeBrowseParams(context.observable.state, search), filter),
     handleFormSubmit: (event) => handleFormSubmit(context, event),
     setOnBrowseChange: (callback) => {
       context.onBrowseChange = callback;
@@ -299,12 +345,16 @@ function createStoreFromContext(context: CollectionStoreContext): CollectionStor
   };
 }
 
-function buildInitialState(options: CreateCollectionStoreOptions): CollectionState {
+function buildInitialState(
+  options: CreateCollectionStoreOptions,
+  search: boolean,
+): CollectionState {
   const base = createInitialCollectionState(options.data.handle);
 
-  const search = options.urlSearch ?? options.data.dataSearch;
-  if (search) {
-    const parsed = parseCollectionParams(new URLSearchParams(search));
+  const urlSearch = options.urlSearch ?? options.data.dataSearch;
+  if (urlSearch) {
+    const parsed = parseBrowseParams(new URLSearchParams(urlSearch), search);
+    base.query = parsed.query;
     base.filters = parsed.filters;
     base.sortKey = parsed.sortKey;
     base.reverse = parsed.reverse;
@@ -313,7 +363,7 @@ function buildInitialState(options: CreateCollectionStoreOptions): CollectionSta
   return base;
 }
 
-type BrowseChange = Partial<Pick<CollectionState, "filters" | "sortKey" | "reverse">>;
+type BrowseChange = Partial<Pick<CollectionState, "query" | "filters" | "sortKey" | "reverse">>;
 
 /**
  * Drops `reverse` for sort keys that do not support direction.
@@ -402,18 +452,19 @@ function resetStore(context: CollectionStoreContext, options?: CollectionActionO
 }
 
 function matchesParams(context: CollectionStoreContext, searchParams: URLSearchParams): boolean {
-  return collectionParamsMatchState(searchParams, context.observable.state);
+  return collectionParamsMatchState(searchParams, context.observable.state, context.search);
 }
 
 function syncFromParams(context: CollectionStoreContext, searchParams: URLSearchParams): void {
   if (matchesParams(context, searchParams)) return;
 
-  const parsed = parseCollectionParams(searchParams);
+  const parsed = parseBrowseParams(searchParams, context.search);
 
   // URL caught up to an in-flight browse change — align state without re-entering loading.
   if (context.observable.state.status === "loading") {
     context.observable.setState((prev) => ({
       ...prev,
+      query: parsed.query,
       filters: parsed.filters,
       sortKey: parsed.sortKey,
       reverse: parsed.reverse,
@@ -430,6 +481,7 @@ function syncFromParams(context: CollectionStoreContext, searchParams: URLSearch
   applyBrowseChange(
     context,
     {
+      query: parsed.query,
       filters: parsed.filters,
       sortKey: parsed.sortKey,
       reverse: parsed.reverse,
@@ -458,11 +510,15 @@ function handleFormSubmit(context: CollectionStoreContext, event: SubmitEvent): 
     }
   }
 
-  const parsed = parseCollectionParams(formParams);
+  const parsed = parseBrowseParams(formParams, context.search);
 
   const change: BrowseChange = {
     filters: normalizeFilters(parsed.filters),
   };
+
+  if (context.search && formParams.has("q")) {
+    change.query = parsed.query;
+  }
 
   if (formParams.has("sort_by")) {
     change.sortKey = parsed.sortKey;

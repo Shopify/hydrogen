@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { defineComponent, h, nextTick, ref } from "vue";
 
 import type * as CollectionModule from "../core/collection";
-import type { CollectionData, CollectionStore } from "../core/collection";
+import type { CollectionData, CollectionStore, SearchCollectionData } from "../core/collection";
 import { createCollectionController } from "../core/collection";
 import type { CollectionState } from "../core/collection/state";
 import {
@@ -32,6 +32,7 @@ function makeCollectionState(
 ): CollectionState {
   return {
     handle,
+    query: "",
     filters: [],
     sortKey: undefined,
     reverse: false,
@@ -181,6 +182,35 @@ describe("CollectionProvider", () => {
     expect(latestController.update).toHaveBeenCalledOnce();
   });
 
+  it("creates a new controller and destroys the old one for a switch between a collection and a search page", async () => {
+    const wrapper = mount(CollectionProvider, { props: { data: shoesData } });
+    const first = latestController;
+    const data: SearchCollectionData = { dataSearch: "q=hat", totalCount: 4 };
+
+    await wrapper.setProps({ data });
+
+    expect(createCollectionController).toHaveBeenCalledTimes(2);
+    expect(first.destroy).toHaveBeenCalledOnce();
+    expect(latestController.update).toHaveBeenCalledWith({ urlSearch: "", data });
+  });
+
+  it("keeps injected composables on the new store after a switch to a search page", async () => {
+    const Consumer = defineComponent(() => {
+      const query = useCollection((state) => state.query);
+      return () => h("span", { "data-testid": "query" }, query.value);
+    });
+    const wrapper = mount(CollectionProvider, {
+      props: { data: shoesData },
+      slots: { default: () => h(Consumer) },
+    });
+
+    await wrapper.setProps({ data: { dataSearch: "q=hat", totalCount: 4 } });
+    latestStore.setState(makeCollectionState("search", { query: "hat" }));
+    await nextTick();
+
+    expect(wrapper.find('[data-testid="query"]').text()).toBe("hat");
+  });
+
   it("doesn't update the controller on the server", async () => {
     const { renderToString } = await import("vue/server-renderer");
 
@@ -283,6 +313,28 @@ describe("CollectionProvider navigation", () => {
       reverse: true,
       status: "idle",
     });
+  });
+
+  it("follows a switch to a search page and back with a new controller each time", async () => {
+    const errorHandler = vi.fn();
+    const Consumer = defineComponent(() => {
+      const state = useCollection();
+      return () => h("span", { "data-testid": "state" }, JSON.stringify(state.value));
+    });
+    const wrapper = mount(CollectionProvider, {
+      props: { data: shoesData, urlSearch: "" },
+      slots: { default: () => h(Consumer) },
+      global: { config: { errorHandler } },
+    });
+    const state = () => JSON.parse(wrapper.find('[data-testid="state"]').text()) as CollectionState;
+
+    await wrapper.setProps({ urlSearch: "q=hat", data: { dataSearch: "q=hat", totalCount: 4 } });
+    expect(state()).toMatchObject({ query: "hat", status: "idle" });
+    await wrapper.setProps({ urlSearch: "", data: shoesData });
+
+    expect(errorHandler).not.toHaveBeenCalled();
+    expect(createCollectionController).toHaveBeenCalledTimes(3);
+    expect(state()).toMatchObject({ handle: "shoes", query: "", status: "idle" });
   });
 
   it("doesn't settle in the same step when the change handler moves the URL right away", async () => {

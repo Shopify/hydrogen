@@ -1,11 +1,6 @@
-import {
-  AnalyticsEvent,
-  createPredictiveSearchFormRegister,
-  getSortByValue,
-  withStorefrontRateLimit,
-} from "@shopify/hydrogen";
-import { CollectionProvider } from "@shopify/hydrogen/react";
-import { useEffect } from "react";
+import { AnalyticsEvent, getSortByValue, withStorefrontRateLimit } from "@shopify/hydrogen";
+import { CollectionProvider, useCollection, useCollectionForm } from "@shopify/hydrogen/react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useNavigation, useSearchParams } from "react-router";
 
 import {
@@ -110,13 +105,24 @@ function Breadcrumb() {
   );
 }
 
-const registerSearchForm = createPredictiveSearchFormRegister();
-
 function SearchHeader({ term }: { term: string }) {
+  const { formProps } = useCollectionForm();
+  // The search field follows the store term, which changes on submit, on Back and Forward, and on
+  // other changes of the URL term, but not when the results load. So the field keeps its focus and
+  // the text that the customer types while the results load.
+  const query = useCollection((state) => state.query);
+  const [draft, setDraft] = useState(query);
+  const [previousQuery, setPreviousQuery] = useState(query);
+  if (previousQuery !== query) {
+    setPreviousQuery(query);
+    setDraft(query);
+  }
+
   return (
     <div className="mb-8">
       <h1 className="type-display text-on-surface mb-6">Search</h1>
       <form
+        {...formProps()}
         action="/search"
         method="get"
         role="search"
@@ -134,10 +140,14 @@ function SearchHeader({ term }: { term: string }) {
             <img src="/icons/icon-search.svg" alt="" className="size-5" />
           </span>
           <input
-            key={term}
-            {...registerSearchForm("query")}
+            name="q"
+            type="search"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
             id="search-q"
-            defaultValue={term}
+            value={draft}
+            onChange={(event) => setDraft(event.currentTarget.value)}
             placeholder="Search"
             className="peer h-11 w-full ps-10 pe-14"
           />
@@ -154,10 +164,6 @@ function SearchHeader({ term }: { term: string }) {
       </form>
     </div>
   );
-}
-
-function searchTermHiddenInput(term: string) {
-  return <input type="hidden" name="q" value={term} />;
 }
 
 function ProductGrid({ products }: { products: readonly ProductNode[] }) {
@@ -179,12 +185,14 @@ function ProductGrid({ products }: { products: readonly ProductNode[] }) {
   );
 }
 
-function NoResults({ term }: { term: string }) {
+function NoResults({ term, hasActiveFilters }: { term: string; hasActiveFilters: boolean }) {
   return (
     <div aria-live="polite">
       <p className="type-body text-on-surface-secondary">No results for “{term}”</p>
       <p className="text-on-surface-secondary mt-2 text-sm">
-        Check your spelling or try a more general term.
+        {hasActiveFilters
+          ? "Try removing filters to see more results."
+          : "Check your spelling or try a more general term."}
       </p>
     </div>
   );
@@ -202,12 +210,16 @@ function SearchResults({ loaderData }: { loaderData: PerformedSearchData }) {
     loaderData.pageInfo,
     loaderData.dataSearch,
   );
+  const { searchTerm, hasActiveFilters } = loaderData;
   const defaultSortValue = getSortByValue("RELEVANCE", false);
-  const countText = `${nodes.length} results found for “${loaderData.searchTerm}”`;
-  const searchPath = `/search?q=${encodeURIComponent(loaderData.searchTerm)}`;
-  const hiddenQuery = searchTermHiddenInput(loaderData.searchTerm);
+  const countText = `${nodes.length} results found for “${searchTerm}”`;
+  const searchPath = `/search?q=${encodeURIComponent(searchTerm)}`;
 
-  if (nodes.length === 0) return <NoResults term={loaderData.searchTerm} />;
+  // Without filters, there is nothing to change but the term. With filters, keep the filter form
+  // and the active filter chips on the page, so the customer can remove a filter.
+  if (nodes.length === 0 && !hasActiveFilters) {
+    return <NoResults term={searchTerm} hasActiveFilters={false} />;
+  }
 
   return (
     <>
@@ -216,18 +228,18 @@ function SearchResults({ loaderData }: { loaderData: PerformedSearchData }) {
           <div className="sticky top-8">
             <h2 className="type-heading-sm text-on-surface mb-2">Filters</h2>
             <FacetForm
+              action="/search"
               availableFilters={loaderData.availableFilters}
               currencyCode={loaderData.currencyCode}
-              extraHiddenInputs={searchTermHiddenInput(loaderData.searchTerm)}
             />
           </div>
         </aside>
         <div>
           <Toolbar
+            action="/search"
             countText={countText}
             sortOptions={SEARCH_SORT_OPTIONS}
             defaultSortValue={defaultSortValue}
-            extraHiddenInputs={hiddenQuery}
           />
           <ActiveFilterChips
             availableFilters={loaderData.availableFilters}
@@ -240,7 +252,11 @@ function SearchResults({ loaderData }: { loaderData: PerformedSearchData }) {
             aria-busy={isUpdating}
             className={`motion-safe:transition-opacity motion-safe:duration-150 ${isUpdating ? "opacity-60" : "opacity-100"}`}
           >
-            <ProductGrid products={nodes} />
+            {nodes.length > 0 ? (
+              <ProductGrid products={nodes} />
+            ) : (
+              <NoResults term={searchTerm} hasActiveFilters />
+            )}
           </div>
           <LoadMore
             pageInfo={pageInfo}
@@ -252,9 +268,9 @@ function SearchResults({ loaderData }: { loaderData: PerformedSearchData }) {
         </div>
       </div>
       <FilterDrawer
+        action="/search"
         availableFilters={loaderData.availableFilters}
         currencyCode={loaderData.currencyCode}
-        extraHiddenInputs={searchTermHiddenInput(loaderData.searchTerm)}
       />
     </>
   );
@@ -266,7 +282,10 @@ export default function SearchRoute({ loaderData }: Route.ComponentProps) {
 
   return (
     <CollectionProvider
-      data={{ handle: `search:${loaderData.searchTerm}`, dataSearch: loaderData.dataSearch }}
+      data={{
+        totalCount: loaderData.performed ? loaderData.totalCount : undefined,
+        dataSearch: loaderData.dataSearch,
+      }}
       urlSearch={searchParams.toString()}
       onChange={(search, strategy) =>
         void navigate({ search }, { replace: strategy === "replace", preventScrollReset: true })

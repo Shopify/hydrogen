@@ -101,16 +101,20 @@ This helper is only an adapter from Storefront API `FilterValue.input` to Hydrog
 
 ## Search Pages
 
-Use the same component with a discriminated `mode`:
+Use the same component with a discriminated `mode`. Search pages pass no handle:
 
 ```tsx
-const handle = props.mode === "collection" ? props.handle : `search:${props.term}`;
+const data =
+  props.mode === "collection"
+    ? { id: props.id, handle: props.handle, productsCount: props.products.length, dataSearch: props.dataSearch }
+    : { totalCount: props.term ? props.totalCount : undefined, dataSearch: props.dataSearch };
 ```
 
 For search forms:
 
-- Render a separate search form with `name="q"`.
-- Inside the filter/sort form, include `<input type="hidden" name="q" value={term} />`.
+- Render the search box inside the provider as a `formProps()` form with `<input name="q">`. The store owns the term.
+- Inside the filter/sort form, include `{state.query ? <input type="hidden" name="q" value={state.query} /> : null}`, with `state` from `useCollection()`.
+- When a filtered search has no results, keep the filter form and the active filter chips on the page, so the customer can clear the filters. Check the filters of the loader data (`parseCollectionParams(new URLSearchParams(props.dataSearch)).filters`), not the store state, which changes before the new results load.
 - Use `SEARCH_SORT_OPTIONS` with `RELEVANCE` and `PRICE`; do not offer collection-only sorts.
 
 ## Links And Clear URLs

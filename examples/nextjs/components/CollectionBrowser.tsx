@@ -1,9 +1,9 @@
 "use client";
 
 import {
-  createPredictiveSearchFormRegister,
   getFilterRemovalUrl,
   getSortByValue,
+  parseCollectionParams,
   serializeCollectionParams,
   type ProductFilter,
 } from "@shopify/hydrogen";
@@ -15,7 +15,7 @@ import {
 } from "@shopify/hydrogen/react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 
 import { Breadcrumbs } from "@/components/Breadcrumbs";
 import { ProductCard, type ProductCardData } from "@/components/ProductCard";
@@ -24,6 +24,7 @@ import { content } from "@/lib/content";
 import { FilterGroup } from "@/lib/filters";
 import { formatPrice } from "@/lib/money";
 import type { CollectionAvailableFilter, SearchAvailableFilter } from "@/lib/queries";
+import { onSearchPageOpen } from "@/lib/search-page";
 
 /**
  * Shared collection/search browser (`hydrogen-collection-browser` /
@@ -53,8 +54,6 @@ export const SEARCH_SORT_OPTIONS = [
   { label: "Price, low to high", value: getSortByValue("PRICE", false) },
   { label: "Price, high to low", value: getSortByValue("PRICE", true) },
 ];
-
-const registerSearchField = createPredictiveSearchFormRegister();
 
 type PageInfo = { hasNextPage: boolean; endCursor?: string | null };
 type BrowserAvailableFilter = CollectionAvailableFilter | SearchAvailableFilter;
@@ -101,7 +100,10 @@ export function CollectionBrowser(props: CollectionBrowserProps) {
               productsCount: props.products.length,
               dataSearch: props.dataSearch,
             }
-          : { handle: `search:${props.term}`, dataSearch: props.dataSearch }
+          : {
+              totalCount: props.term ? props.totalCount : undefined,
+              dataSearch: props.dataSearch,
+            }
       }
       urlSearch={urlSearch}
       onChange={(search, strategy) => {
@@ -210,7 +212,7 @@ function CollectionPage(props: CollectionPageProps) {
 
           <ActiveFilterChips
             activeFilters={state.filters}
-            collectionPath={collectionPath}
+            path={collectionPath}
             currencyCode={currencyCode}
           />
 
@@ -259,7 +261,19 @@ function SearchPage(props: SearchPageProps) {
   const router = useRouter();
   const onNavigate = () => router.refresh();
   const isLoading = state.status === "loading";
+  // Use the filters of the loader data, not the optimistic store state, so the empty state
+  // matches the results on the page.
+  const hasLoaderFilters =
+    parseCollectionParams(new URLSearchParams(props.dataSearch)).filters.length > 0;
   const currencyCode = products[0]?.priceRange.minVariantPrice.currencyCode ?? "USD";
+  const noResults = (
+    <div className="py-12 text-center">
+      <p className="type-body text-on-surface">
+        {content.search.noResults.replace("{{ terms }}", `\u201c${term}\u201d`)}
+      </p>
+      <p className="text-on-surface-secondary mt-2 text-sm">{content.search.noResultsSuggestion}</p>
+    </div>
+  );
 
   return (
     <div className="max-w-page px-margin mx-auto w-full py-8">
@@ -269,19 +283,18 @@ function SearchPage(props: SearchPageProps) {
 
       <h1 className="type-display mb-6">{content.search.title}</h1>
 
-      {/* Search header form — real GET /search so it works without JS (F4). */}
-      <form action="/search" method="get" role="search" className="mb-8 flex items-center gap-2">
+      {/* The `q` field changes the search term. A real GET /search, so it works without JS. */}
+      <form
+        {...formProps()}
+        action="/search"
+        method="get"
+        role="search"
+        className="mb-8 flex items-center gap-2"
+      >
         <label htmlFor="search-q" className="sr-only">
           {content.search.label}
         </label>
-        <input
-          {...registerSearchField("query")}
-          id="search-q"
-          defaultValue={term}
-          key={term}
-          placeholder={content.search.placeholder}
-          className="number-reset rounded-button border-border h-11 max-w-md border px-3 text-sm"
-        />
+        <SearchTermInput />
         <button
           type="submit"
           className="rounded-button button-primary inline-flex h-11 items-center justify-center px-4 text-sm font-medium"
@@ -298,29 +311,29 @@ function SearchPage(props: SearchPageProps) {
         ) : null}
       </form>
 
-      {!term ? null : products.length === 0 ? (
-        <div className="py-12 text-center">
-          <p className="type-body text-on-surface">
-            {content.search.noResults.replace("{{ terms }}", `\u201c${term}\u201d`)}
-          </p>
-          <p className="text-on-surface-secondary mt-2 text-sm">
-            {content.search.noResultsSuggestion}
-          </p>
-        </div>
+      {!term ? null : products.length === 0 && !hasLoaderFilters ? (
+        noResults
       ) : (
+        // A filtered search with no results keeps the filters and the active filter chips, so the
+        // buyer can clear the filters.
         <form
           {...formProps()}
           method="get"
           action="/search"
           className="lg:grid lg:grid-cols-[240px_1fr] lg:gap-8"
-          key={`search-${term}`}
+          // Key on the store term, not the loader term: a new term remounts the form when the
+          // buyer submits it. This cancels a price that the buyer typed but did not submit, so it
+          // does not apply to the new term.
+          key={`search-${state.query}`}
         >
-          <input key="q" type="hidden" name="q" value={term} />
+          {/* Keeps the term without JavaScript. It follows the store, so a change while a new term
+          loads keeps the new term. */}
+          {state.query ? <input key="q" type="hidden" name="q" value={state.query} /> : null}
 
           {/* A SINGLE filter subtree (one set of inputs) so filter params are
-              never duplicated. Desktop: `<summary>` hidden, `<details open>`
-              shows groups as a static sidebar. Mobile: collapsible disclosure,
-              reachable without JS (F4). */}
+          never duplicated. Desktop: `<summary>` hidden, `<details open>`
+          shows groups as a static sidebar. Mobile: collapsible disclosure,
+          reachable without JS (F4). */}
           <details
             key="filters"
             open
@@ -359,21 +372,32 @@ function SearchPage(props: SearchPageProps) {
               <SortSelect isLoading={isLoading} options={SEARCH_SORT_OPTIONS} />
             </div>
 
-            <ul
-              role="list"
-              className="grid grid-cols-2 gap-x-1 gap-y-10 contain-paint lg:grid-cols-3"
-            >
-              {products.map((product, index) => (
-                <li key={product.id} className={isLoading ? "opacity-60" : ""}>
-                  <ProductCard
-                    product={product}
-                    context="search"
-                    loading={index < 3 ? "eager" : "lazy"}
-                    fetchPriority={index === 0 ? "high" : "auto"}
-                  />
-                </li>
-              ))}
-            </ul>
+            <ActiveFilterChips
+              activeFilters={state.filters}
+              path="/search"
+              term={term}
+              currencyCode={currencyCode}
+            />
+
+            {products.length === 0 ? (
+              noResults
+            ) : (
+              <ul
+                role="list"
+                className="grid grid-cols-2 gap-x-1 gap-y-10 contain-paint lg:grid-cols-3"
+              >
+                {products.map((product, index) => (
+                  <li key={product.id} className={isLoading ? "opacity-60" : ""}>
+                    <ProductCard
+                      product={product}
+                      context="search"
+                      loading={index < 3 ? "eager" : "lazy"}
+                      fetchPriority={index === 0 ? "high" : "auto"}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
 
             {pageInfo.hasNextPage ? (
               <div className="mt-8 text-center">
@@ -396,6 +420,65 @@ function SearchPage(props: SearchPageProps) {
         </form>
       )}
     </div>
+  );
+}
+
+// The search field follows the store term, which changes on submit, on Back and Forward, and on
+// other changes of the URL term, but not when the results load. So the field keeps its focus and
+// the text that the buyer types while the results load. The draft is local, so typing re-renders
+// only the field.
+function SearchTermInput() {
+  const query = useCollection((state) => state.query);
+  const searchParams = useSearchParams();
+  const search = searchParams.toString();
+  const urlQuery = searchParams.get("q")?.trim() ?? "";
+  const [draft, setDraft] = useState(query);
+  const [previousQuery, setPreviousQuery] = useState(query);
+  // A header search that the URL does not show yet: its term, and the URL search at its start.
+  const [opened, setOpened] = useState<{ query: string; search: string } | null>(null);
+  if (previousQuery !== query) {
+    setPreviousQuery(query);
+    setOpened(null);
+    // The field already shows the term of the header search, maybe with newer typing. Keep it.
+    if (query !== opened?.query) setDraft(query);
+  } else if (
+    opened &&
+    opened.search !== search &&
+    (opened.query !== urlQuery || opened.query === query)
+  ) {
+    // The first URL change ends the header search. When the URL has another term, such as after
+    // Back, the navigation stopped: show the term of the page.
+    setOpened(null);
+    if (opened.query !== urlQuery) setDraft(urlQuery);
+  }
+
+  // A header search replaces the draft at once, also for the term that the page shows already.
+  useEffect(
+    () =>
+      onSearchPageOpen((url) => {
+        const target = new URL(url, window.location.href).searchParams;
+        const current = new URLSearchParams(window.location.search).toString();
+        const term = target.get("q")?.trim() ?? "";
+        setDraft(term);
+        // A search for the URL that the page shows already changes no URL to wait for.
+        setOpened(target.toString() === current ? null : { query: term, search: current });
+      }),
+    [],
+  );
+
+  return (
+    <input
+      name="q"
+      type="search"
+      autoComplete="off"
+      autoCapitalize="off"
+      spellCheck={false}
+      id="search-q"
+      value={draft}
+      onChange={(event) => setDraft(event.currentTarget.value)}
+      placeholder={content.search.placeholder}
+      className="number-reset rounded-button border-border h-11 max-w-md border px-3 text-sm"
+    />
   );
 }
 
@@ -477,28 +560,36 @@ function FilterSidebar({
 
 function ActiveFilterChips({
   activeFilters,
-  collectionPath,
+  path,
+  term,
   currencyCode,
 }: {
   activeFilters: ProductFilter[];
-  collectionPath: string;
+  path: string;
+  /** Search term that the links keep on the search page. */
+  term?: string;
   currencyCode: string;
 }) {
   const { toggleFilter, reset } = useCollectionActions();
   if (activeFilters.length === 0) return null;
+  const termParams = term ? [["q", term]] : [];
+  const clearAllHref = term ? `${path}?${new URLSearchParams(termParams)}` : path;
 
   return (
     <ul role="list" className="flex flex-wrap gap-2">
       {activeFilters
         .filter((filter) => describeFilter(filter, currencyCode) !== "")
         .map((filter, index) => {
-          const currentParams = serializeCollectionParams({
-            filters: activeFilters,
-            sortKey: undefined,
-            reverse: false,
-          });
+          const currentParams = new URLSearchParams([
+            ...termParams,
+            ...serializeCollectionParams({
+              filters: activeFilters,
+              sortKey: undefined,
+              reverse: false,
+            }),
+          ]);
           const removal = getFilterRemovalUrl(currentParams, filter);
-          const href = removal === "?" ? collectionPath : `${collectionPath}${removal}`;
+          const href = removal === "?" ? path : `${path}${removal}`;
           const filterLabel = describeFilter(filter, currencyCode);
           return (
             <li key={`${filter.toString()}-${index}`}>
@@ -520,7 +611,7 @@ function ActiveFilterChips({
         })}
       <li>
         <Link
-          href={collectionPath}
+          href={clearAllHref}
           onClick={(event) => {
             if (!isPlainClick(event)) return;
             event.preventDefault();

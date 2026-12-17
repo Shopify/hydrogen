@@ -201,6 +201,7 @@ function CollectionBody({
         <div className="sticky top-8">
           <h2 className="type-heading-sm text-on-surface mb-2">Filters</h2>
           <FacetForm
+            action={collectionPath}
             availableFilters={loaderData.availableFilters}
             currencyCode={loaderData.currencyCode}
           />
@@ -208,6 +209,7 @@ function CollectionBody({
       </aside>
       <div>
         <Toolbar
+          action={collectionPath}
           countText={countText}
           sortOptions={COLLECTION_SORT_OPTIONS}
           defaultSortValue={defaultSortValue}
@@ -237,6 +239,7 @@ function CollectionBody({
           onLoad={loadMore}
         />
         <FilterDrawer
+          action={collectionPath}
           availableFilters={loaderData.availableFilters}
           currencyCode={loaderData.currencyCode}
         />

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { AvailableFilter, ProductFilter } from "@shopify/hydrogen";
 import {
-  createPredictiveSearchFormRegister,
   getSortByValue,
   getFilterRemovalUrl,
   isFilterInputActive,
@@ -10,7 +9,8 @@ import {
 } from "@shopify/hydrogen";
 
 import type { ProductCardData } from "~/components/ProductCard.vue";
-import { useCollection, useCollectionForm } from "~/storefront/collection";
+import { useCollection, useCollectionActions, useCollectionForm } from "~/storefront/collection";
+import { isPlainClick } from "~/utils/is-plain-click";
 
 const props = defineProps<{
   term: string;
@@ -26,10 +26,20 @@ const SORT_OPTIONS = [
   { label: "Price, high to low", value: getSortByValue("PRICE", true) },
 ];
 
-const registerSearchField = createPredictiveSearchFormRegister();
 const state = useCollection();
+const { toggleFilter, reset } = useCollectionActions();
 const { formProps } = useCollectionForm();
 const fProps = formProps();
+
+// The search box's unsubmitted text. A re-render keeps it. A new store term (a submit, Back or
+// Forward) replaces it, and so does a header search (see `discardDrafts`).
+const queryDraft = ref(state.value.query);
+watch(
+  () => state.value.query,
+  (query) => {
+    queryDraft.value = query;
+  },
+);
 
 const currentSortValue = computed(() => {
   const s = state.value;
@@ -85,35 +95,71 @@ for (const bound of ["min", "max"] as const) {
   );
 }
 
-function restoreHistoryPrice() {
+// Discards an unsubmitted price, and shows the price bounds of `filters`.
+function resetPriceDraft(filters: ProductFilter[]) {
   cancelPriceSubmit();
-  const { filters } = parseCollectionParams(new URLSearchParams(window.location.search));
   const price = filters.find((filter) => filter.price)?.price;
   priceDraft.min = String(price?.min ?? "");
   priceDraft.max = String(price?.max ?? "");
 }
 
+function restoreHistoryPrice() {
+  resetPriceDraft(parseCollectionParams(new URLSearchParams(window.location.search)).filters);
+}
+
+// A header search starts over, as a page load would: it discards the unsubmitted term and price,
+// and stops a pending price submit. A search for the URL on screen doesn't navigate, so the
+// navigation guard below doesn't see it. PredictiveSearchCombobox sends the event.
+function discardDrafts() {
+  queryDraft.value = state.value.query;
+  resetPriceDraft(state.value.filters);
+}
+
+// The search term as the store and the server read it: the first `q`, trimmed. Vue Router's
+// `query.q` is a new array for each navigation when `q` repeats.
+function searchTerm(params: URLSearchParams) {
+  return (params.get("q") ?? "").trim();
+}
+
 let removeNavigationGuard: (() => void) | undefined;
 onMounted(() => {
   removeNavigationGuard = router.beforeEach((to, from) => {
-    const params = new URL(to.fullPath, window.location.origin).searchParams;
+    const toParams = new URL(to.fullPath, window.location.origin).searchParams;
+    const fromParams = new URL(from.fullPath, window.location.origin).searchParams;
+    const destination = parseCollectionParams(toParams);
     // A form-driven navigation already applied these bounds. Keep newer typing.
     if (
       to.path !== from.path ||
-      to.query.q !== from.query.q ||
-      serializeCollectionParams(parseCollectionParams(params)).toString() !==
-        currentParams.value.toString()
+      searchTerm(toParams) !== searchTerm(fromParams) ||
+      serializeCollectionParams(destination).toString() !== currentParams.value.toString()
     ) {
-      restoreHistoryPrice();
+      // Reads the destination: `window.location` still has the URL before the navigation.
+      resetPriceDraft(destination.filters);
     }
   });
   window.addEventListener("popstate", restoreHistoryPrice);
+  window.addEventListener("header-search", discardDrafts);
 });
 onBeforeUnmount(() => {
   cancelPriceSubmit();
   removeNavigationGuard?.();
   window.removeEventListener("popstate", restoreHistoryPrice);
+  window.removeEventListener("header-search", discardDrafts);
 });
+
+function removeFilter(event: MouseEvent, filter: ProductFilter) {
+  if (!isPlainClick(event)) return;
+  event.preventDefault();
+  toggleFilter(filter, { history: "push" });
+  resetPriceDraft(state.value.filters);
+}
+
+function clearAll(event: MouseEvent) {
+  if (!isPlainClick(event)) return;
+  event.preventDefault();
+  reset({ history: "push" });
+  resetPriceDraft(state.value.filters);
+}
 
 function onPriceInput(event: Event, bound: "min" | "max") {
   const input = event.target as HTMLInputElement;
@@ -196,7 +242,7 @@ function visibleFilters(filters: AvailableFilter[]) {
 </script>
 
 <template>
-  <main class="mx-auto max-w-[1480px] px-6 py-16 md:py-20">
+  <main id="main-content" tabindex="-1" class="mx-auto max-w-[1480px] px-6 py-16 md:py-20">
     <!-- Header -->
     <header class="max-w-2xl">
       <h1 class="text-6xl font-black tracking-tight md:text-8xl">Search</h1>
@@ -208,11 +254,15 @@ function visibleFilters(filters: AvailableFilter[]) {
       </p>
     </header>
 
-    <!-- Search form -->
-    <form method="get" action="/search" class="mt-8 flex max-w-xl gap-3">
+    <!-- Search form: a submit sets the store's term and clears the filters. The sort stays. -->
+    <form v-bind="fProps" method="get" action="/search" class="mt-8 flex max-w-xl gap-3">
       <input
-        v-bind="registerSearchField('query')"
-        :value="term"
+        v-model="queryDraft"
+        type="search"
+        name="q"
+        autocomplete="off"
+        autocapitalize="off"
+        :spellcheck="false"
         placeholder="Search products"
         class="min-w-0 flex-1 rounded border border-black/15 px-4 py-2 text-base"
       />
@@ -227,15 +277,19 @@ function visibleFilters(filters: AvailableFilter[]) {
     <!-- Empty state: no term -->
     <p v-if="!term" class="mt-12 text-lg text-black/60">Enter a search term to find products.</p>
 
-    <!-- Browse form (with filters/sort/grid) -->
+    <!-- Browse form (with filters/sort/grid). It stays on the page with no results, so the
+         customer can remove a filter. -->
     <form
       v-else
       v-bind="fProps"
       method="get"
+      action="/search"
       class="mt-12 flex gap-12"
       @submit.capture="cancelPriceSubmit"
     >
-      <input type="hidden" name="q" :value="term" />
+      <!-- Keeps the term without JavaScript. It follows the store, so a change while a new term
+           loads keeps the new term. -->
+      <input v-if="state.query" type="hidden" name="q" :value="state.query" />
 
       <!-- Filter sidebar -->
       <aside v-if="availableFilters.length > 0" class="hidden w-60 shrink-0 md:block">
@@ -310,14 +364,16 @@ function visibleFilters(filters: AvailableFilter[]) {
         <!-- Toolbar -->
         <div class="flex items-center justify-between border-b border-black/10 pb-4">
           <div class="flex items-center gap-4">
-            <NuxtLink
+            <!-- A plain link: a click resets the store, and the href serves clicks without
+                 JavaScript or with a modifier key. NuxtLink would navigate before the handler. -->
+            <a
               v-if="hasActiveFilters"
-              :to="searchPath"
-              @click="restoreHistoryPrice"
+              :href="searchPath"
+              @click="clearAll"
               class="text-sm text-black/60 underline hover:text-black"
             >
               Clear all
-            </NuxtLink>
+            </a>
             <span role="status" aria-live="polite" aria-atomic="true" class="text-sm text-black/40">
               {{ isLoading ? "Updating..." : "" }}
             </span>
@@ -342,16 +398,16 @@ function visibleFilters(filters: AvailableFilter[]) {
 
         <!-- Active filter chips -->
         <div v-if="hasActiveFilters" class="mt-4 flex flex-wrap gap-2">
-          <NuxtLink
+          <a
             v-for="filter in state.filters"
             :key="JSON.stringify(filter)"
-            :to="filterRemovalHref(filter)"
-            @click="restoreHistoryPrice"
+            :href="filterRemovalHref(filter)"
+            @click="removeFilter($event, filter)"
             class="inline-flex items-center gap-1.5 rounded-full bg-black/5 px-3 py-1 text-sm hover:bg-black/10"
           >
             {{ describeFilter(filter) }}
             <span aria-hidden="true">&times;</span>
-          </NuxtLink>
+          </a>
         </div>
 
         <!-- Product grid -->
@@ -370,14 +426,14 @@ function visibleFilters(filters: AvailableFilter[]) {
         <!-- Empty state: no results -->
         <div v-if="products.length === 0 && !isLoading" class="mt-16 text-center">
           <p class="text-lg text-black/60">No products found for "{{ term }}".</p>
-          <NuxtLink
+          <a
             v-if="hasActiveFilters"
-            :to="searchPath"
-            @click="restoreHistoryPrice"
+            :href="searchPath"
+            @click="clearAll"
             class="mt-4 inline-block text-sm font-semibold underline"
           >
             Clear all filters
-          </NuxtLink>
+          </a>
         </div>
       </div>
     </form>

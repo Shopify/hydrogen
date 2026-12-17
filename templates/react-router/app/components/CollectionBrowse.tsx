@@ -10,15 +10,7 @@ import {
   type ProductFilter,
 } from "@shopify/hydrogen";
 import { useCollection, useCollectionActions, useCollectionForm } from "@shopify/hydrogen/react";
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type CSSProperties,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { Link, useFetcher, useLocation } from "react-router";
 
 import { DEFAULT_MONEY_LOCALE, formatPrice } from "~/lib/money";
@@ -130,6 +122,13 @@ function hiddenInputsFromParams(params: URLSearchParams, exclude = new Set<strin
     if (exclude.has(name)) return [];
     return <input key={`${name}-${value}-${index}`} type="hidden" name={name} value={value} />;
   });
+}
+
+// Keeps the term without JavaScript. It follows the store, so a change while a new term loads
+// keeps the new term.
+function SearchTermInput() {
+  const { query } = useCollection();
+  return query ? <input type="hidden" name="q" value={query} /> : null;
 }
 
 function activeFilterParams(state: CollectionState) {
@@ -543,16 +542,16 @@ function FacetBody({
 }
 
 export function Toolbar({
+  action,
   countText,
   defaultSortValue,
   sortOptions,
-  extraHiddenInputs,
   filterDrawerId = FILTER_DRAWER_ID,
 }: {
+  action: string;
   countText: string;
   defaultSortValue: string;
   sortOptions: SortOption[];
-  extraHiddenInputs?: ReactNode;
   filterDrawerId?: string;
 }) {
   const state: CollectionState = useCollection();
@@ -584,9 +583,14 @@ export function Toolbar({
           {countText}
         </span>
       </div>
-      <form {...formProps()} method="get" className="flex min-w-0 items-center gap-2">
+      <form
+        {...formProps()}
+        method="get"
+        action={action}
+        className="flex min-w-0 items-center gap-2"
+      >
+        <SearchTermInput />
         {hiddenInputsFromParams(hiddenParams)}
-        {extraHiddenInputs}
         <label
           htmlFor="sort-by"
           className="text-on-surface-secondary shrink-0 text-sm whitespace-nowrap"
@@ -620,23 +624,25 @@ export function Toolbar({
 }
 
 export function FacetForm({
+  action,
   availableFilters,
   currencyCode,
-  extraHiddenInputs,
 }: {
+  action: string;
   availableFilters: readonly BrowseFilter[];
   currencyCode: string;
-  extraHiddenInputs?: ReactNode;
 }) {
   const state: CollectionState = useCollection();
   const { formProps } = useCollectionForm();
   const sort = currentSortValue(state);
 
   return (
-    <form {...formProps()} method="get">
+    <form {...formProps()} method="get" action={action}>
+      <SearchTermInput />
       {sort ? <input type="hidden" name="sort_by" value={sort} /> : null}
-      {extraHiddenInputs}
-      <div key={state.handle} className="divide-border divide-y">
+      {/* A new collection or a new search term remounts the facets. This cancels a price that
+      the customer typed but did not submit, so it does not apply to the new results. */}
+      <div key={`${state.handle}:${state.query}`} className="divide-border divide-y">
         {availableFilters.map((filter) => (
           <FacetGroup key={filter.id} filter={filter} state={state} currencyCode={currencyCode} />
         ))}
@@ -654,14 +660,14 @@ export function FacetForm({
 }
 
 export function FilterDrawer({
+  action,
   availableFilters,
   currencyCode,
-  extraHiddenInputs,
   id = FILTER_DRAWER_ID,
 }: {
+  action: string;
   availableFilters: readonly BrowseFilter[];
   currencyCode: string;
-  extraHiddenInputs?: ReactNode;
   id?: string;
 }) {
   return (
@@ -689,9 +695,9 @@ export function FilterDrawer({
         </div>
         <div className="flex-1 overflow-y-auto p-4">
           <FacetForm
+            action={action}
             availableFilters={availableFilters}
             currencyCode={currencyCode}
-            extraHiddenInputs={extraHiddenInputs}
           />
         </div>
       </div>
