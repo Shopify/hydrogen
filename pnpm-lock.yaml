@@ -317,8 +317,8 @@ importers:
         specifier: workspace:*
         version: link:../hydrogen-codegen
       '@shopify/oxygen-cli':
-        specifier: 6.0.1
-        version: 6.0.1(@oclif/core@4.8.3)(@shopify/cli-kit@5.0.0(@types/react@18.3.28))(graphql@16.14.2)
+        specifier: 6.0.2
+        version: 6.0.2(@oclif/core@4.8.3)(@shopify/cli-kit@5.0.0(@types/react@18.3.28))(graphql@16.14.2)
       ansi-escapes:
         specifier: ^6.2.0
         version: 6.2.1
@@ -2906,8 +2906,8 @@ packages:
     peerDependencies:
       graphql: ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0 || ^14.0.0 || ^15.0.0 || ^16.0.0
 
-  '@shopify/oxygen-cli@6.0.1':
-    resolution: {integrity: sha512-Xan1wRxXDOD9SzYv8DxYpcwVOIwSEqQYgW+BZhjbLrtK6kN4NvXUHEZ99C+kC+FgWiN/bvQw5MiSduf2gX7nWA==, tarball: https://registry.npmjs.org/@shopify/oxygen-cli/-/oxygen-cli-6.0.1.tgz}
+  '@shopify/oxygen-cli@6.0.2':
+    resolution: {integrity: sha512-7eVksXCL+K37w4XyUZuOhLTmPaKqjY7p3X25tJFl7x8HV0jxdMcDsGtNMJJjQaxFDmOMAxrZAZdz2I/7376zvw==, tarball: https://registry.npmjs.org/@shopify/oxygen-cli/-/oxygen-cli-6.0.2.tgz}
     engines: {node: '>=18.12.0'}
     os: [darwin, linux, win32]
     hasBin: true
@@ -11565,7 +11565,7 @@ snapshots:
       - encoding
       - graphql-sock
 
-  '@shopify/oxygen-cli@6.0.1(@oclif/core@4.8.3)(@shopify/cli-kit@5.0.0(@types/react@18.3.28))(graphql@16.14.2)':
+  '@shopify/oxygen-cli@6.0.2(@oclif/core@4.8.3)(@shopify/cli-kit@5.0.0(@types/react@18.3.28))(graphql@16.14.2)':
     dependencies:
       '@bugsnag/core': 8.9.0
       '@bugsnag/js': 8.9.0
