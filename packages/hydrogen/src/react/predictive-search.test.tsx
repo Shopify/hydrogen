@@ -8,9 +8,11 @@ import {
   useEffect,
   useLayoutEffect,
   useState,
+  type ButtonHTMLAttributes,
+  type FormHTMLAttributes,
   type ReactNode,
 } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type * as PredictiveSearchModule from "../core/predictive-search";
 import {
@@ -35,6 +37,11 @@ vi.mock("../core/predictive-search", async (importOriginal) => {
     ...actual,
     createPredictiveSearchStore: vi.fn(),
   };
+});
+
+vi.mock("../core/shopify-scripts/standard-events", async () => {
+  const { fakeStandardEvents } = await import("../core/collection/__tests__/fake-standard-events");
+  return { importStandardEventsFromCDN: () => Promise.resolve(fakeStandardEvents) };
 });
 
 type MockPredictiveSearchStore = PredictiveSearchStore & {
@@ -614,6 +621,209 @@ describe("usePredictiveSearchForm", () => {
     expect(form).not.toBeNull();
     fireEvent.submit(form as HTMLFormElement);
 
+    expect(latestStore.search).not.toHaveBeenCalled();
+  });
+
+  it("sends a search update and navigates with onNavigate to the search page URL of the trimmed term on submit, without the native submission or a search", async () => {
+    const onNavigate = vi.fn();
+    const events: Event[] = [];
+    const record = (event: Event) => events.push(event);
+    document.addEventListener("shopify:search:update", record);
+
+    function SearchForm() {
+      const { formProps, register } = usePredictiveSearchForm();
+      return createElement(
+        "form",
+        formProps({ onNavigate }),
+        createElement("input", { ...register("query"), defaultValue: "  snow boots " }),
+      );
+    }
+
+    render(
+      createElement(
+        LocaleProvider,
+        { locale: { country: "CA", language: "FR", pathPrefix: "/fr-ca" } },
+        createElement(PredictiveSearchProvider, null, createElement(SearchForm)),
+      ),
+    );
+    const form = screen.getByRole("search");
+    const submitted = fireEvent.submit(form);
+
+    expect(submitted).toBe(false);
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("/fr-ca/search?q=snow+boots");
+    expect(latestStore.search).not.toHaveBeenCalled();
+    await waitFor(() => expect(events).toHaveLength(1));
+    expect(events[0]).toMatchObject({ target: form, search: { query: "snow boots" } });
+    document.removeEventListener("shopify:search:update", record);
+    window.dispatchEvent(new Event("pagehide"));
+  });
+
+  it("navigates with onNavigate to the formaction of the clicked submit button with only its field, or to the form action", async () => {
+    const onNavigate = vi.fn();
+    const events: Event[] = [];
+    const submits: SubmitEvent[] = [];
+    const record = (event: Event) => events.push(event);
+    const recordSubmit = (event: SubmitEvent) => submits.push(event);
+    document.addEventListener("shopify:search:update", record);
+    document.addEventListener("submit", recordSubmit);
+
+    function SearchForm() {
+      const { formProps, register } = usePredictiveSearchForm();
+      return createElement(
+        "form",
+        formProps({ onNavigate }),
+        createElement("input", { ...register("query"), defaultValue: "hat" }),
+        createElement(
+          "button",
+          {
+            name: "sort_by",
+            value: "price-ascending",
+            formAction: "/fr-ca/search/sale?page=2#results",
+          },
+          "Cheapest",
+        ),
+        createElement("button", { name: "sort_by", value: "relevance" }, "Relevant"),
+      );
+    }
+
+    render(
+      createElement(
+        LocaleProvider,
+        { locale: { country: "CA", language: "FR", pathPrefix: "/fr-ca" } },
+        createElement(PredictiveSearchProvider, null, createElement(SearchForm)),
+      ),
+    );
+    const form = screen.getByRole("search");
+    const cheapest = screen.getByRole("button", { name: "Cheapest" });
+    act(() => cheapest.click());
+
+    expect(submits).toHaveLength(1);
+    expect(submits[0]).toMatchObject({ submitter: cheapest, defaultPrevented: true });
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith(
+      "/fr-ca/search/sale?q=hat&sort_by=price-ascending#results",
+    );
+    await waitFor(() => expect(events).toHaveLength(1));
+    expect(events[0]).toMatchObject({
+      target: form,
+      search: { query: "hat", sortKey: "PRICE" },
+    });
+
+    act(() => screen.getByRole("button", { name: "Relevant" }).click());
+
+    expect(submits[1]?.defaultPrevented).toBe(true);
+    expect(onNavigate).toHaveBeenLastCalledWith("/fr-ca/search?q=hat&sort_by=relevance");
+    expect(latestStore.search).not.toHaveBeenCalled();
+    document.removeEventListener("shopify:search:update", record);
+    document.removeEventListener("submit", recordSubmit);
+    window.dispatchEvent(new Event("pagehide"));
+  });
+
+  /** Clicks the submit button of a search form with `onNavigate`, and returns whether the submission stayed native. */
+  function submitWithOnNavigate(
+    onNavigate: (url: string) => unknown,
+    form: Omit<FormHTMLAttributes<HTMLFormElement>, "onSubmit">,
+    button: ButtonHTMLAttributes<HTMLButtonElement> = {},
+  ): boolean {
+    function SearchForm() {
+      const { formProps, register } = usePredictiveSearchForm();
+      return createElement(
+        "form",
+        formProps({ onNavigate, ...form }),
+        createElement("input", { ...register("query"), defaultValue: "hat" }),
+        createElement("button", button, "Search"),
+      );
+    }
+    const { container } = render(
+      createElement(PredictiveSearchProvider, null, createElement(SearchForm)),
+    );
+    let native = false;
+    const record = (event: Event) => {
+      native = !event.defaultPrevented;
+      event.preventDefault();
+    };
+    document.addEventListener("submit", record);
+    act(() => container.querySelector("button")?.click());
+    document.removeEventListener("submit", record);
+    window.dispatchEvent(new Event("pagehide"));
+    return native;
+  }
+
+  it.each([
+    ["a POST form", { method: "post" }, {}],
+    ["a form with another target", { target: "_blank" }, {}],
+    ["a submit button with formmethod POST", {}, { formMethod: "POST" }],
+    ["a submit button with another formtarget", {}, { formTarget: "results" }],
+  ] as const)("keeps the native submission of %s without onNavigate", (_, form, button) => {
+    const onNavigate = vi.fn();
+
+    expect(submitWithOnNavigate(onNavigate, form, button)).toBe(true);
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the native submission of a form that the page's base sends to another target", () => {
+    const onNavigate = vi.fn();
+    const base = document.createElement("base");
+    base.target = "results";
+    document.head.append(base);
+    onTestFinished(() => base.remove());
+
+    expect(submitWithOnNavigate(onNavigate, {})).toBe(true);
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it("navigates with onNavigate for a submit button that targets the current tab, with the whole hash of the action", () => {
+    const onNavigate = vi.fn();
+    const form = { action: "/fr-ca/find?old=1#results#row", target: "results" };
+
+    expect(submitWithOnNavigate(onNavigate, form, { formTarget: "_self" })).toBe(false);
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith("/fr-ca/find?q=hat#results#row");
+  });
+
+  it("does not navigate with onNavigate when an earlier submit handler prevents default", async () => {
+    const onNavigate = vi.fn();
+    const events: Event[] = [];
+    const record = (event: Event) => events.push(event);
+    document.addEventListener("shopify:search:update", record);
+
+    function SearchForm() {
+      const { formProps, register } = usePredictiveSearchForm();
+      return createElement(
+        "form",
+        formProps({ onNavigate, onSubmitCapture: (event) => event.preventDefault() }),
+        createElement("input", { ...register("query"), defaultValue: "hat" }),
+      );
+    }
+
+    render(createElement(PredictiveSearchProvider, null, createElement(SearchForm)));
+    fireEvent.submit(screen.getByRole("search"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(events).toHaveLength(0);
+    expect(latestStore.search).not.toHaveBeenCalled();
+    document.removeEventListener("shopify:search:update", record);
+  });
+
+  it("calls onSubmit without a search when an earlier submit handler prevents default", () => {
+    const onSubmit = vi.fn();
+
+    function SearchForm() {
+      const { formProps, register } = usePredictiveSearchForm();
+      return createElement(
+        "form",
+        formProps({
+          preventDefault: true,
+          onSubmit,
+          onSubmitCapture: (event) => event.preventDefault(),
+        }),
+        createElement("input", { ...register("query"), defaultValue: "hat" }),
+      );
+    }
+
+    render(createElement(PredictiveSearchProvider, null, createElement(SearchForm)));
+    fireEvent.submit(screen.getByRole("search"));
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.any(Object), "hat");
     expect(latestStore.search).not.toHaveBeenCalled();
   });
 

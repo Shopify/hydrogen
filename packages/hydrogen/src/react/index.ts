@@ -17,7 +17,12 @@ export {
   useCollectionActions,
   useCollectionForm,
 } from "./collection";
-export type { CollectionActions, CollectionProviderProps, CollectionData } from "./collection";
+export type {
+  CollectionActions,
+  CollectionProviderProps,
+  CollectionData,
+  SearchCollectionData,
+} from "./collection";
 export { LocaleProvider, useLocale } from "./locale";
 export type { LocaleProviderProps } from "./locale";
 export {
@@ -28,6 +33,7 @@ export {
 } from "./predictive-search";
 export type {
   PredictiveSearchActions,
+  PredictiveSearchFormNavigateOptions,
   PredictiveSearchFormPropsOptions,
   PredictiveSearchFormRegister,
   PredictiveSearchFormResult,

@@ -212,6 +212,7 @@ export type {
   CollectionStore,
   CreateCollectionStoreOptions,
   ReconcilerCallbacks,
+  SearchCollectionData,
   AvailableFilter,
   AvailableFilterValue,
   CollectionState,
@@ -294,6 +295,7 @@ export {
   createPredictiveSearchStore,
   getPredictiveSearchFormAttributes,
   getPredictiveSearchItemUrl,
+  getSearchLinkProps,
   getSearchResultUrl,
   makePredictiveSearchQueries,
   queryPredictiveSearch,
@@ -323,6 +325,7 @@ export type {
   PredictiveSearchStatus,
   PredictiveSearchStore,
   QueryPredictiveSearchOptions,
+  SearchLinkProps,
   SearchResultUrlOptions,
 } from "./predictive-search";
 

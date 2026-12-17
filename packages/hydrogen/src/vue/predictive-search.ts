@@ -25,6 +25,11 @@ import {
   type PredictiveSearchStore,
 } from "../core/predictive-search";
 import { PREDICTIVE_SEARCH_API_PATH } from "../core/predictive-search/constants";
+import {
+  isFormElement,
+  isSameTabGetSubmission,
+  navigateFromSearchForm,
+} from "../core/predictive-search/navigate";
 import { applyI18nPathPrefix } from "../core/standard-routes/path";
 import type {
   PredictiveSearchLimitScope,
@@ -55,6 +60,29 @@ export type PredictiveSearchFormPropsOptions = {
   preventDefault?: boolean;
   /** Runs on submit with the submit event and the search term. Calling preventDefault on the event cancels the native submission and the client-side search. */
   onSubmit?: (event: SubmitEvent, term: string) => void;
+  onNavigate?: never;
+  [key: string]: unknown;
+};
+
+/**
+ * Options for the form props function when the form opens the search page with your router on submit. You cannot pass `onSubmit` or `preventDefault` together with `onNavigate`.
+ *
+ * Accepts any form attribute. Attributes that you pass override the default action, method, and role.
+ */
+export type PredictiveSearchFormNavigateOptions = {
+  /**
+   * Opens the search page with your router, in place of a browser GET submission in the current
+   * tab, and sends Shopify's `shopify:search:update` event. A POST submission or another target,
+   * also from the button's `formmethod` or `formtarget` or from `<base target>`, stays with the
+   * browser. Gets the URL of the GET submission: the clicked submit button's `formaction`, or else
+   * the form's action, with the form fields, the button's name and value, and the trimmed term in
+   * `q`. Return your router's navigation promise, if any. The event starts at the form before
+   * `onNavigate` runs when the Standard Events module is loaded, and otherwise after the module
+   * loads, from the document when the form is gone.
+   */
+  onNavigate: (url: string) => unknown;
+  preventDefault?: never;
+  onSubmit?: never;
   [key: string]: unknown;
 };
 
@@ -68,7 +96,9 @@ export type PredictiveSearchQueryInputPropsOptions = {
 /** Functions that build a predictive search form that works without JavaScript. */
 export type PredictiveSearchFormResult = {
   /** Returns the form attributes, including the search action and a submit handler. */
-  formProps(options?: PredictiveSearchFormPropsOptions): Record<string, unknown>;
+  formProps(
+    options?: PredictiveSearchFormPropsOptions | PredictiveSearchFormNavigateOptions,
+  ): Record<string, unknown>;
   /** Returns the query input attributes, including an input handler that searches on every input event. The function accepts only the `query` field and throws for any other field name. */
   register: (
     field: "query",
@@ -287,16 +317,24 @@ export function usePredictiveSearchForm(): PredictiveSearchFormResult {
     };
   }
 
-  function formProps(options: PredictiveSearchFormPropsOptions = {}): Record<string, unknown> {
-    const { onSubmit, preventDefault, ...attributes } = options;
+  function formProps(
+    options: PredictiveSearchFormPropsOptions | PredictiveSearchFormNavigateOptions = {},
+  ): Record<string, unknown> {
+    const { onSubmit, onNavigate, preventDefault, ...attributes } = options;
 
     return {
       ...getPredictiveSearchFormAttributes(searchActionRef.value),
       ...attributes,
       onSubmit: (event: SubmitEvent) => {
-        const term = readPredictiveSearchFormTerm(
-          new FormData(event.currentTarget as HTMLFormElement),
-        );
+        const form = event.currentTarget;
+        // Spread on an element that isn't a form, the native submission goes on.
+        if (!isFormElement(form)) return;
+        if (onNavigate) {
+          if (event.defaultPrevented || !isSameTabGetSubmission(form, event.submitter)) return;
+          event.preventDefault();
+          return navigateFromSearchForm(form, onNavigate, event.submitter);
+        }
+        const term = readPredictiveSearchFormTerm(new FormData(form));
         onSubmit?.(event, term);
         if (event.defaultPrevented) return;
         if (!preventDefault) return;

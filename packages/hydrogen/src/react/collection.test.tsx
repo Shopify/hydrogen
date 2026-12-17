@@ -4,7 +4,7 @@ import { createElement, memo, type ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import type * as CollectionModule from "../core/collection";
-import type { CollectionData, CollectionStore } from "../core/collection";
+import type { CollectionData, CollectionStore, SearchCollectionData } from "../core/collection";
 import { createCollectionController } from "../core/collection";
 import type { CollectionState } from "../core/collection/state";
 import {
@@ -32,6 +32,7 @@ function makeCollectionState(
 ): CollectionState {
   return {
     handle,
+    query: "",
     filters: [],
     sortKey: undefined,
     reverse: false,
@@ -148,6 +149,21 @@ describe("CollectionProvider", () => {
     expect(createCollectionController).toHaveBeenCalledOnce();
     expect(latestController.update).toHaveBeenLastCalledWith({ urlSearch, data });
   });
+
+  it("creates a new controller and destroys the old one for a switch between a collection and a search page", () => {
+    let data: CollectionData | SearchCollectionData = shoesData;
+    const dynamicWrapper = ({ children }: { children: ReactNode }) =>
+      createElement(CollectionProvider, { data }, children);
+
+    const { rerender } = renderHook(() => useCollection(), { wrapper: dynamicWrapper });
+    const first = latestController;
+    data = { dataSearch: "q=hat", totalCount: 4 };
+    rerender();
+
+    expect(createCollectionController).toHaveBeenCalledTimes(2);
+    expect(first.destroy).toHaveBeenCalledOnce();
+    expect(latestController.update).toHaveBeenCalledWith({ urlSearch: "", data });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -234,6 +250,26 @@ describe("CollectionProvider navigation", () => {
       reverse: true,
       status: "idle",
     });
+  });
+
+  it("follows a switch to a search page and back with a new controller each time", () => {
+    let data: CollectionData | SearchCollectionData = shoesData;
+    let urlSearch = "";
+    const dynamicWrapper = ({ children }: { children: ReactNode }) =>
+      createElement(CollectionProvider, { data, urlSearch }, children);
+    const { result, rerender } = renderHook(() => useCollection(), { wrapper: dynamicWrapper });
+
+    data = { dataSearch: "q=hat", totalCount: 4 };
+    urlSearch = "q=hat";
+    rerender();
+    expect(result.current).toMatchObject({ query: "hat", status: "idle" });
+
+    data = shoesData;
+    urlSearch = "";
+    rerender();
+
+    expect(createCollectionController).toHaveBeenCalledTimes(3);
+    expect(result.current).toMatchObject({ handle: "shoes", query: "", status: "idle" });
   });
 });
 

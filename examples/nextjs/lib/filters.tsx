@@ -8,6 +8,7 @@ import {
 import { useCallback, useEffect, useRef, type CSSProperties, type ChangeEvent } from "react";
 
 import { content } from "./content";
+import { onSearchPageOpen } from "./search-page";
 
 type FilterSwatch = {
   color?: string | null;
@@ -202,8 +203,12 @@ export function PriceRangeFilter({
     form?.addEventListener("submit", cancelPriceSubmit, true);
     document.addEventListener("click", cancelOnNavigation, true);
     window.addEventListener("popstate", restoreHistoryPrice);
+    // A header search, such as one submitted with Enter, is not a link click. Stop the draft so
+    // that it does not submit the old term over the new search.
+    const removeSearchPageOpen = onSearchPageOpen(restoreHistoryPrice);
     return () => {
       cancelPriceSubmit();
+      removeSearchPageOpen();
       form?.removeEventListener("submit", cancelPriceSubmit, true);
       document.removeEventListener("click", cancelOnNavigation, true);
       window.removeEventListener("popstate", restoreHistoryPrice);

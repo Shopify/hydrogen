@@ -6,6 +6,7 @@ export type {
   CollectionHistoryStrategy,
   CollectionStore,
   CreateCollectionStoreOptions,
+  SearchCollectionData,
 } from "./collection";
 
 export type {

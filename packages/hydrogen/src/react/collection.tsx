@@ -22,18 +22,19 @@ import {
   type CollectionHistoryStrategy,
 } from "../core/collection";
 import type { CollectionState } from "../core/collection";
+import { isSearchData, type SearchCollectionData } from "../core/collection/collection";
 
 // The store and the loader data are separate, so a new `data` object re-renders only the
 // `CollectionView`, not every store consumer.
 const CollectionContext = createContext<CollectionControllerStore | null>(null);
-const CollectionDataContext = createContext<CollectionData | null>(null);
+const CollectionDataContext = createContext<CollectionData | SearchCollectionData | null>(null);
 
 /**
  * Props for `CollectionProvider`.
  */
 export interface CollectionProviderProps {
-  /** The collection and the search string that your loader fetched products for. */
-  data: CollectionData;
+  /** The loader data: `CollectionData` on a collection page, `SearchCollectionData` on a search page. */
+  data: CollectionData | SearchCollectionData;
   /**
    * Current URL search string from your router, with or without a leading `?`. Defaults to an empty string.
    * The provider reads the starting filters and sort from the string. When the string changes, including on back and forward navigation, the provider updates the filters and sort.
@@ -44,7 +45,7 @@ export interface CollectionProviderProps {
    *
    * The search string starts with `?`, or is empty when no params remain.
    *
-   * Use `strategy` to push a new history entry or replace the current entry. The strategy is the `history` option of the collection action when the action sets it. Otherwise, the strategy is `replace` when the URL already has search params, and `push` when it has none. A change back to the current URL, and a navigation again to the latest target after rapid changes, always use `replace`, also with `history: "push"`.
+   * Use `strategy` to push a new history entry or replace the current entry. The strategy is the `history` option of the collection action when the action sets it. Otherwise, the strategy is `push` for a new search term, `replace` when the URL already has search params, and `push` when it has none. A change back to the current URL, and a navigation again to the latest target after rapid changes, always use `replace`, also with `history: "push"`.
    */
   onChange?: (searchString: string, strategy: CollectionHistoryStrategy) => void;
   /** Content that reads and changes collection state through the collection hooks. */
@@ -57,6 +58,8 @@ export interface CollectionProviderProps {
  * The provider sets the status back to `idle` when your loader data matches the URL. When the collection handle changes, such as on navigation to a different collection, the provider reads the filters and sort from the URL again.
  *
  * With `id` and `productsCount` in `data`, the provider sends Shopify's `shopify:collection:view` event on mount and for each new handle, and the `shopify:collection:update` event for each filter or sort change. The update promise resolves with the `productsCount` of the new data. A `CollectionView` inside the provider sends the view event in place of the provider. Without `ShopifyScripts`, which registers the view element, the provider sends no view event. The view event uses the `data` at mount and at each new handle, so render the provider after your data arrives.
+ *
+ * On a search page, pass `totalCount` in `data` instead of a handle. A submitted `formProps()` form with a `q` field then changes the search term, and the status stays `loading` until `dataSearch` holds the new term. For each change of the term, the filters, or the sort, the provider sends Shopify's `shopify:search:update` event. Its promise resolves with the new `totalCount` when the results arrive. The provider sends no event when the new term is empty.
  *
  * The events start at the submitted form while it is on the page, and at the document otherwise. See `createCollectionController` for when the promises reject.
  *
@@ -74,6 +77,7 @@ export function CollectionProvider({
 }: CollectionProviderProps) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const isSearch = isSearchData(data);
 
   const controller = useMemo(
     () =>
@@ -82,8 +86,8 @@ export function CollectionProvider({
         urlSearch,
         navigate: (search, strategy) => onChangeRef.current?.(search, strategy),
       }),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `update()` gives the controller new data
-    [],
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `update()` gives the controller new data; only a switch between a collection and a search page needs a new store
+    [isSearch],
   );
 
   useLayoutEffect(() => {
@@ -116,7 +120,7 @@ function useRequiredStore(hookName: string): CollectionControllerStore {
  */
 export function useOptionalCollection(): {
   store: CollectionControllerStore;
-  data: CollectionData;
+  data: CollectionData | SearchCollectionData;
 } | null {
   const store = useContext(CollectionContext);
   const data = useContext(CollectionDataContext);
@@ -230,7 +234,7 @@ export function useCollectionActions(): CollectionActions {
  * Spread the result of `formProps()` on the form. On submit, the props cancel the browser submission and apply the form's filter and sort fields.
  * The `beforeSubmit` callback runs first, and calling `preventDefault()` in `beforeSubmit` skips the update. The `afterSubmit` callback runs after the update.
  *
- * Render the form with `method="get"` and an explicit `action`, which keeps the form working before JavaScript loads. On search pages, keep `q` as a hidden input inside the form. The hook throws outside `CollectionProvider`.
+ * Render the form with `method="get"` and an explicit `action`, which keeps the form working before JavaScript loads. On search pages, a `q` field changes the search term, and a form without a `q` field keeps the current term. The hook throws outside `CollectionProvider`.
  *
  * @returns An object with a `formProps()` function. Call the function with optional `beforeSubmit` and `afterSubmit` callbacks, and spread the result on the form.
  * @example
@@ -267,4 +271,4 @@ export function useCollectionForm() {
   return { formProps };
 }
 
-export type { CollectionActions, CollectionData };
+export type { CollectionActions, CollectionData, SearchCollectionData };

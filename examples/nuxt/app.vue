@@ -41,7 +41,13 @@ onMounted(() => {
     () => route.fullPath,
     async () => {
       await nextTick();
-      document.getElementById("main-content")?.focus({ preventScroll: true });
+      // A filter or sort change navigates too: keep focus on its control inside the page. Also keep
+      // focus in the header search box: the customer went back to it while the page loaded.
+      const main = document.getElementById("main-content");
+      const active = document.activeElement;
+      if (main && !main.contains(active) && !active?.matches('header input[name="q"]')) {
+        main.focus({ preventScroll: true });
+      }
     },
   );
 });

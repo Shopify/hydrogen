@@ -9,10 +9,11 @@ function createFakeEvent(type: string) {
 }
 
 /**
- * The collection events of a Standard Events module, for a mocked
+ * The collection and search events of a Standard Events module, for a mocked
  * `importStandardEventsFromCDN`. In a `vi.mock` factory, load it with `await import`.
  */
 export const fakeStandardEvents = {
   CollectionViewEvent: createFakeEvent("shopify:collection:view"),
   CollectionUpdateEvent: createFakeEvent("shopify:collection:update"),
+  SearchUpdateEvent: createFakeEvent("shopify:search:update"),
 };
