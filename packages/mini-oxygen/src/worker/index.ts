@@ -134,7 +134,9 @@ export function createMiniOxygen({
     inspectWorkerName,
     sourceMapPath,
   );
-  const runtimeLogger = createRuntimeLogger(resolvedSourceMap);
+  const runtimeLogger = debug
+    ? undefined
+    : createRuntimeLogger(resolvedSourceMap);
 
   const mf = new Miniflare(
     buildMiniflareOptions(miniflareOptions, requestHook, assets, {
@@ -160,14 +162,20 @@ export function createMiniOxygen({
       inspectorPort ?? findPort(DEFAULT_PUBLIC_INSPECTOR_PORT),
     ]);
 
+    const inspectedWorkerName =
+      inspectWorkerName ??
+      miniflareOptions.workers[0]?.name ??
+      ROUTING_WORKER_NAME;
+
     inspectorConnector = createInspectorConnector({
       sourceMapPath: resolvedSourceMap.sourceMapPath,
       publicInspectorPort,
       privateInspectorPort: Number(privateInspectorUrl.port),
-      workerName:
-        inspectWorkerName ??
-        miniflareOptions.workers[0]?.name ??
-        ROUTING_WORKER_NAME,
+      workerName: inspectedWorkerName,
+      additionalWorkers: resolveAdditionalInspectorWorkers(
+        miniflareOptions.workers,
+        inspectedWorkerName,
+      ),
     });
 
     await inspectorConnector.reconnect();
@@ -208,13 +216,12 @@ export function createMiniOxygen({
       });
 
       const mergedOptions = {...miniflareOptions, ...newOptions};
-      runtimeLogger.reset(
-        resolveSourceMapTarget(
-          mergedOptions.workers,
-          inspectWorkerName,
-          sourceMapPath,
-        ),
+      const nextSourceMap = resolveSourceMapTarget(
+        mergedOptions.workers,
+        inspectWorkerName,
+        sourceMapPath,
       );
+      runtimeLogger?.reset(nextSourceMap);
 
       const nextOptions = buildMiniflareOptions(
         mergedOptions,
@@ -224,7 +231,19 @@ export function createMiniOxygen({
       );
 
       if (inspectorConnector) {
-        await inspectorConnector.reconnect(() => mf.setOptions(nextOptions));
+        const inspectedWorkerName =
+          inspectWorkerName ??
+          mergedOptions.workers[0]?.name ??
+          ROUTING_WORKER_NAME;
+
+        await inspectorConnector.reconnect(
+          () => mf.setOptions(nextOptions),
+          nextSourceMap.sourceMapPath,
+          resolveAdditionalInspectorWorkers(
+            mergedOptions.workers,
+            inspectedWorkerName,
+          ),
+        );
       } else {
         await mf.setOptions(nextOptions);
       }
@@ -232,7 +251,7 @@ export function createMiniOxygen({
     async dispose() {
       assetsServer?.closeAllConnections();
       assetsServer?.close();
-      runtimeLogger.dispose();
+      runtimeLogger?.dispose();
       await inspectorConnector?.close();
       await mf.dispose();
       isDisposed = true;
@@ -305,7 +324,7 @@ function buildMiniflareOptions(
     runtimeLogger,
   }: {
     debug: boolean;
-    runtimeLogger: RuntimeLogger;
+    runtimeLogger: RuntimeLogger | undefined;
   },
 ): OutputMiniflareOptions {
   const entryWorker = workers.find((worker) => !!worker.name);
@@ -325,19 +344,15 @@ function buildMiniflareOptions(
       }
     : null;
 
-  const wrappedExceptions = async (request: Request) => {
-    const exceptions = (await request.json()) as WorkerException[];
-    runtimeLogger.logExceptions(exceptions);
-    return new Response('ok');
-  };
+  const wrappedExceptions = runtimeLogger
+    ? async (request: Request) => {
+        const exceptions = (await request.json()) as WorkerException[];
+        runtimeLogger.logExceptions(exceptions);
+        return new Response('ok');
+      }
+    : null;
 
-  const wrappedBindings = new Set(
-    workers
-      .flatMap((worker) => Object.values(worker.wrappedBindings || {}))
-      .filter(
-        (wrappedBinding) => typeof wrappedBinding === 'string',
-      ) as string[],
-  );
+  const wrappedBindings = getWrappedBindingNames(workers);
 
   const {
     handleRuntimeStdio: callerHandleRuntimeStdio,
@@ -345,6 +360,46 @@ function buildMiniflareOptions(
   } = mfOverwriteOptions;
 
   const verbose = isO2Verbose();
+
+  const runtimeStdioOptions = runtimeLogger
+    ? {
+        // Keep structured workerd logs enabled and compose any caller-supplied
+        // handleRuntimeStdio so worker console.* output still reaches Node's
+        // console without requiring an open inspector socket.
+        structuredWorkerdLogs: true,
+        handleRuntimeStdio(stdout: Readable, stderr: Readable) {
+          if (!callerHandleRuntimeStdio) {
+            runtimeLogger.handleRuntimeStdio(stdout, stderr, {verbose});
+            return;
+          }
+
+          teeReadable(
+            stdout,
+            (loggerStdout) => {
+              runtimeLogger.handleRuntimeStdio(loggerStdout, undefined, {
+                verbose: false,
+              });
+            },
+            (callerStdout) => {
+              callerHandleRuntimeStdio(callerStdout, stderr);
+            },
+          );
+        },
+      }
+    : callerHandleRuntimeStdio
+      ? {handleRuntimeStdio: callerHandleRuntimeStdio}
+      : verbose
+        ? {}
+        : {
+            handleRuntimeStdio(stdout: Readable, stderr: Readable) {
+              // Drain these streams to prevent memory leaks when the inspector
+              // handles console logs. Don't destroy them: Miniflare buffers
+              // startup output from these streams to explain why workerd failed
+              // to start.
+              stdout.resume();
+              stderr.resume();
+            },
+          };
 
   return {
     cf: false,
@@ -360,28 +415,7 @@ function buildMiniflareOptions(
           log: new NoOpLog(),
         }),
     ...restOverwriteOptions,
-    // Keep structured workerd logs enabled and compose any caller-supplied
-    // handleRuntimeStdio so worker console.* output still reaches Node's
-    // console without requiring an open inspector socket.
-    structuredWorkerdLogs: true,
-    handleRuntimeStdio(stdout: Readable, stderr: Readable) {
-      if (!callerHandleRuntimeStdio) {
-        runtimeLogger.handleRuntimeStdio(stdout, stderr, {verbose});
-        return;
-      }
-
-      teeReadable(
-        stdout,
-        (loggerStdout) => {
-          runtimeLogger.handleRuntimeStdio(loggerStdout, undefined, {
-            verbose: false,
-          });
-        },
-        (callerStdout) => {
-          callerHandleRuntimeStdio(callerStdout, stderr);
-        },
-      );
-    },
+    ...runtimeStdioOptions,
     // Only open workerd's inspector socket when debugging is explicitly enabled.
     inspectorPort: debug ? 0 : undefined,
     workers: [
@@ -395,7 +429,7 @@ function buildMiniflareOptions(
         } satisfies OnlyBindings<MiniOxygenHandlerEnv>,
         serviceBindings: {
           entry: entryWorker.name,
-          exceptions: wrappedExceptions,
+          ...(wrappedExceptions && {exceptions: wrappedExceptions}),
           ...(wrappedHook && {hook: wrappedHook}),
           ...(handleAssets && {assets: handleAssets}),
         } satisfies OnlyServices<MiniOxygenHandlerEnv>,
@@ -414,9 +448,10 @@ function buildMiniflareOptions(
             OXYGEN_COMPAT_PARAMS),
           ...(useOutboundService && OUTBOUND_SERVICE),
           ...worker,
-          ...(isNormalWorker && {
-            tails: mergeTailConsumers(worker.tails, ROUTING_WORKER_NAME),
-          }),
+          ...(isNormalWorker &&
+            wrappedExceptions && {
+              tails: mergeTailConsumers(worker.tails, ROUTING_WORKER_NAME),
+            }),
           ...(worker.compatibilityDate && {
             compatibilityDate: toRuntimeCompatibilityDate(
               worker.compatibilityDate,
@@ -426,6 +461,58 @@ function buildMiniflareOptions(
       }),
     ],
   };
+}
+
+function getWrappedBindingNames(workers: InputMiniflareOptions['workers']) {
+  return new Set(
+    workers
+      .flatMap((worker) => Object.values(worker.wrappedBindings || {}))
+      .filter(
+        (wrappedBinding) => typeof wrappedBinding === 'string',
+      ) as string[],
+  );
+}
+
+function resolveWorkerScriptPath(
+  worker: InputMiniflareOptions['workers'][number] | undefined,
+) {
+  if (!worker) return '';
+
+  if ('scriptPath' in worker && typeof worker.scriptPath === 'string') {
+    return worker.scriptPath;
+  }
+
+  if (Array.isArray(worker.modules)) {
+    const modulePath = worker.modules[0]?.path;
+    if (typeof modulePath === 'string') {
+      return 'modulesRoot' in worker && typeof worker.modulesRoot === 'string'
+        ? resolve(worker.modulesRoot, modulePath)
+        : modulePath;
+    }
+  }
+
+  return '';
+}
+
+function resolveAdditionalInspectorWorkers(
+  workers: InputMiniflareOptions['workers'],
+  inspectedWorkerName: string,
+) {
+  const wrappedBindings = getWrappedBindingNames(workers);
+
+  return workers
+    .filter(
+      (worker) =>
+        worker.name !== inspectedWorkerName &&
+        !wrappedBindings.has(worker.name),
+    )
+    .map((worker) => {
+      const scriptPath = resolveWorkerScriptPath(worker);
+      return {
+        name: worker.name,
+        sourceMapPath: scriptPath ? scriptPath + '.map' : undefined,
+      };
+    });
 }
 
 function resolveSourceMapTarget(
@@ -438,24 +525,7 @@ function resolveSourceMapTarget(
       workers.find(({name}) => name === inspectWorkerName)) ||
     workers[0];
 
-  let scriptPath = '';
-  if (mainWorker) {
-    if (
-      'scriptPath' in mainWorker &&
-      typeof mainWorker.scriptPath === 'string'
-    ) {
-      scriptPath = mainWorker.scriptPath;
-    } else if (Array.isArray(mainWorker?.modules)) {
-      const modulePath = mainWorker.modules[0]?.path;
-      if (typeof modulePath === 'string') {
-        scriptPath =
-          'modulesRoot' in mainWorker &&
-          typeof mainWorker.modulesRoot === 'string'
-            ? resolve(mainWorker.modulesRoot, modulePath)
-            : modulePath;
-      }
-    }
-  }
+  const scriptPath = resolveWorkerScriptPath(mainWorker);
 
   return {
     sourceMapPath:
