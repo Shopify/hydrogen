@@ -5730,6 +5730,174 @@ describe("multi-line update and remove events", () => {
     });
   });
 
+  it("keeps rejected removals and revalidates when the response canonicalizes line IDs", async () => {
+    const canonical = [
+      { id: "line-a?cart=123", quantity: 2 },
+      { id: "line-b?cart=123", quantity: 1 },
+      { id: "line-c?cart=123", quantity: 1 },
+    ];
+    const refresh = createDeferred<ReturnType<typeof serverCart>>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    const removal = mockUpdateCart({
+      lines: [
+        { id: "line-a", quantity: 0 },
+        { id: "line-b", quantity: 0 },
+      ],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(4, canonical),
+      userErrors: [maximumExceeded(0), maximumExceeded(1)],
+    });
+    await removal;
+
+    expect(lines()).toEqual([
+      { id: "line-a", quantity: 2 },
+      { id: "line-b", quantity: 1 },
+      { id: "line-c", quantity: 1 },
+    ]);
+    expect(store.getState().data.totalQuantity).toBe(4);
+    expect(store.getState().revalidating).toBe(true);
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+    refresh.resolve({ cart: serverCart(4, canonical).cart });
+    await vi.waitFor(() => expect(lines()).toEqual(canonical));
+    expect(store.getState().revalidating).toBeFalsy();
+  });
+
+  it("only preserves the rejected removal in a partially rejected batch", async () => {
+    const canonical = [
+      { id: "line-a?cart=123", quantity: 2 },
+      { id: "line-c?cart=123", quantity: 1 },
+    ];
+    const refresh = createDeferred<ReturnType<typeof serverCart>>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    const removal = mockUpdateCart({
+      lines: [
+        { id: "line-a", quantity: 0 },
+        { id: "line-b", quantity: 0 },
+      ],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(3, canonical),
+      userErrors: [maximumExceeded(0)],
+    });
+    await removal;
+
+    expect(lines()).toEqual([
+      { id: "line-a", quantity: 2 },
+      { id: "line-c", quantity: 1 },
+    ]);
+    expect(store.getState().errors.lines.get("line-a")?.userErrors).toEqual([maximumExceeded(0)]);
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+    refresh.resolve({ cart: serverCart(3, canonical).cart });
+    await vi.waitFor(() => expect(lines()).toEqual(canonical));
+  });
+
+  it("keeps missing removals when a batch has an unscoped userError", async () => {
+    const canonical = [
+      { id: "line-a?cart=123", quantity: 2 },
+      { id: "line-b?cart=123", quantity: 1 },
+      { id: "line-c?cart=123", quantity: 1 },
+    ];
+    const refresh = createDeferred<ReturnType<typeof serverCart>>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    const removal = mockUpdateCart({
+      lines: [
+        { id: "line-a", quantity: 0 },
+        { id: "line-b", quantity: 0 },
+      ],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(4, canonical),
+      userErrors: [{ code: "INVALID", message: "Cart update failed" }],
+    });
+    await removal;
+
+    expect(lines()).toEqual([
+      { id: "line-a", quantity: 2 },
+      { id: "line-b", quantity: 1 },
+      { id: "line-c", quantity: 1 },
+    ]);
+    expect(store.getState().revalidating).toBe(true);
+
+    refresh.resolve({ cart: serverCart(4, canonical).cart });
+    await vi.waitFor(() => expect(lines()).toEqual(canonical));
+  });
+
+  it("settles successful removals immediately when the response includes a non-blocking cart warning", async () => {
+    const remaining = [{ id: "line-c", quantity: 1 }];
+    const discountWarning = {
+      code: "DISCOUNT_NO_ENTITLED_LINE_ITEMS",
+      message: "No entitled line items remain for this discount",
+      target: "gid://shopify/Cart/123",
+    };
+    const removal = mockUpdateCart({
+      lines: [
+        { id: "line-a", quantity: 0 },
+        { id: "line-b", quantity: 0 },
+      ],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(1, remaining),
+      warnings: [discountWarning],
+    });
+    await removal;
+
+    expect(lines()).toEqual(remaining);
+    expect(store.getState().data.totalQuantity).toBe(1);
+    expect(store.getState().revalidating).toBeFalsy();
+    expect(mockGetCart).not.toHaveBeenCalled();
+    expect(store.getState().errors.cart.warnings).toEqual([
+      { code: discountWarning.code, message: discountWarning.message },
+    ]);
+  });
+
+  it("settles a removal immediately while keeping an updated line's previous quantity on a cart-level warning", async () => {
+    const canonical = [
+      { id: "line-b?cart=123", quantity: 2 },
+      { id: "line-c?cart=123", quantity: 1 },
+    ];
+    const discountWarning = {
+      code: "DISCOUNT_NO_ENTITLED_LINE_ITEMS",
+      message: "No entitled line items remain for this discount",
+      target: "gid://shopify/Cart/123",
+    };
+    const refresh = createDeferred<ReturnType<typeof serverCart>>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    const update = mockUpdateCart({
+      lines: [
+        { id: "line-a", quantity: 0 },
+        { id: "line-b", quantity: 4 },
+      ],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(3, canonical),
+      warnings: [discountWarning],
+    });
+    await update;
+
+    expect(lines()).toEqual([
+      { id: "line-b", quantity: 1 },
+      { id: "line-c", quantity: 1 },
+    ]);
+    expect(store.getState().data.totalQuantity).toBe(3);
+    expect(store.getState().revalidating).toBe(true);
+    expect(store.getState().errors.cart.warnings).toEqual([
+      { code: discountWarning.code, message: discountWarning.message },
+    ]);
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+    refresh.resolve({ cart: serverCart(3, canonical).cart });
+    await vi.waitFor(() => expect(lines()).toEqual(canonical));
+    expect(store.getState().revalidating).toBeFalsy();
+  });
+
   describe("when a newer change supersedes one line", () => {
     const superseded = [
       { id: "line-a", quantity: 5 },
@@ -5920,6 +6088,47 @@ describe("multi-line update and remove events", () => {
           expect(store.getState().pending.lines.size).toBe(0);
         },
       );
+
+      it("preserves a rejected removal alongside an overlapping superseding update", async () => {
+        const canonical = [
+          { id: renamed("line-a"), quantity: 2 },
+          { id: renamed("line-b"), quantity: 3 },
+          { id: renamed("line-c"), quantity: 1 },
+        ];
+        const refresh = createDeferred<ReturnType<typeof serverCart>>();
+        mockGetCart.mockReturnValue(refresh.promise);
+        const { batch, newer } = startBatch(0);
+
+        resolveUpdate(0, {
+          ...serverCart(6, canonical),
+          userErrors: [maximumExceeded(0)],
+        });
+        await nextTick();
+        resolveUpdate(
+          1,
+          serverCart(6, [
+            { id: "line-a", quantity: 2 },
+            { id: "line-b", quantity: 3 },
+            { id: "line-c", quantity: 1 },
+          ]),
+        );
+        await Promise.all([batch, newer]);
+
+        expect(lines()).toEqual([
+          { id: "line-a", quantity: 2 },
+          { id: "line-b", quantity: 3 },
+          { id: "line-c", quantity: 1 },
+        ]);
+        expect(store.getState().errors.lines.get("line-a")?.userErrors).toEqual([
+          maximumExceeded(0),
+        ]);
+        expect(store.getState().revalidating).toBe(true);
+        await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+        refresh.resolve({ cart: serverCart(6, canonical).cart });
+        await vi.waitFor(() => expect(lines()).toEqual(canonical));
+        expect(store.getState().revalidating).toBeFalsy();
+      });
     });
 
     it.each([
