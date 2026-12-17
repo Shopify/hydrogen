@@ -3627,7 +3627,7 @@
       "filePath": "src/core/request-routing/route-types.ts",
       "syntaxKind": "TypeAliasDeclaration",
       "name": "ShopifyRouteHandlerGroup",
-      "value": "Record<string, ShopifyRouteHandler>",
+      "value": "Record<string, ShopifyRouteHandler<string, string, ShopifyRouteHandlerContext, TResult>>",
       "description": "An object of route handlers keyed by name. Pass an array of groups to `handleShopifyRoutes` as `handlers`.",
       "isPublicDocs": true,
       "members": []
@@ -4708,35 +4708,139 @@
     "src/core/request-routing/registered-routes.ts": {
       "filePath": "src/core/request-routing/registered-routes.ts",
       "name": "CreateShopifyRouteHandlerGeneratedType",
-      "description": "Creates a custom endpoint in your app for one pathname and HTTP method. Collect handlers in an object, and pass an array of handler objects to `handleShopifyRoutes` in its `handlers` option.\n\nUse paths other than `/api/cart`, which the cart server handlers use. Return a JSON, redirect, or error result from the handler. Hydrogen sends a JSON result with status `200`, an error result with status `400` by default, and a redirect result with status `303` by default. An error result is JSON unless it sets `format: \"text\"`. When a redirect result uses a status other than `301`, `302`, `303`, 307, or 308, the promise from `handleShopifyRoutes` rejects. With `rateLimitHandling: \"response\"` on `handleShopifyRoutes`, a thrown `StorefrontApiError` with status `429` becomes a `429` error response (`code: \"rate_limited\"`) with a validated `Retry-After` header. Other errors still propagate.\n\nAnnotate the handler's context parameter with only the fields the handler reads, for example `Omit<ShopifyRouteHandlerContext, \"sessionManager\">`, so apps without a session manager can register it. Hydrogen infers the context only from an annotated parameter. A handler with no parameter, or with an unannotated destructured parameter, gets the full context, so `handleShopifyRoutes` still requires `sessionManager` for it.\n\nMarking `sessionManager` optional in the annotation doesn't make it optional at runtime. It still makes `sessionManager` required, and when an untyped caller omits it, Hydrogen passes a stand-in that throws when the handler uses it. A check such as `if (sessionManager)` is always true, so don't use it as a fallback.",
+      "description": "Creates a custom endpoint in your app for one pathname and HTTP method. Collect handlers in an object, and pass an array of handler objects to `handleShopifyRoutes` in its `handlers` option.\n\nUse paths other than `/api/cart`, which the cart server handlers use. Return a JSON, redirect, error, or response result from the handler. Hydrogen sends a JSON result with status `200`, an error result with status `400` by default, and a redirect result with status `303` by default. An error result is JSON unless it sets `format: \"text\"`. When a redirect result uses a status other than `301`, `302`, `303`, 307, or 308, the promise from `handleShopifyRoutes` rejects. With `rateLimitHandling: \"response\"` on `handleShopifyRoutes`, a thrown `StorefrontApiError` with status `429` becomes a `429` error response (`code: \"rate_limited\"`) with a validated `Retry-After` header. Other errors still propagate.\n\nAnnotate the handler's context parameter with only the fields the handler reads, for example `Omit<ShopifyRouteHandlerContext, \"sessionManager\">`, so apps without a session manager can register it. Hydrogen infers the context only from an annotated parameter. A handler with no parameter, or with an unannotated destructured parameter, gets the full context, so `handleShopifyRoutes` still requires `sessionManager` for it.\n\nMarking `sessionManager` optional in the annotation doesn't make it optional at runtime. It still makes `sessionManager` required, and when an untyped caller omits it, Hydrogen passes a stand-in that throws when the handler uses it. A check such as `if (sessionManager)` is always true, so don't use it as a fallback.",
       "isPublicDocs": true,
       "params": [
         {
           "name": "pathname",
-          "description": "The exact URL pathname that the handler matches. Hydrogen doesn't match path parameters or prefixes.",
+          "description": "The URL pathname that the handler matches. A pathname that ends with `/*`, such as `/a/*`, matches that path and every path under it; exact pathnames win over these. Hydrogen doesn't match path parameters.",
           "value": "TPathname extends string",
           "filePath": "src/core/request-routing/registered-routes.ts"
         },
         {
           "name": "method",
-          "description": "The HTTP method that the handler matches, in uppercase, such as `POST`.",
+          "description": "The HTTP method that the handler matches, in uppercase, such as `POST`, or `*` to match every method.",
           "value": "TMethod extends string",
           "filePath": "src/core/request-routing/registered-routes.ts"
         },
         {
           "name": "handler",
-          "description": "The function that receives the request, its context, the session manager, and the Storefront API client, and returns a JSON, redirect, or error result.",
-          "value": "(context: TContext) => Promise<ShopifyRouteHandlerResult>",
+          "description": "The function that receives the request, its context, the session manager, and the Storefront API client, and returns a JSON, redirect, error, or response result.",
+          "value": "(context: TContext) => Promise<TResult>",
           "filePath": "src/core/request-routing/registered-routes.ts"
         }
       ],
       "returns": {
         "filePath": "src/core/request-routing/registered-routes.ts",
         "description": "The handler to add to a handler object.",
-        "name": "ShopifyRouteHandler<const TPathname extends string, const TMethod extends string, TContext extends Partial<ShopifyRouteHandlerContext> = ShopifyRouteHandlerContext>",
-        "value": "ShopifyRouteHandler<const TPathname extends string, const TMethod extends string, TContext extends Partial<ShopifyRouteHandlerContext> = ShopifyRouteHandlerContext>"
+        "name": "ShopifyRouteHandler<const TPathname extends string, const TMethod extends string, TContext extends Partial<ShopifyRouteHandlerContext> = ShopifyRouteHandlerContext, TResult extends ShopifyRouteHandlerResult | ShopifyRouteResponseResult =\n    ShopifyRouteHandlerResult>",
+        "value": "ShopifyRouteHandler<const TPathname extends string, const TMethod extends string, TContext extends Partial<ShopifyRouteHandlerContext> = ShopifyRouteHandlerContext, TResult extends ShopifyRouteHandlerResult | ShopifyRouteResponseResult =\n    ShopifyRouteHandlerResult>"
       },
-      "value": "export function createShopifyRouteHandler<\n  const TPathname extends string,\n  const TMethod extends string,\n  TContext extends Partial<ShopifyRouteHandlerContext> = ShopifyRouteHandlerContext,\n>(\n  pathname: TPathname,\n  method: TMethod,\n  handler: (context: TContext) => Promise<ShopifyRouteHandlerResult>,\n): ShopifyRouteHandler<TPathname, TMethod, TContext> {\n  return createCallableRouteHandler(pathname, method, handler);\n}"
+      "value": "export function createShopifyRouteHandler<\n  const TPathname extends string,\n  const TMethod extends string,\n  TContext extends Partial<ShopifyRouteHandlerContext> = ShopifyRouteHandlerContext,\n  TResult extends ShopifyRouteHandlerResult | ShopifyRouteResponseResult =\n    ShopifyRouteHandlerResult,\n>(\n  pathname: TPathname,\n  method: TMethod,\n  handler: (context: TContext) => Promise<TResult>,\n): ShopifyRouteHandler<TPathname, TMethod, TContext, TResult> {\n  return createCallableRouteHandler(pathname, method, handler);\n}"
+    }
+  },
+  "ShopifyRouteHandler": {
+    "unknown": {
+      "description": "",
+      "name": "ShopifyRouteHandler",
+      "value": "ShopifyRouteHandler",
+      "members": [],
+      "override": "A route handler that createShopifyRouteHandler returns for one pathname and HTTP method. Call the handler with the route context to get a JSON, redirect, error, or response result, and read its `pathname` and `method` to see what it matches. The handler's context type comes from the annotated context parameter and defaults to `ShopifyRouteHandlerContext`, and its result type defaults to `ShopifyRouteHandlerResult`."
+    }
+  },
+  "ShopifyRouteHandlerContext": {
+    "src/core/request-routing/route-types.ts": {
+      "filePath": "src/core/request-routing/route-types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "ShopifyRouteHandlerContext",
+      "value": "{\n  /** The incoming request that matched the handler's pathname and method. */\n  request: Request;\n  /** Your app's session storage for the current request. `handleShopifyRoutes` requires it only when a registered handler's context includes this field. */\n  sessionManager: ShopifyRouteSessionManager;\n  /** The Storefront API client for the current request. */\n  storefrontClient: StorefrontClient;\n  /** The current request's context, the same one the Storefront API client uses. */\n  requestContext: ShopifyRequestContext;\n}",
+      "description": "The values that Hydrogen passes to each registered route handler.",
+      "members": [
+        {
+          "filePath": "src/core/request-routing/route-types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "request",
+          "value": "Request",
+          "description": "The incoming request that matched the handler's pathname and method."
+        },
+        {
+          "filePath": "src/core/request-routing/route-types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "requestContext",
+          "value": "ShopifyRequestContext",
+          "description": "The current request's context, the same one the Storefront API client uses."
+        },
+        {
+          "filePath": "src/core/request-routing/route-types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "sessionManager",
+          "value": "ShopifyRouteSessionManager",
+          "description": "Your app's session storage for the current request. `handleShopifyRoutes` requires it only when a registered handler's context includes this field."
+        },
+        {
+          "filePath": "src/core/request-routing/route-types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "storefrontClient",
+          "value": "StorefrontClient",
+          "description": "The Storefront API client for the current request."
+        }
+      ]
+    }
+  },
+  "ShopifyRouteSessionManager": {
+    "src/core/request-routing/route-types.ts": {
+      "filePath": "src/core/request-routing/route-types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "ShopifyRouteSessionManager",
+      "value": "{\n  /** Returns your storefront's HTTPS origin. Customer account sign-in builds its OAuth redirect URL from the origin. */\n  getSessionOrigin(): Awaitable<string>;\n  /** Returns the session value stored under a key. */\n  getSessionItem(key: string): Awaitable<unknown>;\n  /** Stores a value in the session under a key. */\n  setSessionItem(key: string, value: unknown): Awaitable<void>;\n  /** Deletes the session value stored under a key. */\n  removeSessionItem(key: string): Awaitable<void>;\n  /** Saves session changes and returns the headers, such as a cookie, to add to the response. */\n  commit?(): Awaitable<HeadersInit | void>;\n}",
+      "description": "The session storage that route handlers and the customer session read and write. Implement the methods with your app's session.",
+      "members": [
+        {
+          "filePath": "src/core/request-routing/route-types.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "commit",
+          "value": "() => Awaitable<void | HeadersInit>",
+          "description": "Saves session changes and returns the headers, such as a cookie, to add to the response.",
+          "isOptional": true
+        },
+        {
+          "filePath": "src/core/request-routing/route-types.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "getSessionItem",
+          "value": "(key: string) => unknown",
+          "description": "Returns the session value stored under a key."
+        },
+        {
+          "filePath": "src/core/request-routing/route-types.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "getSessionOrigin",
+          "value": "() => Awaitable<string>",
+          "description": "Returns your storefront's HTTPS origin. Customer account sign-in builds its OAuth redirect URL from the origin."
+        },
+        {
+          "filePath": "src/core/request-routing/route-types.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "removeSessionItem",
+          "value": "(key: string) => Awaitable<void>",
+          "description": "Deletes the session value stored under a key."
+        },
+        {
+          "filePath": "src/core/request-routing/route-types.ts",
+          "syntaxKind": "MethodSignature",
+          "name": "setSessionItem",
+          "value": "(key: string, value: unknown) => Awaitable<void>",
+          "description": "Stores a value in the session under a key."
+        }
+      ]
+    }
+  },
+  "Awaitable": {
+    "src/core/request-routing/route-types.ts": {
+      "filePath": "src/core/request-routing/route-types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "Awaitable",
+      "value": "T | Promise<T>",
+      "description": "A value or a promise for that value."
     }
   },
   "ShopifyRouteHandlerResult": {
@@ -4880,108 +4984,29 @@
       ]
     }
   },
-  "ShopifyRouteHandler": {
-    "unknown": {
-      "description": "",
-      "name": "ShopifyRouteHandler",
-      "value": "ShopifyRouteHandler",
-      "members": [],
-      "override": "A route handler that createShopifyRouteHandler returns for one pathname and HTTP method. Call the handler with the route context to get a JSON, redirect, or error result, and read its `pathname` and `method` to see what it matches. The handler's context type comes from the annotated context parameter and defaults to `ShopifyRouteHandlerContext`."
-    }
-  },
-  "ShopifyRouteHandlerContext": {
+  "ShopifyRouteResponseResult": {
     "src/core/request-routing/route-types.ts": {
       "filePath": "src/core/request-routing/route-types.ts",
       "syntaxKind": "TypeAliasDeclaration",
-      "name": "ShopifyRouteHandlerContext",
-      "value": "{\n  /** The incoming request that matched the handler's pathname and method. */\n  request: Request;\n  /** Your app's session storage for the current request. `handleShopifyRoutes` requires it only when a registered handler's context includes this field. */\n  sessionManager: ShopifyRouteSessionManager;\n  /** The Storefront API client for the current request. */\n  storefrontClient: StorefrontClient;\n  /** The current request's context, the same one the Storefront API client uses. */\n  requestContext: ShopifyRequestContext;\n}",
-      "description": "The values that Hydrogen passes to each registered route handler.",
+      "name": "ShopifyRouteResponseResult",
+      "value": "{\n  /** Set to `response` to send a fully formed response. */\n  type: \"response\";\n  /** The response that Hydrogen sends. */\n  response: Response;\n}",
+      "description": "A route handler result that Hydrogen sends as-is, for handlers that pass a response through or serve something other than JSON. Hydrogen applies request-context response headers on top.",
       "members": [
         {
           "filePath": "src/core/request-routing/route-types.ts",
           "syntaxKind": "PropertySignature",
-          "name": "request",
-          "value": "Request",
-          "description": "The incoming request that matched the handler's pathname and method."
+          "name": "response",
+          "value": "Response",
+          "description": "The response that Hydrogen sends."
         },
         {
           "filePath": "src/core/request-routing/route-types.ts",
           "syntaxKind": "PropertySignature",
-          "name": "requestContext",
-          "value": "ShopifyRequestContext",
-          "description": "The current request's context, the same one the Storefront API client uses."
-        },
-        {
-          "filePath": "src/core/request-routing/route-types.ts",
-          "syntaxKind": "PropertySignature",
-          "name": "sessionManager",
-          "value": "ShopifyRouteSessionManager",
-          "description": "Your app's session storage for the current request. `handleShopifyRoutes` requires it only when a registered handler's context includes this field."
-        },
-        {
-          "filePath": "src/core/request-routing/route-types.ts",
-          "syntaxKind": "PropertySignature",
-          "name": "storefrontClient",
-          "value": "StorefrontClient",
-          "description": "The Storefront API client for the current request."
+          "name": "type",
+          "value": "'response'",
+          "description": "Set to `response` to send a fully formed response."
         }
       ]
-    }
-  },
-  "ShopifyRouteSessionManager": {
-    "src/core/request-routing/route-types.ts": {
-      "filePath": "src/core/request-routing/route-types.ts",
-      "syntaxKind": "TypeAliasDeclaration",
-      "name": "ShopifyRouteSessionManager",
-      "value": "{\n  /** Returns your storefront's HTTPS origin. Customer account sign-in builds its OAuth redirect URL from the origin. */\n  getSessionOrigin(): Awaitable<string>;\n  /** Returns the session value stored under a key. */\n  getSessionItem(key: string): Awaitable<unknown>;\n  /** Stores a value in the session under a key. */\n  setSessionItem(key: string, value: unknown): Awaitable<void>;\n  /** Deletes the session value stored under a key. */\n  removeSessionItem(key: string): Awaitable<void>;\n  /** Saves session changes and returns the headers, such as a cookie, to add to the response. */\n  commit?(): Awaitable<HeadersInit | void>;\n}",
-      "description": "The session storage that route handlers and the customer session read and write. Implement the methods with your app's session.",
-      "members": [
-        {
-          "filePath": "src/core/request-routing/route-types.ts",
-          "syntaxKind": "MethodSignature",
-          "name": "commit",
-          "value": "() => Awaitable<void | HeadersInit>",
-          "description": "Saves session changes and returns the headers, such as a cookie, to add to the response.",
-          "isOptional": true
-        },
-        {
-          "filePath": "src/core/request-routing/route-types.ts",
-          "syntaxKind": "MethodSignature",
-          "name": "getSessionItem",
-          "value": "(key: string) => unknown",
-          "description": "Returns the session value stored under a key."
-        },
-        {
-          "filePath": "src/core/request-routing/route-types.ts",
-          "syntaxKind": "MethodSignature",
-          "name": "getSessionOrigin",
-          "value": "() => Awaitable<string>",
-          "description": "Returns your storefront's HTTPS origin. Customer account sign-in builds its OAuth redirect URL from the origin."
-        },
-        {
-          "filePath": "src/core/request-routing/route-types.ts",
-          "syntaxKind": "MethodSignature",
-          "name": "removeSessionItem",
-          "value": "(key: string) => Awaitable<void>",
-          "description": "Deletes the session value stored under a key."
-        },
-        {
-          "filePath": "src/core/request-routing/route-types.ts",
-          "syntaxKind": "MethodSignature",
-          "name": "setSessionItem",
-          "value": "(key: string, value: unknown) => Awaitable<void>",
-          "description": "Stores a value in the session under a key."
-        }
-      ]
-    }
-  },
-  "Awaitable": {
-    "src/core/request-routing/route-types.ts": {
-      "filePath": "src/core/request-routing/route-types.ts",
-      "syntaxKind": "TypeAliasDeclaration",
-      "name": "Awaitable",
-      "value": "T | Promise<T>",
-      "description": "A value or a promise for that value."
     }
   },
   "HandleShopifyRoutesForDocs": {
@@ -5014,6 +5039,106 @@
       "value": "HydrogenRoutesOptions",
       "members": [],
       "override": "The options for handleShopifyRoutes: the `request`, the `requestContext`, the `storefrontClient` created with that request context, optional `routeTemplates`, and optional `handlers`, an array of handler groups. Pass `sessionManager` when a registered handler's context includes it, such as Customer Account handlers or cart handlers created with `customerSession`. Otherwise `sessionManager` is optional when the handler types are inferred from `handlers`."
+    }
+  },
+  "AppProxyPrefix": {
+    "src/core/app-proxy/server-handlers.ts": {
+      "filePath": "src/core/app-proxy/server-handlers.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "AppProxyPrefix",
+      "value": "'apps' | 'a' | 'community' | 'tools'",
+      "description": "Subpath prefixes Shopify allows for app proxies.",
+      "isPublicDocs": true
+    }
+  },
+  "CreateAppProxyServerHandlersGeneratedType": {
+    "src/core/app-proxy/server-handlers.ts": {
+      "filePath": "src/core/app-proxy/server-handlers.ts",
+      "name": "CreateAppProxyServerHandlersGeneratedType",
+      "description": "Creates request handlers that proxy Shopify app proxy paths (`/apps/*`, `/a/*`, `/community/*`, `/tools/*`) to the configured store, so pages and endpoints served by installed apps, such as Digital Downloads links already in customers' inboxes, keep working on the headless storefront.\n\nRegister the returned group with `handleShopifyRoutes({ handlers })`. Every method is proxied. Hydrogen preserves the app's status, body, `content-type`, and `content-disposition`, including for streaming downloads. Hydrogen translates non-default storefront locales to Shopify's primary-host route prefix upstream (for example `/canada-french/apps/...` or domain-routed French to `/fr/apps/...`, `/br/apps/...` for `PT_BR` to `/pt/apps/...`, `/zh/apps/...` for a single Chinese locale or `/zh-hans` and `/zh-hant` when both `ZH_CN` and `ZH_TW` are configured, and `/en-gb/apps/...` on an English-default store to `/apps/...`), sends `_fd=0` upstream so Shopify does not redirect back to the primary domain, and rewrites redirects that resolve to the store origin onto the storefront origin, translating explicit upstream route prefixes to the matching storefront path prefix or hostname. Set `storeDefaultLanguage` when the upstream store's primary language differs from your storefront's `defaultLocale.language`, and pass `storeLocalePrefix` to override per-locale upstream prefixes for non-primary hosts, market subfolders, mismatched Chinese script sets, or storefront-only locales. External redirects pass through unchanged. Literal handlers still win. Hydrogen keeps the app's cache policy unless `personalized` or the request context requires a private response, for example when sending cookies.\n\nProxied app documents run on your storefront's origin, matching Shopify Online Store. Limit `prefixes` to the prefixes used by trusted installed apps.",
+      "isPublicDocs": true,
+      "params": [
+        {
+          "name": "options",
+          "description": "Prefixes to proxy, personalization behavior, and optional upstream store locale mapping.",
+          "value": "CreateAppProxyServerHandlersOptions",
+          "isOptional": true,
+          "defaultValue": "{}",
+          "filePath": "src/core/app-proxy/server-handlers.ts"
+        }
+      ],
+      "returns": {
+        "filePath": "src/core/app-proxy/server-handlers.ts",
+        "description": "One any-method handler per proxied prefix, keyed by prefix.",
+        "name": "AppProxyServerHandlers",
+        "value": "AppProxyServerHandlers"
+      },
+      "value": "export function createAppProxyServerHandlers(\n  options: CreateAppProxyServerHandlersOptions = {},\n): AppProxyServerHandlers {\n  const prefixes = options.prefixes ?? APP_PROXY_PREFIXES;\n  const personalized = options.personalized ?? false;\n  const { storeDefaultLanguage, storeLocalePrefix } = options;\n  validateAppProxyOptions(prefixes, storeDefaultLanguage, storeLocalePrefix);\n\n  const proxyAppRequest =\n    storeDefaultLanguage === undefined && storeLocalePrefix === undefined\n      ? defaultProxyAppRequest\n      : createAppProxyInterceptor({ storeDefaultLanguage, storeLocalePrefix });\n\n  // A fresh function per prefix: the route metadata is attached to the callable itself.\n  return Object.fromEntries(\n    prefixes.map((prefix) => [\n      prefix,\n      createCallableRouteHandler(\n        `/${prefix}/*`,\n        ANY_METHOD,\n        async (context: AppProxyHandlerContext) =>\n          handleAppProxyRequest(context, proxyAppRequest, personalized),\n      ),\n    ]),\n  );\n}",
+      "examples": [
+        {
+          "title": "Example",
+          "description": "",
+          "tabs": [
+            {
+              "code": "const appProxyHandlers = createAppProxyServerHandlers({ prefixes: [\"a\"] });\n\nconst shopifyRoute = handleShopifyRoutes({\n  request,\n  requestContext,\n  storefrontClient,\n  handlers: [cartHandlers, appProxyHandlers],\n});\nif (shopifyRoute) return shopifyRoute;",
+              "title": "Example"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "CreateAppProxyServerHandlersOptions": {
+    "src/core/app-proxy/server-handlers.ts": {
+      "filePath": "src/core/app-proxy/server-handlers.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "CreateAppProxyServerHandlersOptions",
+      "value": "{\n  /**\n   * Prefixes to proxy. Defaults to every prefix Shopify allows:\n   * `apps`, `a`, `community`, and `tools`. Limit this to the prefixes your\n   * installed apps use so unrelated paths keep reaching the framework router.\n   */\n  prefixes?: readonly AppProxyPrefix[];\n  /**\n   * Marks every proxied response private and uncacheable, whatever\n   * `Cache-Control` the app sends. Defaults to `false`, so the usual request\n   * context cache rules apply. Turn it on for customer-specific pages, since the\n   * visitor's cookies are forwarded upstream.\n   */\n  personalized?: boolean;\n  /**\n   * Default language of the upstream Shopify store host (`storeDomain`), used\n   * to decide when to omit Shopify's route prefix on proxied requests. Defaults\n   * to `i18n.defaultLocale.language` from the request context. Set this when\n   * the storefront's default language differs from the upstream store's primary\n   * language (for example, a French-default storefront backed by an\n   * English-default store).\n   */\n  storeDefaultLanguage?: ShopifyLanguageCode;\n  /**\n   * Overrides the upstream Shopify route prefix sent to `storeDomain` for a\n   * storefront locale, for example `\"/pt-br\"` on a non-primary host, `\"/fr-ca\"`\n   * or `\"/en-ca\"` for a market subfolder, `\"/zh-hans\"` when the upstream store\n   * publishes both Chinese scripts, or `\"\"` for a storefront-only locale.\n   * Return `undefined` to use Hydrogen's default primary-host route prefix.\n   */\n  storeLocalePrefix?: (locale: ShopifyLocale) => string | undefined;\n}",
+      "description": "Options for `createAppProxyServerHandlers`.",
+      "members": [
+        {
+          "filePath": "src/core/app-proxy/server-handlers.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "personalized",
+          "value": "boolean",
+          "description": "Marks every proxied response private and uncacheable, whatever `Cache-Control` the app sends. Defaults to `false`, so the usual request context cache rules apply. Turn it on for customer-specific pages, since the visitor's cookies are forwarded upstream.",
+          "isOptional": true
+        },
+        {
+          "filePath": "src/core/app-proxy/server-handlers.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "prefixes",
+          "value": "readonly (\"apps\" | \"a\" | \"community\" | \"tools\")[]",
+          "description": "Prefixes to proxy. Defaults to every prefix Shopify allows: `apps`, `a`, `community`, and `tools`. Limit this to the prefixes your installed apps use so unrelated paths keep reaching the framework router.",
+          "isOptional": true
+        },
+        {
+          "filePath": "src/core/app-proxy/server-handlers.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "storeDefaultLanguage",
+          "value": "ShopifyLanguageCode",
+          "description": "Default language of the upstream Shopify store host (`storeDomain`), used to decide when to omit Shopify's route prefix on proxied requests. Defaults to `i18n.defaultLocale.language` from the request context. Set this when the storefront's default language differs from the upstream store's primary language (for example, a French-default storefront backed by an English-default store).",
+          "isOptional": true
+        },
+        {
+          "filePath": "src/core/app-proxy/server-handlers.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "storeLocalePrefix",
+          "value": "(locale: ShopifyLocale) => string",
+          "description": "Overrides the upstream Shopify route prefix sent to `storeDomain` for a storefront locale, for example `\"/pt-br\"` on a non-primary host, `\"/fr-ca\"` or `\"/en-ca\"` for a market subfolder, `\"/zh-hans\"` when the upstream store publishes both Chinese scripts, or `\"\"` for a storefront-only locale. Return `undefined` to use Hydrogen's default primary-host route prefix.",
+          "isOptional": true
+        }
+      ]
+    }
+  },
+  "AppProxyServerHandlers": {
+    "src/core/app-proxy/server-handlers.ts": {
+      "filePath": "src/core/app-proxy/server-handlers.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "AppProxyServerHandlers",
+      "value": "Record<string, AppProxyHandler>",
+      "description": "One any-method handler per proxied prefix, keyed by prefix.",
+      "members": []
     }
   },
   "GetShopifyScriptHashesGeneratedType": {
@@ -9005,7 +9130,7 @@
       "syntaxKind": "TypeAliasDeclaration",
       "name": "CallableRouteHandler",
       "value": "((context: TContext) => Promise<TResult>) & {\n  readonly pathname: TPathname;\n  readonly method: TMethod;\n}",
-      "description": "A route handler function that also carries the pathname and HTTP method it matches."
+      "description": "A route handler function that also carries the pathname and HTTP method it matches. `pathname` matches exactly, or as a prefix when it ends with `/*` (`/a/*` matches `/a` and `/a/anything`); literal pathnames win over wildcards. `method` matches one HTTP method, or every method when it is `\"*\"`."
     }
   },
   "CustomerAccountRouteResult": {
