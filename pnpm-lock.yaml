@@ -25,7 +25,7 @@ overrides:
   editorconfig@3>minimatch: ^11.0.10
   graphql-config@5>minimatch: ^11.0.10
   readdir-glob@3>minimatch: ^11.0.10
-  miniflare@4>undici@>=7 <7.30.2: 7.30.2
+  miniflare@4>undici@>=7 <7.30.2: 7.30.4
   miniflare@4>sharp@>=0.35 <0.35.5: 0.35.5
   miniflare@4>ws@>=8 <8.23.1: 8.23.1
   '@graphql-tools/url-loader>@graphql-tools/wrap': 11.2.4
@@ -476,8 +476,8 @@ importers:
         specifier: ^1.0.0-pre2
         version: 1.0.0
       undici:
-        specifier: 7.30.2
-        version: 7.30.2
+        specifier: 7.30.4
+        version: 7.30.4
       ws:
         specifier: ^8.18.0
         version: 8.23.1(bufferutil@4.1.0)
@@ -9497,8 +9497,8 @@ packages:
     resolution: {integrity: sha512-C+UmjyhIX6k9Mtr3VtxoPU6FmxV44MSEX/y/TSJG67OkAAYdrCUyBf9V9WGGejinKm/x3vj9CYCTmF5NV0cq2w==}
     engines: {node: '>=18.17'}
 
-  undici@7.30.2:
-    resolution: {integrity: sha512-mLyPQnHwUxaM/rideoK/+KL8DaAJLRl4aBCfmX444aCSLnIaomqPLtNRe2jdCYcsk5wZzXrDIQC8ZeYNRAYyIA==}
+  undici@7.30.4:
+    resolution: {integrity: sha512-6Rm9gfqCSduFg96dw2p7LwBtT67I8b+5/qYOY9o9+CPdbfs8sEiNvXs7FTn8d7TW5ykMsk+aWE/jIYhDnmNOWg==}
     engines: {node: '>=20.18.1'}
 
   undici@8.14.1:
@@ -17873,7 +17873,7 @@ snapshots:
     dependencies:
       '@cspotcode/source-map-support': 0.8.1
       sharp: 0.35.5(@types/node@22.19.15)
-      undici: 7.30.2
+      undici: 7.30.4
       workerd: 1.20260730.1
       ws: 8.23.1(bufferutil@4.1.0)
       youch: 4.1.0-beta.10
@@ -20317,7 +20317,7 @@ snapshots:
 
   undici@6.29.2: {}
 
-  undici@7.30.2: {}
+  undici@7.30.4: {}
 
   undici@8.14.1: {}
 
