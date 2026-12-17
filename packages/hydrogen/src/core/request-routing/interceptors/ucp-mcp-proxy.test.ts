@@ -157,6 +157,23 @@ describe("handleUcpMcpProxy", () => {
     expect(headers.get("x-merchant-auth")).toBe("custom-credential");
   });
 
+  it.each([
+    "shopify-buyer-signals-input",
+    "shopify-buyer-signals-signature",
+    "shopify-storefront-buyer-authority",
+    "shopify-storefront-buyer-ja4",
+    "shopify-storefront-buyer-signature",
+    "shopify-storefront-buyer-signature-agent",
+    "shopify-storefront-buyer-signature-input",
+    "shopify-storefront-buyer-user-agent",
+  ])("does not forward the caller-set %s header", async (header) => {
+    await handleUcpMcpProxy(createRequest("/api/ucp/mcp", { headers: { [header]: "forged" } }));
+
+    const call = mockFetch.mock.calls[0];
+    assert(call, "expected fetch to be called");
+    expect(new Headers(call[1].headers).get(header)).toBeNull();
+  });
+
   it("preserves cookies and browser headers", async () => {
     await handleUcpMcpProxy(
       createRequest("/api/ucp/mcp", {

@@ -280,6 +280,33 @@ describe("createStorefrontClient", () => {
       expect(headers.get("Sec-Shopify-Storefront-Origin")).toBe("https://example.com");
     });
 
+    it("leaves buyer signals and Web Bot Auth fields to the hosting platform", async () => {
+      const names = [
+        "Shopify-Buyer-Signals-Input",
+        "Shopify-Buyer-Signals-Signature",
+        "Shopify-Storefront-Buyer-Authority",
+        "Shopify-Storefront-Buyer-JA4",
+        "Shopify-Storefront-Buyer-Signature",
+        "Shopify-Storefront-Buyer-Signature-Agent",
+        "Shopify-Storefront-Buyer-Signature-Input",
+        "Shopify-Storefront-Buyer-User-Agent",
+        "Signature",
+        "Signature-Agent",
+        "Signature-Input",
+      ];
+      const requestContext = createTestRequestContext(
+        new Request("https://example.com", {
+          headers: Object.fromEntries(names.map((name) => [name, "buyer-value"])),
+        }),
+      );
+      const client = createPublicClient({ fetch: mockFetch, requestContext });
+
+      await client.graphql(SHOP_QUERY);
+
+      const headers = getHeaders(mockFetch);
+      for (const name of names) expect(headers.get(name), name).toBeNull();
+    });
+
     it.each([null, "1"])("preserves Sec-GPC on Storefront requests: %s", async (secGpc) => {
       const headers = new Headers();
       if (secGpc !== null) headers.set("Sec-GPC", secGpc);
