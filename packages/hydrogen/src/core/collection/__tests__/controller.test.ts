@@ -344,6 +344,21 @@ describe("createCollectionController on a collection page", () => {
     ]);
   });
 
+  it("sends Storefront API taxonomy filters in the Standard Events shape", async () => {
+    const { store } = await started();
+
+    store.setFilters([
+      {
+        available: null,
+        taxonomyMetafield: { namespace: "shopify", key: "color.pattern", value: "striped" },
+      },
+    ]);
+
+    expect(updates().map((event) => event.productFilters)).toStrictEqual([
+      [{ taxonomyMetafield: { key: "shopify.color.pattern", value: "striped" } }],
+    ]);
+  });
+
   it("sends nothing when the filters and sort don't change, but still navigates", async () => {
     const { store, navigate } = await started();
 
