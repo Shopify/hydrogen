@@ -84,13 +84,29 @@ export type ShopifyRouteErrorResult<TError extends ShopifyRouteError = ShopifyRo
   format?: "json" | "text";
 };
 
+/**
+ * A route handler result that Hydrogen sends as-is, for handlers that pass a response through or
+ * serve something other than JSON. Hydrogen applies request-context response headers on top.
+ */
+export type ShopifyRouteResponseResult = {
+  /** Set to `response` to send a fully formed response. */
+  type: "response";
+  /** The response that Hydrogen sends. */
+  response: Response;
+};
+
 /** The JSON, redirect, or error result that a route handler returns. */
 export type ShopifyRouteHandlerResult<
   TData = unknown,
   TError extends ShopifyRouteError = ShopifyRouteError,
 > = ShopifyRouteJsonResult<TData> | ShopifyRouteRedirectResult | ShopifyRouteErrorResult<TError>;
 
-/** A route handler function that also carries the pathname and HTTP method it matches. */
+/**
+ * A route handler function that also carries the pathname and HTTP method it matches. `pathname`
+ * matches exactly, or as a prefix when it ends with `/*` (`/a/*` matches `/a` and `/a/anything`);
+ * literal pathnames win over wildcards. `method` matches one HTTP method, or every method when it
+ * is `"*"`.
+ */
 export type CallableRouteHandler<
   TContext,
   TResult,
@@ -106,16 +122,25 @@ export type ShopifyRouteHandler<
   TPathname extends string = string,
   TMethod extends string = string,
   TContext extends Partial<ShopifyRouteHandlerContext> = ShopifyRouteHandlerContext,
-> = CallableRouteHandler<TContext, ShopifyRouteHandlerResult, TPathname, TMethod>;
+  TResult extends ShopifyRouteHandlerResult | ShopifyRouteResponseResult =
+    ShopifyRouteHandlerResult,
+> = CallableRouteHandler<TContext, TResult, TPathname, TMethod>;
 
 /**
  * An object of route handlers keyed by name. Pass an array of groups to `handleShopifyRoutes` as `handlers`.
  *
  * @publicDocs
  */
-export type ShopifyRouteHandlerGroup = Record<string, ShopifyRouteHandler>;
+export type ShopifyRouteHandlerGroup<
+  TResult extends ShopifyRouteHandlerResult | ShopifyRouteResponseResult =
+    ShopifyRouteHandlerResult,
+> = Record<string, ShopifyRouteHandler<string, string, ShopifyRouteHandlerContext, TResult>>;
 
-type ShopifyRouteHandlerGroups = readonly ShopifyRouteHandlerGroup[];
+type RegisteredRouteHandlerGroup = ShopifyRouteHandlerGroup<
+  ShopifyRouteHandlerResult | ShopifyRouteResponseResult
+>;
+
+type ShopifyRouteHandlerGroups = readonly RegisteredRouteHandlerGroup[];
 
 type HandlerContext<THandler> = THandler extends (context: infer TContext) => unknown
   ? TContext

@@ -62,8 +62,12 @@ type ProxyDescriptor = {
   redirect?: RequestRedirect;
   scope: string;
   timeoutMs?: number;
+  /** Downloads can outlive the header deadline. Other proxies bound the entire response. */
+  timeoutScope?: "headers" | "response";
   forwardSearch?: boolean;
-  rewritePathname?: (pathname: string) => string;
+  rewritePathname?: (pathname: string, options: HydrogenRouteInterceptorOptions) => string;
+  /** Rewrites the raw query string sent upstream (empty or starting with `?`); the storefront URL is untouched. */
+  rewriteSearch?: (search: string) => string;
   requestHeaders: ProxyRequestHeaderOptions;
   responseHeaders?: ProxyResponseHeaderOptions;
   responseValidation?: ProxyResponseValidation;
@@ -123,37 +127,35 @@ export function createProxyInterceptor(descriptor: ProxyDescriptor): HydrogenRou
     if (inFlight) return inFlight.then(forward);
     return forward();
 
-    function forward(): Promise<Response> {
+    async function forward(): Promise<Response> {
       let requestInit: ProxyRequestInit;
       try {
         requestInit = createProxyRequestInit(descriptor, options, url);
       } catch (error) {
         log.error("request failed", { error });
-        return Promise.resolve(
-          createProxyErrorResponse(
-            error,
-            "setup",
-            descriptor.mapError,
-            formatError,
-            request.method,
-          ),
+        return createProxyErrorResponse(
+          error,
+          "setup",
+          descriptor.mapError,
+          formatError,
+          request.method,
         );
       }
 
-      return fetch(requestInit.upstreamUrl, requestInit.init)
-        .then((upstreamResponse) =>
-          buildProxyResponse(upstreamResponse, descriptor, options, url, log, requestInit.sent),
-        )
-        .catch((error) => {
-          log.error("request failed", { error });
-          return createProxyErrorResponse(
-            error,
-            "fetch",
-            descriptor.mapError,
-            formatError,
-            request.method,
-          );
-        });
+      try {
+        const { upstreamUrl, init, sent } = requestInit;
+        const response = await fetchProxyResponse(upstreamUrl, init, descriptor, request);
+        return buildProxyResponse(response, descriptor, options, url, log, sent);
+      } catch (error) {
+        log.error("request failed", { error });
+        return createProxyErrorResponse(
+          error,
+          "fetch",
+          descriptor.mapError,
+          formatError,
+          request.method,
+        );
+      }
     }
   };
 }
@@ -164,21 +166,51 @@ function createProxyRequestInit(
   url: URL,
 ): ProxyRequestInit {
   const { request, storefrontClient } = options;
-  const upstreamPathname = descriptor.rewritePathname?.(url.pathname) ?? url.pathname;
-  const search = descriptor.forwardSearch === false ? "" : url.search;
+  const upstreamPathname = descriptor.rewritePathname?.(url.pathname, options) ?? url.pathname;
+  const baseSearch = descriptor.forwardSearch === false ? "" : url.search;
+  const search = descriptor.rewriteSearch ? descriptor.rewriteSearch(baseSearch) : baseSearch;
   const upstreamUrl = new URL(upstreamPathname + search, storefrontClient.storeUrl);
   const { headers, sent } = createProxyRequestHeaders(descriptor, { ...options, url });
   const init: RequestInit & { duplex?: "half" } = {
     method: request.method,
     body: request.body,
     headers,
-    signal: AbortSignal.timeout(descriptor.timeoutMs ?? PROXY_TIMEOUT_MS),
     redirect: descriptor.redirect ?? "manual",
   };
 
   // Node's fetch requires this when forwarding a streaming request body.
   if (request.body) init.duplex = "half";
   return { upstreamUrl, init, sent };
+}
+
+async function fetchProxyResponse(
+  url: URL,
+  init: RequestInit,
+  { timeoutScope, timeoutMs = PROXY_TIMEOUT_MS }: ProxyDescriptor,
+  request: Request,
+): Promise<Response> {
+  if (timeoutScope !== "headers") {
+    return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  }
+
+  // Some edge runtimes lack AbortSignal.any. Keep client disconnects wired up
+  // during the download, but stop the timer as soon as fetch returns headers.
+  const requestSignal = request.signal;
+  if (requestSignal?.aborted) throw requestSignal.reason;
+  const controller = new AbortController();
+  const disconnect = () => controller.abort(requestSignal?.reason);
+  requestSignal?.addEventListener("abort", disconnect, { once: true });
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+  }, timeoutMs);
+  let response: Response | undefined;
+  try {
+    response = await fetch(url, { ...init, signal: controller.signal });
+    return response;
+  } finally {
+    clearTimeout(timer);
+    if (!response?.body) requestSignal?.removeEventListener("abort", disconnect);
+  }
 }
 
 function buildProxyResponse(

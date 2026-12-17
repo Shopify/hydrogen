@@ -36,6 +36,12 @@ export type {
 } from "./i18n/index";
 export { handleShopifyRedirects } from "./request-routing/handle-shopify-redirects";
 export { handleShopifyRoutes } from "./request-routing/handle-shopify-routes";
+export { createAppProxyServerHandlers } from "./app-proxy";
+export type {
+  AppProxyPrefix,
+  AppProxyServerHandlers,
+  CreateAppProxyServerHandlersOptions,
+} from "./app-proxy";
 export { createShopifyRouteHandler } from "./request-routing/registered-routes";
 export type {
   CallableRouteHandler,
@@ -47,6 +53,7 @@ export type {
   ShopifyRouteHandlerResult,
   ShopifyRouteJsonResult,
   ShopifyRouteRedirectResult,
+  ShopifyRouteResponseResult,
   ShopifyRedirectStatus,
 } from "./request-routing/registered-routes";
 export { createStorefrontClient } from "../client/client";
