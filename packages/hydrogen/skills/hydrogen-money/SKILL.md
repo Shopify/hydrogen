@@ -31,9 +31,10 @@ export function formatPrice(money: MoneyV2, locale = "en-US"): string {
 
 ## Structured Output
 
-`formatMoney()` returns an object that stringifies to the localized price. Use
-`toString()` or template literals for normal UI. Call `formatMoney()` directly
-or add an object-returning wrapper when the design needs split markup:
+`formatMoney()` returns an object. Use `.localizedString` or `.toString()`
+when you need the formatted text. React rejects the object itself as a child.
+Keep the object when you need structured fields for a custom layout. A single
+price exposes these fields:
 
 - `localizedString` - full display string, same as `toString()`.
 - `amount` - localized numeric portion without currency.
@@ -42,9 +43,10 @@ or add an object-returning wrapper when the design needs split markup:
 - `parts` - `Intl.NumberFormatPart[]` for custom markup.
 - `withoutTrailingZeros`, `withoutTrailingZerosAndCurrency` - presentation-only variants.
 
-For ranges, `formatMoney([min, max], options)` returns an object that stringifies
-to the localized range and exposes `min`, `max`, and `currencyCode`. Range
-inputs must share one currency.
+For a price range, `formatMoney([min, max], options)` returns a range object.
+Use `.localizedString` or `.toString()` for the formatted range text. Read `min`,
+`max`, or `currencyCode` when you need the range data. All input prices must use
+the same currency.
 
 ## Examples
 
