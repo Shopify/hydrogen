@@ -113,6 +113,183 @@ describe('MiniOxygen inspector proxy', () => {
     }
   });
 
+  it('does not enable workerd inspector when debug is omitted', async () => {
+    const readySpy = vi.spyOn(Miniflare.prototype, 'ready', 'get');
+
+    const miniOxygen = createMiniOxygen({
+      requestHook: null,
+      workers: [
+        {
+          name: 'test',
+          modules: true,
+          script: `export default {
+            fetch() {
+              return new Response('ok');
+            }
+          }`,
+        },
+      ],
+    });
+
+    try {
+      const {workerUrl, inspectorUrl} = await withTimeout(
+        miniOxygen.ready,
+        'MiniOxygen readiness',
+      );
+      expect(inspectorUrl).toBeUndefined();
+
+      const response = await withTimeout(fetch(workerUrl), 'worker request');
+      expect(response.status).toBe(200);
+      const miniflareInstance = readySpy.mock.contexts[0];
+      if (!(miniflareInstance instanceof Miniflare)) {
+        throw new Error('Expected Miniflare instance to be captured');
+      }
+
+      await expect(miniflareInstance.getInspectorURL()).rejects.toThrow(
+        /Inspector not enabled/,
+      );
+
+      await withTimeout(miniOxygen.reload(), 'MiniOxygen reload');
+      await expect(miniflareInstance.getInspectorURL()).rejects.toThrow(
+        /Inspector not enabled/,
+      );
+    } finally {
+      readySpy.mockRestore();
+      await withTimeout(miniOxygen.dispose(), 'MiniOxygen disposal');
+    }
+  });
+
+  it('restores inspector terminal logging (console.table and Error.cause) when debug is enabled', async () => {
+    const tableSpy = vi.spyOn(console, 'table').mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const inspectorPort = await findInspectorPort();
+
+    const miniOxygen = createMiniOxygen({
+      debug: true,
+      inspectorPort,
+      requestHook: null,
+      workers: [
+        {
+          name: 'test',
+          modules: true,
+          script: `export default {
+            fetch(request) {
+              const pathname = new URL(request.url).pathname;
+              if (pathname === '/table') {
+                console.table([{label: 'row-1'}]);
+                console.log('debug-table-check');
+                return new Response('ok');
+              }
+              console.error(new Error('outer failure', {cause: new Error('inner cause')}));
+              return new Response('ok');
+            }
+          }`,
+        },
+      ],
+    });
+
+    try {
+      const {workerUrl, inspectorUrl} = await withTimeout(
+        miniOxygen.ready,
+        'MiniOxygen readiness',
+      );
+      expect(inspectorUrl).toBeDefined();
+
+      const tableResponse = await withTimeout(
+        fetch(`${workerUrl.origin}/table`),
+        'table request',
+      );
+      expect(tableResponse.status).toBe(200);
+
+      await vi.waitFor(() => {
+        expect(tableSpy).toHaveBeenCalledTimes(1);
+        expect(logSpy).toHaveBeenCalledWith('debug-table-check');
+      });
+
+      const matchingLogs = logSpy.mock.calls.filter(
+        ([message]) => message === 'debug-table-check',
+      );
+      expect(matchingLogs).toHaveLength(1);
+
+      const errorResponse = await withTimeout(
+        fetch(`${workerUrl.origin}/error`),
+        'error request',
+      );
+      expect(errorResponse.status).toBe(200);
+
+      await vi.waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: 'outer failure',
+            cause: expect.stringContaining('inner cause'),
+          }),
+        );
+      });
+
+      const matchingErrors = errorSpy.mock.calls.filter(
+        ([err]) => err instanceof Error && err.message === 'outer failure',
+      );
+      expect(matchingErrors).toHaveLength(1);
+    } finally {
+      tableSpy.mockRestore();
+      logSpy.mockRestore();
+      errorSpy.mockRestore();
+      await withTimeout(miniOxygen.dispose(), 'MiniOxygen disposal');
+    }
+  });
+
+  it('forwards worker console logs via inspector alongside custom handleRuntimeStdio when debug is enabled', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const inspectorPort = await findInspectorPort();
+    const stdioCalled = vi.fn();
+
+    const miniOxygen = createMiniOxygen({
+      debug: true,
+      inspectorPort,
+      requestHook: null,
+      handleRuntimeStdio(stdout: Readable, stderr: Readable) {
+        stdioCalled();
+        stdout.resume();
+        stderr.resume();
+      },
+      workers: [
+        {
+          name: 'test',
+          modules: true,
+          script: `export default {
+            fetch() {
+              console.log('debug-custom-stdio-log');
+              return new Response('ok');
+            }
+          }`,
+        },
+      ],
+    });
+
+    try {
+      const {workerUrl} = await withTimeout(
+        miniOxygen.ready,
+        'MiniOxygen readiness',
+      );
+      const response = await withTimeout(fetch(workerUrl), 'worker request');
+      expect(response.status).toBe(200);
+
+      await vi.waitFor(() => {
+        expect(logSpy).toHaveBeenCalledWith('debug-custom-stdio-log');
+      });
+
+      expect(stdioCalled).toHaveBeenCalledTimes(1);
+      const matchingCalls = logSpy.mock.calls.filter(
+        ([message]) => message === 'debug-custom-stdio-log',
+      );
+      expect(matchingCalls).toHaveLength(1);
+    } finally {
+      logSpy.mockRestore();
+      await withTimeout(miniOxygen.dispose(), 'MiniOxygen disposal');
+    }
+  });
+
   it('logs worker console output once when debug is enabled', async () => {
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     const inspectorPort = await findInspectorPort();
@@ -438,6 +615,98 @@ describe('MiniOxygen inspector proxy', () => {
       await withTimeout(workerRequest, 'worker request');
       await withTimeout(closeWebSocket(debuggerWs), 'debugger close');
     } finally {
+      await withTimeout(miniOxygen.dispose(), 'MiniOxygen disposal');
+    }
+  });
+
+  it('keeps terminal logging active when an attached debugger sends Runtime.disable', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const inspectorPort = await findInspectorPort();
+    const miniOxygen = createMiniOxygen({
+      debug: true,
+      inspectorPort,
+      requestHook: null,
+      workers: [
+        {
+          name: 'test',
+          modules: true,
+          script: `export default {
+            fetch(request) {
+              const pathname = new URL(request.url).pathname;
+              console.log('log-' + pathname.slice(1));
+              return new Response('ok');
+            }
+          }`,
+        },
+      ],
+    });
+
+    try {
+      const {workerUrl} = await withTimeout(
+        miniOxygen.ready,
+        'MiniOxygen readiness',
+      );
+      const debuggerWs = await withTimeout(
+        openWebSocket(`ws://127.0.0.1:${inspectorPort}/ws`, {
+          origin: `http://127.0.0.1:${inspectorPort}`,
+          headers: {'User-Agent': 'Mozilla/5.0'},
+        }),
+        'debugger connection',
+      );
+
+      const debuggerConsoleMessages: string[] = [];
+      debuggerWs.on('message', (data: RawData) => {
+        const message = JSON.parse(data.toString()) as {
+          method?: string;
+          params?: {args?: Array<{value?: unknown}>};
+        };
+        if (message.method === 'Runtime.consoleAPICalled') {
+          const firstArg = message.params?.args?.[0]?.value;
+          if (typeof firstArg === 'string') {
+            debuggerConsoleMessages.push(firstArg);
+          }
+        }
+      });
+
+      await withTimeout(
+        sendCdpCommand(debuggerWs, 1, 'Runtime.enable'),
+        'Runtime.enable',
+      );
+      await withTimeout(
+        sendCdpCommand(debuggerWs, 2, 'Runtime.disable'),
+        'Runtime.disable',
+      );
+
+      const disabledResponse = await withTimeout(
+        fetch(`${workerUrl.origin}/while-disabled`),
+        'request while Runtime disabled',
+      );
+      expect(disabledResponse.status).toBe(200);
+
+      await vi.waitFor(() => {
+        expect(logSpy).toHaveBeenCalledWith('log-while-disabled');
+      });
+      expect(debuggerConsoleMessages).not.toContain('log-while-disabled');
+
+      await withTimeout(
+        sendCdpCommand(debuggerWs, 3, 'Runtime.enable'),
+        'Runtime.enable after disable',
+      );
+
+      const reenabledResponse = await withTimeout(
+        fetch(`${workerUrl.origin}/after-reenable`),
+        'request after Runtime re-enabled',
+      );
+      expect(reenabledResponse.status).toBe(200);
+
+      await vi.waitFor(() => {
+        expect(logSpy).toHaveBeenCalledWith('log-after-reenable');
+        expect(debuggerConsoleMessages).toContain('log-after-reenable');
+      });
+
+      await withTimeout(closeWebSocket(debuggerWs), 'debugger close');
+    } finally {
+      logSpy.mockRestore();
       await withTimeout(miniOxygen.dispose(), 'MiniOxygen disposal');
     }
   });
