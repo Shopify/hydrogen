@@ -94,6 +94,7 @@ export type ShopifyRouteTemplates = {
   search?: StandardRouteTemplate;
 };
 
+/** The name of a Shopify standard route, such as `product` or `cart`. */
 export type StandardRouteName = keyof ShopifyRouteTemplates;
 
 /**
@@ -134,6 +135,7 @@ export type StandardRouteParamName =
   | "productHandle";
 /** The handle values that fill a route template's placeholders, keyed by placeholder name. */
 export type StandardRouteParams = Partial<Record<StandardRouteParamName, string>>;
+/** The handles that each standard route's template needs, keyed by route name. */
 export type StandardRouteParamsByName = {
   article: { articleHandle: string; blogHandle: string };
   blog: { blogHandle: string };
@@ -145,6 +147,19 @@ export type StandardRouteParamsByName = {
   product: { productHandle: string };
   productInCollection: { collectionHandle: string; productHandle: string };
   search: Record<string, never>;
+};
+/** The placeholder names in the template of each route in `TRoute`. */
+type StandardRouteHandleName<TRoute extends StandardRouteName> = TRoute extends unknown
+  ? Extract<keyof StandardRouteParamsByName[TRoute], StandardRouteParamName>
+  : never;
+/**
+ * The handles that `getStandardRoute` needs to build `TRoute`, keyed by placeholder name. For a
+ * union of route names, such as `"collection" | "product"`, it needs the handles of each route.
+ */
+export type StandardRouteHandles<TRoute extends StandardRouteName> = {
+  [Name in StandardRouteHandleName<TRoute>]: string;
+} & {
+  [Name in Exclude<StandardRouteParamName, StandardRouteHandleName<TRoute>>]?: never;
 };
 export type StandardRouteOptions = {
   /** The URL prefix for localized routes, such as `/es-es`. */

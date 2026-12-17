@@ -1,6 +1,15 @@
 export type { RedirectOptions } from "./request-routing/handle-shopify-redirects";
-export { createShopifyRouteTemplates, defineShopifyRouteTemplates } from "./standard-routes/index";
-export type { ShopifyRouteTemplates } from "./standard-routes/index";
+export {
+  createShopifyRouteTemplates,
+  defineShopifyRouteTemplates,
+  getStandardRoute,
+} from "./standard-routes/index";
+export type {
+  ShopifyRouteTemplates,
+  StandardRouteHandles,
+  StandardRouteName,
+  StandardRouteOptions,
+} from "./standard-routes/index";
 export {
   defineShopifyI18n,
   getHtmlLang,
