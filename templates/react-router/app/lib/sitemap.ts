@@ -1,49 +1,58 @@
 import {
+  getStandardRoute,
   gql,
   StorefrontApiError,
-  type defineShopifyRouteTemplates,
   type GraphQLFormattedError,
+  type StandardRouteOptions,
   type StorefrontClient,
 } from "@shopify/hydrogen";
 import type { SitemapType } from "@shopify/hydrogen/storefront-api-types";
 
-/** The app's route templates, from `defineShopifyRouteTemplates`, which fills in every default. */
-type SitemapRouteTemplates = Pick<
-  ReturnType<typeof defineShopifyRouteTemplates>,
-  "product" | "collection" | "collectionList"
->;
+import { routeTemplates } from "./route-templates";
 
-// The resource types this template has routes for, keyed by their child sitemap's name, with the
-// route template that links each resource. To list another type (`page` for `PAGE`), add it here
-// and add its route file, `routes/sitemap-<name>[.xml].ts`: the index links every name here.
+/** A resource type with a child sitemap: its API type, its path, and whether entries carry `lastmod`. */
+type SitemapResource = {
+  type: SitemapType;
+  path: (handle: string, options: StandardRouteOptions) => string;
+  lastmod: boolean;
+};
+
+// The resource types this template has routes for, keyed by their child sitemap's name. Each path
+// follows the app's route templates. To list another type (`page` for `PAGE`), add it here and add
+// its route file, `routes/sitemap-<name>[.xml].ts`: the index links every name here.
 const SITEMAP_TYPES = {
   // The API reports a product's `updatedAt` as the time of the request, to hide inventory changes,
   // so product entries leave `lastmod` out rather than look changed on every crawl.
-  products: { type: "PRODUCT", route: "product", param: ":productHandle", lastmod: false },
+  products: {
+    type: "PRODUCT",
+    path: (handle, options) =>
+      getStandardRoute(routeTemplates, "product", { productHandle: handle }, options),
+    lastmod: false,
+  },
   collections: {
     type: "COLLECTION",
-    route: "collection",
-    param: ":collectionHandle",
+    path: (handle, options) =>
+      getStandardRoute(routeTemplates, "collection", { collectionHandle: handle }, options),
     lastmod: true,
   },
-} as const satisfies Record<
-  string,
-  { type: SitemapType; route: keyof SitemapRouteTemplates; param: string; lastmod: boolean }
->;
+} satisfies Record<string, SitemapResource>;
 
 // The child sitemap for the template's own pages that no Storefront API resource stands for: the
 // home page and the collection list. Add a path to `staticPaths` when you add such a page.
 // Every child sitemap sits at the site root (`/sitemap-<name>.xml`): a sitemap may only list URLs
 // under its own directory.
 const STATIC_SITEMAP = "static";
-const staticPaths = (routes: SitemapRouteTemplates) => ["/", routes.collectionList];
+const staticPaths = ({ pathPrefix }: StandardRouteOptions) => [
+  pathPrefix || "/",
+  getStandardRoute(routeTemplates, "collectionList", {}, { pathPrefix }),
+];
 
 const FIRST_PAGE = 1;
 const CACHE_CONTROL = `public, max-age=${60 * 60 * 24}`;
 // The Storefront API throttles `sitemap.resources` per shop over a 20 second sliding window.
 const THROTTLED_RETRY_AFTER_SECONDS = "30";
 
-type SitemapStorefront = Pick<StorefrontClient, "graphql">;
+type SitemapStorefront = Pick<StorefrontClient, "graphql" | "locale">;
 /** A child sitemap: `static`, or a resource type such as `products`. */
 export type SitemapName = typeof STATIC_SITEMAP | keyof typeof SITEMAP_TYPES;
 
@@ -67,7 +76,6 @@ export function createSitemapIndexResponse(args: {
 export function createSitemapPageResponse(args: {
   name: SitemapName;
   request: Request;
-  routeTemplates: SitemapRouteTemplates;
   storefrontClient: SitemapStorefront;
 }): Promise<Response> {
   return orUnavailable(() => pageResponse(args));
@@ -123,25 +131,26 @@ ${locations.map((location) => `  <sitemap><loc>${escapeXml(location)}</loc></sit
 async function pageResponse({
   name,
   request,
-  routeTemplates: routes,
   storefrontClient,
 }: {
   name: SitemapName;
   request: Request;
-  routeTemplates: SitemapRouteTemplates;
   storefrontClient: SitemapStorefront;
 }): Promise<Response> {
   const page = parsePage(new URL(request.url).searchParams.get("page") ?? String(FIRST_PAGE));
   if (page === undefined || (name === STATIC_SITEMAP && page !== FIRST_PAGE)) {
     return notFoundResponse();
   }
+  // Every path takes the locale's prefix, such as `/fr-ca`. The prefix is `""` for the default
+  // locale and under domain routing, where the request's host already names the locale.
+  const options = { pathPrefix: storefrontClient.locale.pathPrefix };
   if (name === STATIC_SITEMAP) {
     return urlsetResponse(
-      staticPaths(routes).map((path) => urlXml(new URL(path, request.url).href)),
+      staticPaths(options).map((path) => urlXml(new URL(path, request.url).href)),
     );
   }
 
-  const { type, route, param, lastmod } = SITEMAP_TYPES[name];
+  const { type, path, lastmod } = SITEMAP_TYPES[name];
   const result = await storefrontClient.graphql(SITEMAP_RESOURCES_QUERY, {
     variables: { type, page },
   });
@@ -155,11 +164,9 @@ async function pageResponse({
   const items = result.data?.sitemap.resources?.items ?? [];
 
   return urlsetResponse(
-    items.map(({ handle, updatedAt }) => {
-      // Encoded as Hydrogen fills route templates, so a handle can't change the path's shape.
-      const path = routes[route].replace(param, encodeURIComponent(handle));
-      return urlXml(new URL(path, request.url).href, lastmod ? updatedAt : undefined);
-    }),
+    items.map(({ handle, updatedAt }) =>
+      urlXml(new URL(path(handle, options), request.url).href, lastmod ? updatedAt : undefined),
+    ),
   );
 }
 

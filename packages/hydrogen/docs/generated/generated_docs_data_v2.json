@@ -3080,7 +3080,7 @@
     "src/core/standard-routes/build.ts": {
       "filePath": "src/core/standard-routes/build.ts",
       "name": "DefineShopifyRouteTemplatesGeneratedType",
-      "description": "Tells Hydrogen where your app serves products, collections, and other Shopify resources. Pass the returned object to `handleShopifyRoutes`, `handleShopifyRedirects`, the `ShopifyScripts` `routes` option, and the predictive search URL helpers.\n\nAdd a key only for a route that your app serves at a non-standard path. Pass an empty object when your app serves every route at its default path. Each template starts with `/` and includes the handle placeholders for its route. Leave the locale path prefix out of templates. Hydrogen's redirect and URL helpers add the prefix for you.\n\nThe function returns a new object with every standard route. A key that you set keeps your template, and a key that you leave out holds Shopify's default template, such as `/products/:productHandle`. Each value is a pathname template, not a URL. To build a link, replace each placeholder with the encoded handle and add the locale path prefix. Hydrogen redirects Shopify's default path of a route only when the route's template is not Shopify's default. TypeScript checks the shape of each template.",
+      "description": "Tells Hydrogen where your app serves products, collections, and other Shopify resources. Pass the returned object to `handleShopifyRoutes`, `handleShopifyRedirects`, the `ShopifyScripts` `routes` option, and the predictive search URL helpers.\n\nAdd a key only for a route that your app serves at a non-standard path. Pass an empty object when your app serves every route at its default path. Each template starts with `/` and includes the handle placeholders for its route. Leave the locale path prefix out of templates. Hydrogen's redirect and URL helpers add the prefix for you.\n\nThe function returns a new object with every standard route. A key that you set keeps your template, and a key that you leave out holds Shopify's default template, such as `/products/:productHandle`. Each value is a pathname template, not a URL. To build a link, pass the object to `getStandardRoute`, which fills each placeholder with the encoded handle and adds the locale path prefix. Hydrogen redirects Shopify's default path of a route only when the route's template is not Shopify's default. TypeScript checks the shape of each template.",
       "isPublicDocs": true,
       "params": [
         {
@@ -3103,7 +3103,7 @@
           "description": "",
           "tabs": [
             {
-              "code": "const routeTemplates = defineShopifyRouteTemplates({\n  product: \"/p/:productHandle\",\n  collection: \"/c/:collectionHandle\",\n  article: \"/journal/:blogHandle/:articleHandle\",\n  cart: \"/basket\",\n  policy: \"/legal/:policyHandle\",\n});\n\nrouteTemplates.product; // \"/p/:productHandle\"\nrouteTemplates.search; // \"/search\", Shopify's default",
+              "code": "const routeTemplates = defineShopifyRouteTemplates({\n  product: \"/p/:productHandle\",\n  collection: \"/c/:collectionHandle\",\n  article: \"/journal/:blogHandle/:articleHandle\",\n  cart: \"/basket\",\n  policy: \"/legal/:policyHandle\",\n});\n\nrouteTemplates.product; // \"/p/:productHandle\"\nrouteTemplates.search; // \"/search\", Shopify's default\ngetStandardRoute(routeTemplates, \"product\", { productHandle: \"snowboard\" }); // \"/p/snowboard\"",
               "title": "Example"
             }
           ]
@@ -3357,6 +3357,188 @@
       "value": "ShopifyRouteTemplatesWithDefaults",
       "members": [],
       "override": "The route templates that defineShopifyRouteTemplates returns. The object has every standard route: your template for each route that you set, and Shopify's default template, such as `/products/:productHandle`, for each route that you leave out."
+    }
+  },
+  "GetStandardRouteGeneratedType": {
+    "src/core/standard-routes/build.ts": {
+      "filePath": "src/core/standard-routes/build.ts",
+      "name": "GetStandardRouteGeneratedType",
+      "description": "Builds the path of a Shopify standard route, such as a product or a collection, from your app's route templates. Use it for every link to a Shopify resource, so that each link follows the path where your app serves the resource.\n\nThe function fills each placeholder of the route's template with the URL-encoded handle, so a handle can't change the shape of the path. It uses Shopify's default template for a route that `routeTemplates` leaves out. Pass `pathPrefix`, such as `requestContext.locale.pathPrefix`, to add the locale path prefix. The result is a pathname: join it to an origin to make an absolute URL.",
+      "isPublicDocs": true,
+      "params": [
+        {
+          "name": "routeTemplates",
+          "description": "Your app's route templates, from `defineShopifyRouteTemplates`.",
+          "value": "ShopifyRouteTemplates",
+          "filePath": "src/core/standard-routes/build.ts"
+        },
+        {
+          "name": "route",
+          "description": "The standard route to build, such as `product` or `cart`.",
+          "value": "TRoute extends keyof ShopifyRouteTemplates",
+          "filePath": "src/core/standard-routes/build.ts"
+        },
+        {
+          "name": "params",
+          "description": "The handles that fill the route's placeholders, such as `{ productHandle }`. Pass\n`{}` for a route without placeholders. When `route` can be one of several routes, such as\n`isCollection ? \"collection\" : \"product\"`, pass the handles of each of them.",
+          "value": "StandardRouteHandles<TRoute>",
+          "filePath": "src/core/standard-routes/build.ts"
+        },
+        {
+          "name": "options",
+          "description": "The locale path prefix to add.",
+          "value": "StandardRouteOptions",
+          "isOptional": true,
+          "defaultValue": "{}",
+          "filePath": "src/core/standard-routes/build.ts"
+        }
+      ],
+      "returns": {
+        "filePath": "src/core/standard-routes/build.ts",
+        "description": "The route's pathname, with each handle encoded.",
+        "name": "string",
+        "value": "string"
+      },
+      "value": "export function getStandardRoute<const TRoute extends StandardRouteName>(\n  routeTemplates: ShopifyRouteTemplates,\n  route: TRoute,\n  params: StandardRouteHandles<TRoute>,\n  options: StandardRouteOptions = {},\n): string {\n  const target = routeTemplates[route] ?? DEFAULT_STANDARD_ROUTES[route][0];\n\n  return buildStandardRouteTarget(target, params, options.pathPrefix);\n}",
+      "examples": [
+        {
+          "title": "Example",
+          "description": "",
+          "tabs": [
+            {
+              "code": "const routeTemplates = defineShopifyRouteTemplates({ product: \"/p/:productHandle\" });\n\ngetStandardRoute(routeTemplates, \"product\", { productHandle: \"snow board\" }); // \"/p/snow%20board\"\ngetStandardRoute(routeTemplates, \"collection\", { collectionHandle: \"winter\" }); // \"/collections/winter\"\ngetStandardRoute(routeTemplates, \"cart\", {}, { pathPrefix: \"/fr-ca\" }); // \"/fr-ca/cart\"",
+              "title": "Example"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "StandardRouteHandles": {
+    "src/core/standard-routes/types.ts": {
+      "filePath": "src/core/standard-routes/types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "StandardRouteHandles",
+      "value": "{\n  [Name in StandardRouteHandleName<TRoute>]: string;\n} & {\n  [Name in Exclude<StandardRouteParamName, StandardRouteHandleName<TRoute>>]?: never;\n}",
+      "description": "The handles that `getStandardRoute` needs to build `TRoute`, keyed by placeholder name. For a union of route names, such as `\"collection\" | \"product\"`, it needs the handles of each route."
+    }
+  },
+  "StandardRouteHandleName": {
+    "src/core/standard-routes/types.ts": {
+      "filePath": "src/core/standard-routes/types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "StandardRouteHandleName",
+      "value": "TRoute extends unknown\n  ? Extract<keyof StandardRouteParamsByName[TRoute], StandardRouteParamName>\n  : never",
+      "description": "The placeholder names in the template of each route in `TRoute`."
+    }
+  },
+  "StandardRouteParamsByName": {
+    "src/core/standard-routes/types.ts": {
+      "filePath": "src/core/standard-routes/types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "StandardRouteParamsByName",
+      "value": "{\n  article: { articleHandle: string; blogHandle: string };\n  blog: { blogHandle: string };\n  cart: Record<string, never>;\n  collection: { collectionHandle: string };\n  collectionList: Record<string, never>;\n  page: { pageHandle: string };\n  policy: { policyHandle: string };\n  product: { productHandle: string };\n  productInCollection: { collectionHandle: string; productHandle: string };\n  search: Record<string, never>;\n}",
+      "description": "The handles that each standard route's template needs, keyed by route name.",
+      "members": [
+        {
+          "filePath": "src/core/standard-routes/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "article",
+          "value": "{ articleHandle: string; blogHandle: string; }",
+          "description": ""
+        },
+        {
+          "filePath": "src/core/standard-routes/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "blog",
+          "value": "{ blogHandle: string; }",
+          "description": ""
+        },
+        {
+          "filePath": "src/core/standard-routes/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "cart",
+          "value": "Record<string, never>",
+          "description": "Construct a type with a set of properties K of type T"
+        },
+        {
+          "filePath": "src/core/standard-routes/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "collection",
+          "value": "{ collectionHandle: string; }",
+          "description": ""
+        },
+        {
+          "filePath": "src/core/standard-routes/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "collectionList",
+          "value": "Record<string, never>",
+          "description": "Construct a type with a set of properties K of type T"
+        },
+        {
+          "filePath": "src/core/standard-routes/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "page",
+          "value": "{ pageHandle: string; }",
+          "description": ""
+        },
+        {
+          "filePath": "src/core/standard-routes/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "policy",
+          "value": "{ policyHandle: string; }",
+          "description": ""
+        },
+        {
+          "filePath": "src/core/standard-routes/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "product",
+          "value": "{ productHandle: string; }",
+          "description": ""
+        },
+        {
+          "filePath": "src/core/standard-routes/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "productInCollection",
+          "value": "{ collectionHandle: string; productHandle: string; }",
+          "description": ""
+        },
+        {
+          "filePath": "src/core/standard-routes/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "search",
+          "value": "Record<string, never>",
+          "description": "Construct a type with a set of properties K of type T"
+        }
+      ]
+    }
+  },
+  "StandardRouteParamName": {
+    "src/core/standard-routes/types.ts": {
+      "filePath": "src/core/standard-routes/types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "StandardRouteParamName",
+      "value": "\"articleHandle\" | \"blogHandle\" | \"collectionHandle\" | \"pageHandle\" | \"policyHandle\" | \"productHandle\"",
+      "description": ""
+    }
+  },
+  "StandardRouteOptions": {
+    "src/core/standard-routes/types.ts": {
+      "filePath": "src/core/standard-routes/types.ts",
+      "syntaxKind": "TypeAliasDeclaration",
+      "name": "StandardRouteOptions",
+      "value": "{\n  /** The URL prefix for localized routes, such as `/es-es`. */\n  pathPrefix?: string;\n}",
+      "description": "",
+      "members": [
+        {
+          "filePath": "src/core/standard-routes/types.ts",
+          "syntaxKind": "PropertySignature",
+          "name": "pathPrefix",
+          "value": "string",
+          "description": "The URL prefix for localized routes, such as `/es-es`.",
+          "isOptional": true
+        }
+      ]
     }
   },
   "HandleShopifyRedirectsGeneratedType": {

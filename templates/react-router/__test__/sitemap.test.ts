@@ -1,25 +1,40 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { extname } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { defineShopifyRouteTemplates, StorefrontApiError } from "@shopify/hydrogen";
+import { StorefrontApiError } from "@shopify/hydrogen";
 
-import {
-  createSitemapIndexResponse,
-  createSitemapPageResponse,
-  SITEMAP_NAMES,
-  type SitemapName,
-} from "../app/lib/sitemap.ts";
+import type { SitemapName } from "../app/lib/sitemap.ts";
+
+// Resolve the app's extensionless sibling imports (`./route-templates`), as Vite does, so the
+// sitemap module can run directly under `node --test`.
+const APP_ROOT = new URL("../app/", import.meta.url).href;
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const fromApp = context.parentURL?.startsWith(APP_ROOT) ?? false;
+    if (!fromApp || !specifier.startsWith(".") || extname(specifier)) {
+      return nextResolve(specifier, context);
+    }
+    return nextResolve(`${specifier}.ts`, context);
+  },
+});
+
+// Dynamic import: static imports are linked before this module body registers the hook.
+const { createSitemapIndexResponse, createSitemapPageResponse, SITEMAP_NAMES } =
+  await import("../app/lib/sitemap.ts");
 
 type StorefrontClient = Parameters<typeof createSitemapPageResponse>[0]["storefrontClient"];
 type Variables = { type?: string; page?: number };
 
 const ORIGIN = "https://shop.example";
 
-function storefront(respond: (variables: Variables) => unknown) {
+function storefront(respond: (variables: Variables) => unknown, pathPrefix = "") {
   const calls: Variables[] = [];
   const queries: string[] = [];
   const storefrontClient = {
+    locale: { language: "FR", country: "CA", pathPrefix },
     graphql: async (query: string, { variables }: { variables: Variables }) => {
       queries.push(query);
       calls.push(variables);
@@ -29,16 +44,10 @@ function storefront(respond: (variables: Variables) => unknown) {
   return { calls, queries, storefrontClient };
 }
 
-function renderPage(
-  storefrontClient: StorefrontClient,
-  name: SitemapName,
-  page?: string,
-  routeTemplates = defineShopifyRouteTemplates({}),
-) {
+function renderPage(storefrontClient: StorefrontClient, name: SitemapName, page?: string) {
   return createSitemapPageResponse({
     name,
     request: new Request(`${ORIGIN}/sitemap-${name}.xml${page ? `?page=${page}` : ""}`),
-    routeTemplates,
     storefrontClient,
   });
 }
@@ -94,27 +103,15 @@ test("the static sitemap lists the home and all-collections pages", async () => 
   const { calls, storefrontClient } = storefront(() => ({}));
 
   const response = await renderPage(storefrontClient, "static");
-  const custom = await renderPage(
-    storefrontClient,
-    "static",
-    undefined,
-    defineShopifyRouteTemplates({ collectionList: "/catalog" }),
-  );
 
   assert.deepEqual(await locations(response), [`${ORIGIN}/`, `${ORIGIN}/collections`]);
-  assert.deepEqual(await locations(custom), [`${ORIGIN}/`, `${ORIGIN}/catalog`]);
   assert.equal(calls.length, 0);
 });
 
 test("a page links each resource through the app's route templates", async () => {
   const { calls, storefrontClient } = storefront(() => sitemapPage(2, ["men", "été&co's"]));
 
-  const collections = await renderPage(
-    storefrontClient,
-    "collections",
-    "2",
-    defineShopifyRouteTemplates({ collection: "/c/:collectionHandle" }),
-  );
+  const collections = await renderPage(storefrontClient, "collections", "2");
   const collectionsBody = await collections.clone().text();
   const products = await renderPage(storefrontClient, "products");
   const productsBody = await products.clone().text();
@@ -122,8 +119,8 @@ test("a page links each resource through the app's route templates", async () =>
   assert.equal(collections.headers.get("content-type"), "application/xml; charset=utf-8");
   assert.deepEqual(calls[0], { type: "COLLECTION", page: 2 });
   assert.deepEqual(await locations(collections), [
-    `${ORIGIN}/c/men`,
-    `${ORIGIN}/c/%C3%A9t%C3%A9%26co&apos;s`,
+    `${ORIGIN}/collections/men`,
+    `${ORIGIN}/collections/%C3%A9t%C3%A9%26co&apos;s`,
   ]);
   assert.deepEqual(await locations(products), [
     `${ORIGIN}/products/men`,
@@ -132,6 +129,18 @@ test("a page links each resource through the app's route templates", async () =>
   // The API reports a product's `updatedAt` as the request time, so products carry no `lastmod`.
   assert.equal(productsBody.includes("<lastmod>"), false);
   assert.match(collectionsBody, /<lastmod>2026-11-01<\/lastmod>/);
+});
+
+test("every path takes the locale's path prefix", async () => {
+  const { storefrontClient } = storefront(() => sitemapPage(1, ["men"]), "/fr-ca");
+
+  const statics = await renderPage(storefrontClient, "static");
+  const products = await renderPage(storefrontClient, "products");
+  const collections = await renderPage(storefrontClient, "collections");
+
+  assert.deepEqual(await locations(statics), [`${ORIGIN}/fr-ca`, `${ORIGIN}/fr-ca/collections`]);
+  assert.deepEqual(await locations(products), [`${ORIGIN}/fr-ca/products/men`]);
+  assert.deepEqual(await locations(collections), [`${ORIGIN}/fr-ca/collections/men`]);
 });
 
 test("a page the index links stays valid when empty; others answer 404", async () => {
