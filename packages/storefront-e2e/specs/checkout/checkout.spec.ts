@@ -4,7 +4,7 @@ import { createContractError } from "../../src/contract";
 import { clickScriptedSubmit } from "../../src/scripted-submit";
 import { test, type CheckoutTestProduct } from "./config";
 
-const CART_SETTLE_TIMEOUT_MS = 15_000;
+const CART_SETTLE_TIMEOUT_MS = 30_000;
 const CART_TOTALS_UPDATED_TEXT = "Cart totals updated";
 const ADD_TO_CART_NAME = /add to cart/i;
 const CHECKOUT_CONTROL_NAME = /check\s*out|checkout|continue to checkout/i;

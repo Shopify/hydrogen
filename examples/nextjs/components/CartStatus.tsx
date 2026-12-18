@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useCart } from "@/lib/cart";
 
 type CartTotalsPendingInput = {
+  readonly cost?: boolean;
   readonly lines: ReadonlySet<string>;
   readonly note: boolean;
   readonly discountCodes: ReadonlySet<string>;
@@ -12,7 +13,12 @@ type CartTotalsPendingInput = {
 
 /** Whether a cart change that can change the cart totals is in flight. */
 export function isCartTotalsPending(pending: CartTotalsPendingInput): boolean {
-  return pending.lines.size > 0 || pending.note || pending.discountCodes.size > 0;
+  return (
+    pending.cost === true ||
+    pending.lines.size > 0 ||
+    pending.note ||
+    pending.discountCodes.size > 0
+  );
 }
 
 /**
@@ -26,7 +32,9 @@ export function isCartTotalsPending(pending: CartTotalsPendingInput): boolean {
  * mounts after the change never sees it pending, so it stays empty.
  */
 export function CartStatus() {
-  const isPending = useCart((state) => isCartTotalsPending(state.pending));
+  const isPending = useCart(
+    (state) => isCartTotalsPending(state.pending) || state.revalidating === true,
+  );
   const hasNetworkErrors = useCart((state) => state.errors.network.length > 0);
   const message = useCartStatusMessage(isPending, hasNetworkErrors);
 
