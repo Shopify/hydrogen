@@ -15,6 +15,7 @@ import sourceMapSupport from 'source-map-support';
 import {createServer, MiniOxygenServerOptions} from './server.js';
 import {isO2Verbose} from '../common/debug.js';
 import {OXYGEN_COMPAT_PARAMS} from '../common/compat.js';
+import {getMiniflareDispatchHeaders} from '../common/headers.js';
 
 export type MiniOxygenOptions = {
   sourceMap?: boolean;
@@ -132,8 +133,10 @@ export class MiniOxygen {
   async dispatchFetch(request: Request): Promise<Response> {
     // Miniflare's dispatchFetch accepts (input: RequestInfo, init?: RequestInit)
     // We need to pass redirect: 'manual' as part of the init parameter
+    const headers = getMiniflareDispatchHeaders(request);
     const response = await this.miniflare.dispatchFetch(request, {
       redirect: 'manual',
+      headers,
     });
     return response;
   }

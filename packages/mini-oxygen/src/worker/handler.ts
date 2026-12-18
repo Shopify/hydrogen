@@ -7,6 +7,8 @@ export type MiniOxygenHandlerEnv = {
   exceptions?: Service;
   staticAssetExtensions?: string[];
   oxygenHeadersMap: Record<string, string>;
+  omitSecFetchModeHeader?: string;
+  omitSecFetchModeToken?: string;
 };
 
 export function getMiniOxygenHandlerScript() {
@@ -27,6 +29,17 @@ async function miniOxygenHandler(
   context: ExecutionContext,
 ) {
   const {pathname} = new URL(request.url);
+  const incomingHeaders = Object.fromEntries(request.headers.entries());
+
+  if (env.omitSecFetchModeHeader) {
+    if (
+      env.omitSecFetchModeToken &&
+      incomingHeaders[env.omitSecFetchModeHeader] === env.omitSecFetchModeToken
+    ) {
+      delete incomingHeaders['sec-fetch-mode'];
+    }
+    delete incomingHeaders[env.omitSecFetchModeHeader];
+  }
 
   if (env.assets && env.staticAssetExtensions && request.method === 'GET') {
     const staticAssetExtensions = new Set(env.staticAssetExtensions);
@@ -41,7 +54,7 @@ async function miniOxygenHandler(
       const response = await env.assets.fetch(
         new Request(request.url, {
           signal: request.signal,
-          headers: request.headers,
+          headers: incomingHeaders,
         }),
       );
 
@@ -59,7 +72,7 @@ async function miniOxygenHandler(
     headers: {
       'request-id': crypto.randomUUID(),
       ...env.oxygenHeadersMap,
-      ...Object.fromEntries(request.headers.entries()),
+      ...incomingHeaders,
       traceparent,
     },
   } satisfies RequestInit;
