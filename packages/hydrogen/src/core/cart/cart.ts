@@ -61,8 +61,16 @@ type VendorWarning = NonNullable<CartActionFailure["warnings"]>[number];
 type KeyResult = string | string[] | undefined;
 type ErrorProjector = (state: CartState, timestampMs: number) => CartState;
 type AddError = (project: ErrorProjector, keys?: string[]) => void;
+type LineRecoveryUpdate = {
+  prior: CartLine | undefined;
+  server: CartLine;
+  merged: CartLine;
+};
 type TransactionSettlementOptions = {
   mergeServerCart: boolean;
+  adoptQuantityLines(cart: CartData, requested: ChangeLineQuantityPayload[]): CartData;
+  adoptServerLines(cart: CartData): CartData;
+  reconcileLineRecovery(updates: LineRecoveryUpdate[], removedIds?: string[]): void;
   ownsKey(key: string): boolean;
   requestRevalidation(): void;
   recordLineSettlement(lineId: string): void;
@@ -341,6 +349,7 @@ type PendingTransaction = {
 
 type ProjectedError = {
   keys: string[];
+  lineAliases?: Map<string, string>;
   project(state: CartState): CartState;
 };
 
@@ -363,6 +372,10 @@ type ActiveCartRevalidation = {
 
 type CartRevalidation = {
   requested: boolean;
+  preserveLineCosts?: boolean;
+  hasDeferredLines?: boolean;
+  needsLineCosts?: Set<string>;
+  needsDiscountAllocations?: Set<string>;
   active: ActiveCartRevalidation | null;
   visible: boolean;
 };
@@ -711,7 +724,13 @@ function projectVisibleState(store: CartStoreContext): CartState {
     state = transaction.projectPayload(state, (key) => ownedKeys.includes(key));
   }
   state = { ...state, pending: derivePending(store, state) };
-  for (const error of store.projectedErrors) state = error.project(state);
+  for (const error of store.projectedErrors) {
+    state = error.project(state);
+    if (error.lineAliases) {
+      const lines = remapLineErrorMap(state.errors.lines, error.lineAliases);
+      state = { ...state, errors: { ...state.errors, lines } };
+    }
+  }
   if (store.revalidation.visible) state = { ...state, revalidating: true };
   if (store.activeCartLoad) state = { ...state, readyPromise: store.activeCartLoad.readyPromise };
   return state;
@@ -1426,6 +1445,7 @@ type AddResponseMergeContext = {
   matchedServerLines: Array<CartLine | undefined>;
   existingByServerId: Map<string, CartLine>;
   retainedLineIds: Map<string, string>;
+  recoveryUpdates: LineRecoveryUpdate[];
   mergeServerCart: boolean;
   hasErrors: boolean;
   recordLineSettlement(lineId: string): void;
@@ -1584,7 +1604,7 @@ function mergeUnclaimedAddResponseLines(
       context,
       previous,
       mergeServerLine(previous, next),
-      responseLine.id,
+      responseLine,
     );
   }
   return nextLines;
@@ -1636,18 +1656,23 @@ function applyMergedAddLine(
   context: AddResponseMergeContext,
   previous: CartLine | undefined,
   merged: CartLine,
-  serverLineId: string,
+  serverLine: CartLine,
 ): CartLine[] {
   const retainedId = getRetainedAddLineId(
-    serverLineId,
+    serverLine.id,
     previous,
     context.isLineSuperseded,
     context.hasPendingLineOwner,
   );
   const settledLine = merged.id === retainedId ? merged : { ...merged, id: retainedId };
   const nextLines = replaceOrPrependLine(lines, previous, settledLine);
-  context.retainedLineIds.set(serverLineId, retainedId);
-  recordAddLineSettlement(context, previous, settledLine, serverLineId);
+  context.retainedLineIds.set(serverLine.id, retainedId);
+  context.recoveryUpdates.push({
+    prior: previous,
+    server: serverLine.id === retainedId ? serverLine : { ...serverLine, id: retainedId },
+    merged: settledLine,
+  });
+  recordAddLineSettlement(context, previous, settledLine, serverLine.id);
   return nextLines;
 }
 
@@ -1683,7 +1708,7 @@ function mergeAddResponseLines(context: AddResponseMergeContext): CartLine[] {
       context,
       previous,
       mergeServerLine(previous, next),
-      serverLine.id,
+      serverLine,
     );
     appliedServerIds.add(serverLine.id);
   }
@@ -1779,15 +1804,38 @@ function getAddErrorKeys(
   return [...keys];
 }
 
+// Minimal events can omit every cost except the total. A quantity change can cross a
+// price break, so only fill in missing fields when the pricing inputs still match.
+function mergeQuantityLine(previous: CartLine | undefined, next: CartLine): CartLine {
+  const merged = mergeServerLine(previous, next);
+  if (!previous || previous.quantity !== next.quantity || variantChanged(previous, next)) {
+    return merged;
+  }
+  if (
+    Object.hasOwn(next, "sellingPlanAllocation") &&
+    getLineSellingPlanId(previous) !== getLineSellingPlanId(next)
+  ) {
+    return merged;
+  }
+  const previousCurrency = previous.cost?.totalAmount?.currencyCode;
+  const nextCurrency = next.cost?.totalAmount?.currencyCode;
+  if (previousCurrency !== nextCurrency) return merged;
+  return { ...merged, cost: { ...previous.cost, ...next.cost } };
+}
+
+function variantChanged(previous: CartLine, next: CartLine): boolean {
+  return (
+    previous.merchandise?.id !== undefined &&
+    next.merchandise?.id !== undefined &&
+    previous.merchandise.id !== next.merchandise.id
+  );
+}
+
 function mergeServerLine(previous: CartLine | undefined, next: CartLine): CartLine {
   if (!previous) return next;
   // A swap keeps the line ID but changes the variant; fields from the old variant don't carry over.
-  const swapped =
-    previous.merchandise?.id !== undefined &&
-    next.merchandise?.id !== undefined &&
-    previous.merchandise.id !== next.merchandise.id;
   const merchandise =
-    next.merchandise && !swapped
+    next.merchandise && !variantChanged(previous, next)
       ? { ...previous.merchandise, ...next.merchandise }
       : (next.merchandise ?? previous.merchandise);
   return { ...previous, ...next, ...(merchandise ? { merchandise } : {}) };
@@ -1796,12 +1844,11 @@ function mergeServerLine(previous: CartLine | undefined, next: CartLine): CartLi
 // Keys each line's errors to that line alone, so a later change to one line keeps the others'
 // errors. Errors for lines a newer change has superseded are dropped.
 function addOwnedLineErrors(
-  failure: CartActionFailure,
+  grouped: ReturnType<typeof groupLineErrors>,
   lineIds: string[],
   ownedLineIds: Set<string>,
   addError: AddError,
 ): void {
-  const grouped = groupLineErrors(failure, lineIds);
   for (const [lineId, group] of grouped.lines) {
     if (lineIds.includes(lineId) && !ownedLineIds.has(lineId)) continue;
     const lines = new Map([[lineId, group]]);
@@ -1878,6 +1925,8 @@ function settleLineQuantity(
   requestRevalidation: () => void,
   accepted: boolean,
   recordLineSettlement: (lineId: string) => void,
+  updates: LineRecoveryUpdate[],
+  removedIds: string[],
 ): CartState {
   const previous = getLines(state.data);
   const prior = previous.find((line) => line.id === payload.lineId);
@@ -1888,13 +1937,35 @@ function settleLineQuantity(
     if (prior) recordLineSettlement(payload.lineId);
     return projectLineQuantity(state, payload);
   }
+  if (!matching && accepted) removedIds.push(payload.lineId);
   const lines = matching
-    ? previous.map((line) => (line.id === payload.lineId ? mergeServerLine(line, matching) : line))
+    ? previous.map((line) => {
+        if (line.id !== payload.lineId) return line;
+        const merged = mergeServerLine(line, matching);
+        updates.push({ prior: line, server: matching, merged });
+        return merged;
+      })
     : previous.filter((line) => line.id !== payload.lineId);
   if (shouldRecordQuantitySettlement(lines, payload, prior, matching, accepted)) {
     recordLineSettlement(payload.lineId);
   }
   return { ...state, data: reconcileCartLines(state.data, lines) };
+}
+
+function recordAdoptedQuantitySettlements(
+  serverLines: CartLine[],
+  requested: ChangeLineQuantityPayload[],
+  isAccepted: (lineId: string) => boolean,
+  recordLineSettlement: (lineId: string) => void,
+): void {
+  for (const line of serverLines) {
+    if (isAccepted(line.id)) recordLineSettlement(line.id);
+  }
+  for (const { lineId, quantity } of requested) {
+    if (quantity === 0 && isAccepted(lineId) && isLineAbsentByBaseId(serverLines, lineId)) {
+      recordLineSettlement(lineId);
+    }
+  }
 }
 
 function settleSingleLineQuantity(
@@ -1905,26 +1976,39 @@ function settleSingleLineQuantity(
   options: TransactionSettlementOptions,
 ): CartState {
   const serverLines = getLines(cart);
-  const matching = serverLines.find((line) => line.id === payload.lineId);
-  // A response can return the line under another ID (a variant swap, or a canonicalized GID),
-  // so a missing line only means removal for a removal. With no overlapping work the response
-  // is the whole cart; otherwise keep the line until the scheduled revalidation replaces it.
-  if (!matching && payload.quantity > 0 && options.mergeServerCart) {
+  // With no overlapping work the response is the whole cart, so adopt every server line to
+  // refresh prices, discounts, and any renamed or swapped line IDs. Otherwise settle only the
+  // changed line until the scheduled revalidation replaces it.
+  if (options.mergeServerCart) {
     if (accepted) {
-      for (const line of serverLines) options.recordLineSettlement(line.id);
+      recordAdoptedQuantitySettlements(
+        serverLines,
+        [payload],
+        () => true,
+        options.recordLineSettlement,
+      );
     }
-    return { ...state, data: adoptServerLines(state.data, cart) };
+    return { ...state, data: options.adoptQuantityLines(cart, [payload]) };
   }
+  const matching = serverLines.find((line) => line.id === payload.lineId);
   const previous = getLines(state.data);
   const prior = previous.find((line) => line.id === payload.lineId);
+  const updates: LineRecoveryUpdate[] = [];
+  const removedIds = !matching && payload.quantity === 0 && accepted ? [payload.lineId] : [];
   const lines = matching
-    ? previous.map((line) => (line.id === payload.lineId ? mergeServerLine(prior, matching) : line))
+    ? previous.map((line) => {
+        if (line.id !== payload.lineId) return line;
+        const merged = mergeServerLine(line, matching);
+        updates.push({ prior: line, server: matching, merged });
+        return merged;
+      })
     : payload.quantity === 0
       ? previous.filter((line) => line.id !== payload.lineId)
       : previous;
   if (shouldRecordQuantitySettlement(lines, payload, prior, matching, accepted)) {
     options.recordLineSettlement(payload.lineId);
   }
+  options.reconcileLineRecovery(updates, removedIds);
   return { ...state, data: reconcileCartLines(state.data, lines) };
 }
 
@@ -2017,6 +2101,7 @@ export const CART_TRANSACTION_TYPES = defineTransactionTypes({
       addError,
       {
         mergeServerCart,
+        reconcileLineRecovery,
         requestRevalidation,
         recordLineSettlement,
         isLineSuperseded,
@@ -2053,6 +2138,7 @@ export const CART_TRANSACTION_TYPES = defineTransactionTypes({
       );
       const hasErrors = hasProjectedErrors(result);
       const retainedLineIds = new Map<string, string>();
+      const recoveryUpdates: LineRecoveryUpdate[] = [];
       const lines = cart
         ? mergeAddResponseLines({
             currentLines,
@@ -2062,6 +2148,7 @@ export const CART_TRANSACTION_TYPES = defineTransactionTypes({
             matchedServerLines,
             existingByServerId,
             retainedLineIds,
+            recoveryUpdates,
             mergeServerCart,
             hasErrors,
             recordLineSettlement,
@@ -2087,6 +2174,7 @@ export const CART_TRANSACTION_TYPES = defineTransactionTypes({
       if (shouldRevalidateAddResponse(currentLines, serverLines, matchedServerLines, hasErrors)) {
         requestRevalidation();
       }
+      reconcileLineRecovery(recoveryUpdates);
       return { ...state, data: reconcileCartLines(state.data, lines) };
     },
     getPendingKeys: (state, payload) => {
@@ -2149,31 +2237,38 @@ export const CART_TRANSACTION_TYPES = defineTransactionTypes({
       payload.lines
         .filter(({ lineId }) => ownsKey(lineKey(lineId)))
         .reduce(projectLineQuantity, state),
-    projectPromise: (
-      state,
-      result,
-      payload,
-      addError,
-      { ownsKey, requestRevalidation, recordLineSettlement },
-    ) => {
+    projectPromise: (state, result, payload, addError, options) => {
+      const { mergeServerCart, ownsKey, requestRevalidation, recordLineSettlement } = options;
       const owned = payload.lines.filter(({ lineId }) => ownsKey(lineKey(lineId)));
-      if (hasProjectedErrors(result)) {
-        addOwnedLineErrors(
-          result,
-          payload.lines.map(({ lineId }) => lineId),
-          new Set(owned.map(({ lineId }) => lineId)),
-          addError,
-        );
+      const ids = payload.lines.map(({ lineId }) => lineId);
+      const errors = hasProjectedErrors(result) ? groupLineErrors(result, ids) : undefined;
+      if (errors) {
+        addOwnedLineErrors(errors, ids, new Set(owned.map(({ lineId }) => lineId)), addError);
       }
       if (!result.cart) return state;
 
-      const serverLines = getLines(cartResponseFromStandardEvent(result.cart));
+      const cart = cartResponseFromStandardEvent(result.cart);
+      const serverLines = getLines(cart);
       const isAccepted = getAcceptedLineCheck(
         result,
         // Error indices refer to the original batch, including superseded lines.
         payload.lines,
       );
-      return owned.reduce(
+      if (mergeServerCart) {
+        // A discount warning can follow a successful removal. Only a user error makes a
+        // missing removal ambiguous. Leave those and unmatched updates to per-line settlement.
+        const returned = new Set(serverLines.map((line) => line.id));
+        const unmatched = owned.some(
+          ({ lineId, quantity }) => !returned.has(lineId) && (quantity > 0 || !isAccepted(lineId)),
+        );
+        if (!unmatched) {
+          recordAdoptedQuantitySettlements(serverLines, owned, isAccepted, recordLineSettlement);
+          return { ...state, data: options.adoptQuantityLines(cart, payload.lines) };
+        }
+      }
+      const updates: LineRecoveryUpdate[] = [];
+      const removedIds: string[] = [];
+      const nextState = owned.reduce(
         (current, line) =>
           settleLineQuantity(
             current,
@@ -2182,9 +2277,13 @@ export const CART_TRANSACTION_TYPES = defineTransactionTypes({
             requestRevalidation,
             isAccepted(line.lineId),
             recordLineSettlement,
+            updates,
+            removedIds,
           ),
         state,
       );
+      options.reconcileLineRecovery(updates, removedIds);
+      return nextState;
     },
     getSignalKeys: (_state, payload) => payload.lines.map(({ lineId }) => lineKey(lineId)),
   },
@@ -2211,7 +2310,7 @@ export const CART_TRANSACTION_TYPES = defineTransactionTypes({
       if (!result.cart) return state;
       const cart = cartResponseFromStandardEvent(result.cart);
       // Discount changes reprice lines, so a response with no overlapping work also settles them.
-      const data = options.mergeServerCart ? adoptServerLines(state.data, cart) : state.data;
+      const data = options.mergeServerCart ? options.adoptServerLines(cart) : state.data;
       return { ...state, data: { ...data, discountCodes: cart.discountCodes } };
     },
     getSignalKeys: () => DISCOUNT_CODES_KEY,
@@ -2379,8 +2478,16 @@ function createPendingTransaction<TType extends TransactionType>(
     projectPromise: (current, result, addError, ownsKey, requestRevalidation) =>
       definition.projectPromise(current, result, payload, addError, {
         mergeServerCart: !transaction.requiresRevalidation,
+        adoptQuantityLines: (cart, requested) =>
+          adoptQuantityLines(store, current.data, cart, requested),
+        adoptServerLines: (cart) => adoptServerLines(store, current.data, cart),
+        reconcileLineRecovery: (updates, removedIds) =>
+          reconcilePartialLineRecovery(store, updates, removedIds),
         ownsKey,
-        requestRevalidation,
+        requestRevalidation: () => {
+          store.revalidation.preserveLineCosts = false;
+          requestRevalidation();
+        },
         recordLineSettlement: (lineId) => {
           const sequences = getSettledLineSequences(store);
           const baseId = getBaseLineId(lineId);
@@ -3047,6 +3154,13 @@ function connectCartStore(store: CartStoreContext, handlers: CartEventHandlers):
   return true;
 }
 
+function clearCartRecovery(store: CartStoreContext): void {
+  store.revalidation.preserveLineCosts = false;
+  store.revalidation.hasDeferredLines = false;
+  store.revalidation.needsLineCosts = undefined;
+  store.revalidation.needsDiscountAllocations = undefined;
+}
+
 function cancelCartRevalidation(store: CartStoreContext): void {
   store.revalidation.active?.controller.abort();
   store.revalidation.active = null;
@@ -3138,6 +3252,7 @@ function adoptCart(store: CartStoreContext, data: CartData): boolean {
     transaction.rebaseOnto(current, store.settled),
   );
   store.projectedErrors = [];
+  clearCartRecovery(store);
   // A running revalidation started before this cart was read, so the cart supersedes it. A
   // revalidation requested since then still runs.
   if (store.revalidation.active) {
@@ -3188,6 +3303,7 @@ function resetCartStore(store: CartStoreContext): void {
   clearPendingTransactions(store);
   store.activeMutationTransports.clear();
   cancelCartRevalidation(store);
+  clearCartRecovery(store);
   store.lastSnapshotSequence = 0;
   settledLineSequencesByStore.delete(store);
   // Without a reload, nothing would end `loading` for the load this reset ends.
@@ -3674,21 +3790,368 @@ function fetchCartData(cartId?: string | null, signal?: AbortSignal): Promise<Ca
   );
 }
 
+// Standard Actions can add or remove a cart suffix. If either snapshot contains siblings
+// with the same base, only exact IDs can tell us which line owns the fields and errors.
+function uniqueLineIds(lines: CartLine[]): Map<string, string | null> {
+  const unique = new Map<string, string | null>();
+  for (const { id } of lines) {
+    const base = id.replace(/^([^?]+)\?cart=[^?&#]+$/, "$1");
+    unique.set(base, unique.has(base) ? null : id);
+  }
+  return unique;
+}
+
+function remapLineErrorMap(
+  lines: Map<string, CartErrorGroup>,
+  renames: Map<string, string>,
+): Map<string, CartErrorGroup> {
+  let changed = false;
+  const remapped = new Map<string, CartErrorGroup>();
+  for (const [id, group] of lines) {
+    const nextId = renames.get(id) ?? id;
+    if (nextId !== id) changed = true;
+    const existing = remapped.get(nextId);
+    remapped.set(nextId, existing ? mergeErrorGroups(existing, group) : group);
+  }
+  return changed ? remapped : lines;
+}
+
+// Keep projected line errors attached and clearable when adopting a canonicalized `?cart=` ID.
+function remapCanonicalLineErrors(store: CartStoreContext, renames: Map<string, string>): void {
+  for (const error of store.projectedErrors) {
+    error.keys = error.keys.map((key) => {
+      if (!key.startsWith(LINE_KEY_PREFIX)) return key;
+      const current = key.slice(LINE_KEY_PREFIX.length);
+      const renamed = renames.get(current);
+      if (!renamed) return key;
+      // The projector still emits its original ID. Collapse successive renames into one hop.
+      const aliases = (error.lineAliases ??= new Map());
+      const original = [...aliases].find(([, id]) => id === current)?.[0] ?? current;
+      if (original === renamed) aliases.delete(original);
+      else aliases.set(original, renamed);
+      return lineKey(renamed);
+    });
+    if (error.lineAliases?.size === 0) error.lineAliases = undefined;
+  }
+}
+
+function hasLinePrices(line: CartLine): boolean {
+  return Boolean(line.cost?.amountPerQuantity && line.cost.subtotalAmount && line.cost.totalAmount);
+}
+
+function previousLinesByServerId(previous: CartData, cart: CartData): Map<string, CartLine> {
+  const before = getLines(previous);
+  const byId = new Map(before.map((line) => [line.id, line]));
+  if (previous.id !== cart.id) return byId;
+  const oldIds = uniqueLineIds(before);
+  for (const [base, id] of uniqueLineIds(getLines(cart))) {
+    const oldId = oldIds.get(base);
+    if (!oldId || !id || id === oldId || (base !== id && base !== oldId)) continue;
+    const prior = byId.get(oldId);
+    if (prior) byId.set(id, prior);
+  }
+  return byId;
+}
+
+// A custom cart fragment can include allocations that a minimal event omits. A changed
+// quantity or total invalidates the old breakdown, but doesn't tell us what replaced it.
+function missingUpdatedDiscounts(previous: CartLine | undefined, next: CartLine): boolean {
+  if (!previous || "discountAllocations" in next || !("discountAllocations" in previous)) {
+    return false;
+  }
+  const allocations = previous.discountAllocations;
+  if (!Array.isArray(allocations) || allocations.length === 0) return false;
+  const before = previous.cost.totalAmount;
+  const after = next.cost.totalAmount;
+  return (
+    previous.quantity !== next.quantity ||
+    before.amount !== after.amount ||
+    before.currencyCode !== after.currencyCode
+  );
+}
+
+function hasCartRecovery(revalidation: CartRevalidation): boolean {
+  return (
+    revalidation.preserveLineCosts === true ||
+    revalidation.hasDeferredLines === true ||
+    (revalidation.needsLineCosts?.size ?? 0) > 0 ||
+    (revalidation.needsDiscountAllocations?.size ?? 0) > 0
+  );
+}
+
+function hasTrackedLine(
+  pending: Set<string> | undefined,
+  prior: CartLine | undefined,
+  line: CartLine,
+): boolean {
+  return Boolean(pending?.has(line.id) || (prior !== undefined && pending?.has(prior.id)));
+}
+
+function prunePendingLineIds(
+  pending: Set<string> | undefined,
+  surviving: Set<string>,
+): Set<string> | undefined {
+  if (!pending) return undefined;
+  for (const id of pending) {
+    if (!surviving.has(id)) pending.delete(id);
+  }
+  return pending.size > 0 ? pending : undefined;
+}
+
+function trackLineCostRecovery(
+  store: CartStoreContext,
+  prior: CartLine | undefined,
+  line: CartLine,
+  merged: CartLine,
+  requested: boolean,
+): void {
+  const pending = store.revalidation.needsLineCosts;
+  const trackedPrior = prior !== undefined && pending?.delete(prior.id) === true;
+  if (hasLinePrices(merged)) {
+    pending?.delete(line.id);
+    return;
+  }
+  if ((!requested && prior !== undefined && hasLinePrices(prior)) || trackedPrior) {
+    (store.revalidation.needsLineCosts ??= new Set()).add(line.id);
+  }
+}
+
+function trackDiscountAllocationRecovery(
+  store: CartStoreContext,
+  prior: CartLine | undefined,
+  line: CartLine,
+  staleDiscounts: boolean,
+): void {
+  const pending = store.revalidation.needsDiscountAllocations;
+  const trackedPrior = prior !== undefined && pending?.delete(prior.id) === true;
+  if (staleDiscounts) {
+    (store.revalidation.needsDiscountAllocations ??= new Set()).add(line.id);
+    return;
+  }
+  if (!pending) return;
+  if ("discountAllocations" in line) pending.delete(line.id);
+  else if (trackedPrior) pending.add(line.id);
+}
+
+function quantityResponseLine(
+  prior: CartLine | undefined,
+  line: CartLine,
+  targeted: boolean,
+  acceptIncomplete: boolean,
+  store: CartStoreContext,
+): CartLine | undefined {
+  // Targeted lines may have changed variant or selling plan under the same ID and quantity,
+  // so only untouched survivors inherit omitted cost fields from their previous snapshot.
+  const merged = targeted ? mergeServerLine(prior, line) : mergeQuantityLine(prior, line);
+  const staleDiscounts = missingUpdatedDiscounts(prior, line);
+  trackLineCostRecovery(store, prior, line, merged, acceptIncomplete);
+  trackDiscountAllocationRecovery(store, prior, line, staleDiscounts);
+  const incomplete = !acceptIncomplete && !hasLinePrices(merged);
+  if (!incomplete && !staleDiscounts) return merged;
+
+  store.revalidation.preserveLineCosts = true;
+  requestCartRevalidation(store);
+  if (incomplete) {
+    // Only defer a new line. Keep a hydrated survivor usable, but don't hide a line
+    // that already had only a total (e.g. from a previous Standard Actions update).
+    if (!prior) return undefined;
+    if (hasLinePrices(prior)) return { ...prior, id: line.id };
+  }
+  return { ...merged, ...(staleDiscounts && { discountAllocations: [] }) };
+}
+
+function clearRecoveryIfComplete(store: CartStoreContext): void {
+  if (
+    store.revalidation.hasDeferredLines ||
+    store.revalidation.requested ||
+    store.revalidation.needsLineCosts ||
+    store.revalidation.needsDiscountAllocations
+  ) {
+    return;
+  }
+  store.revalidation.preserveLineCosts = false;
+  clearProjectedErrors(store, [REVALIDATION_ERROR_KEY]);
+}
+
+function settlePendingCartRecovery(
+  store: CartStoreContext,
+  nodes: CartLine[],
+  hadRecovery: boolean,
+): void {
+  const surviving = new Set(nodes.map((node) => node.id));
+  store.revalidation.needsLineCosts = prunePendingLineIds(
+    store.revalidation.needsLineCosts,
+    surviving,
+  );
+  store.revalidation.needsDiscountAllocations = prunePendingLineIds(
+    store.revalidation.needsDiscountAllocations,
+    surviving,
+  );
+  if (hadRecovery) clearRecoveryIfComplete(store);
+}
+
+function deletePendingLineIds(
+  pending: Set<string> | undefined,
+  removedIds: string[],
+): Set<string> | undefined {
+  if (!pending) return undefined;
+  for (const id of removedIds) pending.delete(id);
+  return pending.size > 0 ? pending : undefined;
+}
+
+function reconcilePartialLineRecovery(
+  store: CartStoreContext,
+  updates: LineRecoveryUpdate[],
+  removedIds: string[] = [],
+): void {
+  const { revalidation } = store;
+  if (!revalidation.needsLineCosts && !revalidation.needsDiscountAllocations) return;
+  for (const { prior, server, merged } of updates) {
+    trackLineCostRecovery(store, prior, server, merged, true);
+    trackDiscountAllocationRecovery(store, prior, server, false);
+  }
+  revalidation.needsLineCosts = deletePendingLineIds(revalidation.needsLineCosts, removedIds);
+  revalidation.needsDiscountAllocations = deletePendingLineIds(
+    revalidation.needsDiscountAllocations,
+    removedIds,
+  );
+  clearRecoveryIfComplete(store);
+}
+
+function adoptQuantityLines(
+  store: CartStoreContext,
+  previous: CartData,
+  cart: CartData,
+  requested: ChangeLineQuantityPayload[],
+): CartData {
+  const hadRecovery = hasCartRecovery(store.revalidation);
+  const serverLines = getLines(cart);
+  const byId = previousLinesByServerId(previous, cart);
+  const renames = new Map<string, string>();
+  const targets = new Set(requested.map(({ lineId }) => lineId));
+  const matched = new Set(serverLines.map((line) => byId.get(line.id)?.id ?? line.id));
+  // A single-line update (such as a variant swap) can return the updated line under a new ID or
+  // merge it into an existing line. Adopt returned lines immediately so confirmed changes stay visible.
+  const hasUnmatchedUpdate = requested.some(
+    ({ lineId, quantity }) => quantity > 0 && !matched.has(lineId),
+  );
+  const nodes: CartLine[] = [];
+  let deferredNewLine = false;
+  for (const line of serverLines) {
+    const prior = byId.get(line.id);
+    const targeted = targets.has(prior?.id ?? line.id);
+    const merged = quantityResponseLine(
+      prior,
+      line,
+      targeted,
+      targeted || hasUnmatchedUpdate,
+      store,
+    );
+    if (!merged) {
+      deferredNewLine = true;
+      continue;
+    }
+    if (prior && prior.id !== line.id) renames.set(prior.id, line.id);
+    nodes.push(merged);
+  }
+  store.revalidation.hasDeferredLines = deferredNewLine;
+  settlePendingCartRecovery(store, nodes, hadRecovery);
+  if (renames.size) remapCanonicalLineErrors(store, renames);
+  return { ...previous, lines: { ...previous.lines, ...cart.lines, nodes } };
+}
+
 // Lines settle per transaction; every other field of a mutation response comes from
 // addSnapshotFields, which applies the snapshot ordering guards.
-function adoptServerLines<TData extends CartData>(previous: TData, authoritative: CartData): TData {
-  const previousLines = new Map(getLines(previous).map((line) => [line.id, line]));
-  const nodes = getLines(authoritative).map((line) =>
-    mergeServerLine(previousLines.get(line.id), line),
-  );
+function adoptServerLines<TData extends CartData>(
+  store: CartStoreContext,
+  previous: TData,
+  authoritative: CartData,
+): TData {
+  const hadRecovery = hasCartRecovery(store.revalidation);
+  const previousLines = hadRecovery
+    ? previousLinesByServerId(previous, authoritative)
+    : new Map(getLines(previous).map((line) => [line.id, line]));
+  const renames = new Map<string, string>();
+  const nodes = getLines(authoritative).map((line) => {
+    const prior = previousLines.get(line.id);
+    const merged = mergeServerLine(prior, line);
+    if (hadRecovery) {
+      trackLineCostRecovery(store, prior, line, merged, true);
+      trackDiscountAllocationRecovery(store, prior, line, false);
+      if (prior && prior.id !== line.id) renames.set(prior.id, line.id);
+    }
+    return merged;
+  });
+  if (hadRecovery) {
+    store.revalidation.hasDeferredLines = false;
+    settlePendingCartRecovery(store, nodes, true);
+    if (renames.size) remapCanonicalLineErrors(store, renames);
+  }
   return { ...previous, lines: { ...previous.lines, ...authoritative.lines, nodes } };
 }
 
-function mergeAuthoritativeCartData(previous: CartData, authoritative: CartData): CartData {
-  const previousLines = new Map(getLines(previous).map((line) => [line.id, line]));
-  const lines = getLines(authoritative).map((line) =>
-    mergeServerLine(previousLines.get(line.id), line),
-  );
+function revalidatedLine(
+  prior: CartLine | undefined,
+  line: CartLine,
+  recovering: boolean,
+  revalidation: CartRevalidation,
+  missingLineCosts: Set<string>,
+  missingDiscountAllocations: Set<string>,
+): CartLine {
+  const merged = revalidation.preserveLineCosts
+    ? mergeQuantityLine(prior, line)
+    : mergeServerLine(prior, line);
+  if (!recovering) return merged;
+  const staleDiscounts = missingUpdatedDiscounts(prior, line);
+  const resolved = staleDiscounts ? { ...merged, discountAllocations: [] } : merged;
+
+  // getCart can return totals only. Keep confirmed quantities, totals, and line membership,
+  // and leave recovery scoped to lines that lost previously displayed prices.
+  if (
+    !hasLinePrices(resolved) &&
+    (hasTrackedLine(revalidation.needsLineCosts, prior, line) ||
+      (revalidation.preserveLineCosts && prior !== undefined && hasLinePrices(prior)))
+  ) {
+    missingLineCosts.add(line.id);
+  }
+  if (
+    (hasTrackedLine(revalidation.needsDiscountAllocations, prior, line) &&
+      !("discountAllocations" in line)) ||
+    staleDiscounts
+  ) {
+    missingDiscountAllocations.add(line.id);
+  }
+  return resolved;
+}
+
+function mergeAuthoritativeCartData(
+  previous: CartData,
+  authoritative: CartData,
+  revalidation: CartRevalidation,
+): {
+  data: CartData;
+  renames: Map<string, string>;
+  missingLineCosts: Set<string>;
+  missingDiscountAllocations: Set<string>;
+} {
+  const previousLines = previousLinesByServerId(previous, authoritative);
+  const renames = new Map<string, string>();
+  const missingLineCosts = new Set<string>();
+  const missingDiscountAllocations = new Set<string>();
+  const recovering = hasCartRecovery(revalidation);
+  const lines = getLines(authoritative).map((line) => {
+    const prior = previousLines.get(line.id);
+    const merged = revalidatedLine(
+      prior,
+      line,
+      recovering,
+      revalidation,
+      missingLineCosts,
+      missingDiscountAllocations,
+    );
+    if (prior && prior.id !== line.id) renames.set(prior.id, line.id);
+    return merged;
+  });
   const {
     checkoutUrl,
     cost,
@@ -3697,12 +4160,17 @@ function mergeAuthoritativeCartData(previous: CartData, authoritative: CartData)
     ...authoritativeFields
   } = authoritative;
   return {
-    ...previous,
-    ...authoritativeFields,
-    cost: { ...previous.cost, ...cost },
-    lines: { ...previous.lines, ...authoritativeConnection, nodes: lines },
-    ...(checkoutUrl !== undefined && { checkoutUrl }),
-    ...(note !== undefined && { note }),
+    data: {
+      ...previous,
+      ...authoritativeFields,
+      cost: { ...previous.cost, ...cost },
+      lines: { ...previous.lines, ...authoritativeConnection, nodes: lines },
+      ...(checkoutUrl !== undefined && { checkoutUrl }),
+      ...(note !== undefined && { note }),
+    },
+    renames,
+    missingLineCosts,
+    missingDiscountAllocations,
   };
 }
 
@@ -3757,11 +4225,22 @@ function applyCartRevalidation(
     hydrateCartInStore(store, cart);
     return;
   }
-  store.settled = {
-    ...store.settled,
-    data: mergeAuthoritativeCartData(store.settled.data, cart),
-  };
+  const { data, renames, missingLineCosts, missingDiscountAllocations } =
+    mergeAuthoritativeCartData(store.settled.data, cart, store.revalidation);
+  if (renames.size) remapCanonicalLineErrors(store, renames);
+  store.settled = { ...store.settled, data };
   settledLineSequencesByStore.delete(store);
+  store.revalidation.hasDeferredLines = false;
+  store.revalidation.needsLineCosts = missingLineCosts.size > 0 ? missingLineCosts : undefined;
+  store.revalidation.needsDiscountAllocations =
+    missingDiscountAllocations.size > 0 ? missingDiscountAllocations : undefined;
+  const incompleteRecovery = missingLineCosts.size > 0 || missingDiscountAllocations.size > 0;
+  store.revalidation.preserveLineCosts = incompleteRecovery;
+  if (incompleteRecovery) {
+    addProjectedError(store, [REVALIDATION_ERROR_KEY], (state, timestampMs) =>
+      writeNetworkError(state, new Error(CART_REVALIDATION_ERROR_MESSAGE), timestampMs),
+    );
+  }
   store.revalidation.visible = false;
   publishVisibleState(store);
 }
