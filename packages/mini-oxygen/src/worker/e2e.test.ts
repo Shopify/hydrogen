@@ -12,7 +12,11 @@ import getPort from 'get-port';
 import {it, vi, describe, expect} from 'vitest';
 import {transformWithEsbuild} from 'vite';
 import {buildAssetsUrl} from './assets.js';
-import {createMiniOxygen, type MiniOxygenOptions} from './index.js';
+import {
+  createMiniOxygen,
+  Request as MiniOxygenRequest,
+  type MiniOxygenOptions,
+} from './index.js';
 import {findPort} from '../common/find-port.js';
 
 describe('MiniOxygen Worker Runtime', () => {
@@ -702,6 +706,79 @@ describe('MiniOxygen Worker Runtime', () => {
       );
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  it('preserves Sec-Fetch-Mode and omits it when absent through dispatchFetch', async () => {
+    const miniOxygen = createMiniOxygen({
+      requestHook: null,
+      workers: [
+        {
+          name: 'test',
+          modules: true,
+          script: `
+            export default {
+              fetch(request) {
+                return Response.json({
+                  secFetchMode: request.headers.get('sec-fetch-mode'),
+                  hasSecFetchMode: request.headers.has('sec-fetch-mode'),
+                  omitHeader: request.headers.get('x-mini-oxygen-omit-sec-fetch-mode'),
+                });
+              },
+            };
+          `,
+        },
+      ],
+    });
+
+    try {
+      const {workerUrl} = await miniOxygen.ready;
+
+      for (const mode of ['navigate', 'cors', 'no-cors']) {
+        const response = await miniOxygen.dispatchFetch(
+          new MiniOxygenRequest('http://localhost/test', {
+            headers: {'sec-fetch-mode': mode},
+          }),
+        );
+        await expect(response.json()).resolves.toEqual({
+          secFetchMode: mode,
+          hasSecFetchMode: true,
+          omitHeader: null,
+        });
+      }
+
+      const absentResponse = await miniOxygen.dispatchFetch(
+        new MiniOxygenRequest('http://localhost/test'),
+      );
+      await expect(absentResponse.json()).resolves.toEqual({
+        secFetchMode: null,
+        hasSecFetchMode: false,
+        omitHeader: null,
+      });
+
+      // Keep working across reloads.
+      await miniOxygen.reload();
+
+      const afterReloadAbsent = await miniOxygen.dispatchFetch(
+        new MiniOxygenRequest('http://localhost/test'),
+      );
+      await expect(afterReloadAbsent.json()).resolves.toEqual({
+        secFetchMode: null,
+        hasSecFetchMode: false,
+        omitHeader: null,
+      });
+
+      // A direct HTTP request to workerd cannot spoof the internal omit header.
+      const directSpoof = await fetch(workerUrl.origin + '/test', {
+        headers: {'x-mini-oxygen-omit-sec-fetch-mode': 'spoofed'},
+      });
+      await expect(directSpoof.json()).resolves.toEqual({
+        secFetchMode: 'cors',
+        hasSecFetchMode: true,
+        omitHeader: null,
+      });
+    } finally {
+      await miniOxygen.dispose();
     }
   });
 

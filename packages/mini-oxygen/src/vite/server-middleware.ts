@@ -3,6 +3,7 @@ import {
   type HotPayload,
   type ViteDevServer,
 } from 'vite';
+import {existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {
   createMiniOxygen,
@@ -21,7 +22,15 @@ import {
 
 import type {ViteEnv} from './worker-entry.js';
 import type {RequestHookInfo} from '../worker/handler.js';
-const scriptPath = fileURLToPath(new URL('./worker-entry.js', import.meta.url));
+const localScriptPath = fileURLToPath(
+  new URL('./worker-entry.js', import.meta.url),
+);
+// In the published package `./worker-entry.js` always sits next to this file.
+// Fall back to `dist/vite/worker-entry.js` only when Vitest runs from `src/`,
+// where `vite/sec-fetch-mode.test.ts` builds it in `beforeAll`.
+const scriptPath = existsSync(localScriptPath)
+  ? localScriptPath
+  : fileURLToPath(new URL('../../dist/vite/worker-entry.js', import.meta.url));
 
 export const WARMUP_PATHNAME = '/__vite_warmup';
 

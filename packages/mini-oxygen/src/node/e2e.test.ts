@@ -308,6 +308,28 @@ describe('start()', () => {
     await miniOxygen.close();
   });
 
+  it('forwards Sec-Fetch-Mode to the worker', async () => {
+    const miniOxygen = await startServer({
+      ...defaultOptions,
+      log: mockLogger,
+      script:
+        'export default { fetch: (req) =>' +
+        ' Response.json({ secFetchMode: req.headers.get("sec-fetch-mode") })' +
+        '}',
+    });
+
+    try {
+      for (const mode of ['navigate', 'cors', 'no-cors']) {
+        const response = (await sendRequest(miniOxygen.port, '/', {
+          'Sec-Fetch-Mode': mode,
+        })) as {data: string};
+        expect(JSON.parse(response.data)).toEqual({secFetchMode: mode});
+      }
+    } finally {
+      await miniOxygen.close();
+    }
+  });
+
   it('can call dispatchFetch from onRequest', async () => {
     const miniOxygen = await startServer({
       ...defaultOptions,
@@ -418,9 +440,13 @@ export default {
   };
 }
 
-async function sendRequest(port: number, path: string) {
+async function sendRequest(
+  port: number,
+  path: string,
+  headers?: http.OutgoingHttpHeaders,
+) {
   return new Promise((resolve, _reject) => {
-    http.get(`http://localhost:${port}${path}`, (response) => {
+    http.get(`http://localhost:${port}${path}`, {headers}, (response) => {
       let data = '';
       response
         .on('data', (chunk) => {

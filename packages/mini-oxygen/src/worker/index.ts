@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {resolve} from 'node:path';
 import type {Readable} from 'node:stream';
 import {
@@ -35,7 +36,11 @@ import {
   type MiniOxygenHandlerEnv,
   type RequestHookInfo,
 } from './handler.js';
-import {OXYGEN_HEADERS_MAP} from '../common/headers.js';
+import {
+  getMiniflareDispatchHeaders,
+  OMIT_SEC_FETCH_MODE_HEADER,
+  OXYGEN_HEADERS_MAP,
+} from '../common/headers.js';
 import {findPort} from '../common/find-port.js';
 import {
   OXYGEN_COMPAT_PARAMS,
@@ -137,11 +142,13 @@ export function createMiniOxygen({
   const runtimeLogger = debug
     ? undefined
     : createRuntimeLogger(resolvedSourceMap);
+  const omitSecFetchModeToken = randomUUID();
 
   const mf = new Miniflare(
     buildMiniflareOptions(miniflareOptions, requestHook, assets, {
       debug,
       runtimeLogger,
+      omitSecFetchModeToken,
     }),
   );
 
@@ -204,7 +211,14 @@ export function createMiniOxygen({
     dispatchFetch: async (request: Request) => {
       // Miniflare's dispatchFetch accepts (input: RequestInfo, init?: RequestInit)
       // We need to pass redirect: 'manual' as part of the init parameter
-      const response = await mf.dispatchFetch(request, {redirect: 'manual'});
+      const headers = getMiniflareDispatchHeaders(
+        request,
+        omitSecFetchModeToken,
+      );
+      const response = await mf.dispatchFetch(request, {
+        redirect: 'manual',
+        headers,
+      });
       return response;
     },
     getBindings: mf.getBindings,
@@ -227,7 +241,7 @@ export function createMiniOxygen({
         mergedOptions,
         requestHook,
         assets,
-        {debug, runtimeLogger},
+        {debug, runtimeLogger, omitSecFetchModeToken},
       );
 
       if (inspectorConnector) {
@@ -322,9 +336,11 @@ function buildMiniflareOptions(
   {
     debug,
     runtimeLogger,
+    omitSecFetchModeToken,
   }: {
     debug: boolean;
     runtimeLogger: RuntimeLogger | undefined;
+    omitSecFetchModeToken: string;
   },
 ): OutputMiniflareOptions {
   const entryWorker = workers.find((worker) => !!worker.name);
@@ -426,6 +442,8 @@ function buildMiniflareOptions(
         bindings: {
           staticAssetExtensions,
           oxygenHeadersMap,
+          omitSecFetchModeHeader: OMIT_SEC_FETCH_MODE_HEADER,
+          omitSecFetchModeToken,
         } satisfies OnlyBindings<MiniOxygenHandlerEnv>,
         serviceBindings: {
           entry: entryWorker.name,
