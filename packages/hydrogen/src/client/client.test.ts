@@ -280,6 +280,26 @@ describe("createStorefrontClient", () => {
       expect(headers.get("Sec-Shopify-Storefront-Origin")).toBe("https://example.com");
     });
 
+    it("keeps a reply's session out of later calls on a static request context", async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          mockResponse(
+            { data: { shop: { name: "Shop" } } },
+            { headers: { "set-cookie": "_shopify_essential=replied; Path=/; HttpOnly; Secure" } },
+          ),
+        )
+        .mockResolvedValueOnce(mockResponse({ data: { shop: { name: "Shop" } } }));
+      const client = createPublicClient({
+        fetch: mockFetch,
+        requestContext: createTestRequestContext(),
+      });
+
+      await client.graphql(SHOP_QUERY);
+      await client.graphql(SHOP_QUERY);
+
+      expect(getHeaders(mockFetch).get("cookie")).toBeNull();
+    });
+
     it.each([null, "1"])("preserves Sec-GPC on Storefront requests: %s", async (secGpc) => {
       const headers = new Headers();
       if (secGpc !== null) headers.set("Sec-GPC", secGpc);
