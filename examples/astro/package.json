@@ -1,0 +1,30 @@
+{
+  "name": "@shopify/hydrogen-example-astro",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "dev:https": "astro dev",
+    "build": "astro build",
+    "start": "node ./dist/server/entry.mjs",
+    "typecheck": "astro check"
+  },
+  "dependencies": {
+    "@astrojs/node": "^11.1.15",
+    "@shopify/hydrogen": "workspace:*",
+    "@shopify/hydrogen-examples-shared": "workspace:*",
+    "astro": "^7.4.7",
+    "lru-cache": "^11.3.6"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.4",
+    "@tailwindcss/vite": "^4.2.2",
+    "gql.tada": "^1.9.2",
+    "tailwindcss": "^4.2.2",
+    "typescript": "catalog:"
+  },
+  "engines": {
+    "node": ">=22.23.4"
+  }
+}

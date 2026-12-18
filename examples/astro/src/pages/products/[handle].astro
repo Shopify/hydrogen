@@ -1,0 +1,124 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import AddToCart from "../../components/AddToCart.astro";
+import ProductCard from "../../components/ProductCard.astro";
+import ProductOptions from "../../components/ProductOptions.astro";
+import { getSelectedProductOptions } from "@shopify/hydrogen";
+import { formatMoney } from "../../lib/money";
+import { PRODUCT_QUERY, getProductSelection } from "../../lib/product";
+
+const { handle } = Astro.params;
+if (!handle) {
+  return new Response("Not found", { status: 404 });
+}
+// The selection lives in the URL, such as `?Size=M&Color=Green`, so every variant has its own link.
+const { data } = await Astro.locals.storefrontClient.graphql(PRODUCT_QUERY, {
+  variables: {
+    handle,
+    selectedOptions: getSelectedProductOptions({ searchParams: Astro.url.searchParams }),
+  },
+});
+const product = data?.product;
+
+if (!product) {
+  return new Response("Product not found", { status: 404 });
+}
+
+const selection = getProductSelection(product);
+const { selectedVariant } = selection;
+
+const related = (data?.products?.nodes ?? [])
+  .filter((p) => p.handle !== product.handle).slice(0, 4);
+---
+
+<BaseLayout title={`${product.title} — Mock.shop`}>
+  <main id="main-content" tabindex="-1">
+    <section class="grid grid-cols-1 gap-12 px-6 py-10 md:grid-cols-[minmax(0,1fr)_420px] md:gap-16 md:px-10 md:py-12">
+      <div class="grid grid-cols-1 gap-1 sm:grid-cols-2 sm:gap-2">
+        {
+          product.images.nodes.map((image, i) => (
+            <div class="aspect-square overflow-hidden bg-neutral-100">
+              <img
+                src={image.url}
+                alt={image.altText ?? `${product.title} — image ${i + 1}`}
+                class="h-full w-full object-cover"
+              />
+            </div>
+          ))
+        }
+      </div>
+
+      <aside class="md:sticky md:top-8 md:self-start">
+        <h1 class="text-4xl font-black tracking-tight">{product.title}</h1>
+        <p class="mt-3 text-lg font-semibold">
+          {formatMoney(selectedVariant?.price ?? product.priceRange.minVariantPrice)}
+        </p>
+
+        <hr class="my-8 border-black/10" />
+
+        <ProductOptions product={product} options={selection.options} />
+        <AddToCart product={product} selection={selection} />
+
+        {
+          product.description && (
+            <p class="mt-8 text-sm leading-relaxed text-black/70">
+              {product.description}
+            </p>
+          )
+        }
+      </aside>
+    </section>
+
+    <section class="border-t border-black/10 px-6 py-16 md:px-10 md:py-20">
+      <h2 class="text-2xl font-black tracking-tight">You may also like</h2>
+      <div class="mt-8 grid grid-cols-2 gap-x-6 gap-y-12 md:grid-cols-4">
+        {related.map((p) => <ProductCard product={p} />)}
+      </div>
+    </section>
+  </main>
+
+  <div
+    id="product-analytics"
+    data-id={product.id}
+    data-title={product.title}
+    data-vendor={product.vendor}
+    data-price={selectedVariant?.price.amount ?? product.priceRange.minVariantPrice.amount}
+    data-currency-code={selectedVariant?.price.currencyCode ?? product.priceRange.minVariantPrice.currencyCode}
+    data-variant-id={selectedVariant?.id ?? product.id}
+    data-variant-title={selectedVariant?.title ?? product.title}
+    data-sku={selectedVariant?.sku ?? ""}
+    hidden
+  ></div>
+
+  <script>
+    import type { CurrencyCode } from "@shopify/hydrogen/storefront-api-types";
+    import { getAnalytics, AnalyticsEvent } from "../../lib/analytics";
+    const el = document.getElementById("product-analytics");
+    if (el) {
+      const id = el.dataset.id ?? "";
+      const title = el.dataset.title ?? "";
+      const vendor = el.dataset.vendor ?? "";
+      // Rendered from the Storefront API CurrencyCode. The DOM hands it back as a plain string.
+      const currencyCode = el.dataset.currencyCode as CurrencyCode;
+      const price = { amount: el.dataset.price ?? "", currencyCode };
+      const variantId = el.dataset.variantId ?? "";
+      const variantTitle = el.dataset.variantTitle ?? "";
+      const sku = el.dataset.sku || undefined;
+      const analytics = getAnalytics();
+      analytics?.publish(AnalyticsEvent.PRODUCT_VIEWED, {
+        products: [
+          {
+            id,
+            title,
+            price,
+            vendor,
+            variantId,
+            variantTitle,
+            quantity: 1,
+            sku,
+        },
+      ],
+    });
+    }
+  </script>
+</BaseLayout>

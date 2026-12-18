@@ -1,0 +1,18 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@4.0.1/schema.json",
+  "changelog": "./changelog-summary.mjs",
+  "commit": false,
+  "fixed": [],
+  "linked": [],
+  "access": "public",
+  "baseBranch": "main",
+  "updateInternalDependencies": "patch",
+  "ignore": [
+    "@shopify/hydrogen-example-*",
+    "@shopify/hydrogen-examples-shared",
+    "@shopify/hydrogen-template-react-router",
+    "@shopify/storefront-e2e",
+    "@shopify/storefront-analytics"
+  ],
+  "format": false
+}

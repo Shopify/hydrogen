@@ -1,0 +1,91 @@
+{
+  "name": "hydrogen-preview-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "turbo run build",
+    "build:pkgs": "turbo run build --filter='./packages/*'",
+    "dev": "turbo run dev",
+    "dev:pkgs": "turbo run dev --filter='./packages/*'",
+    "dev:rr": "turbo run dev --filter=@shopify/hydrogen-template-react-router...",
+    "dev:next": "turbo run dev --filter=@shopify/hydrogen-example-nextjs...",
+    "dev:astro": "turbo run dev --filter=@shopify/hydrogen-example-astro...",
+    "dev:nuxt": "turbo run dev --filter=@shopify/hydrogen-example-nuxt...",
+    "dev:solid": "turbo run dev --filter=@shopify/hydrogen-example-solid-start...",
+    "dev:svelte": "turbo run dev --filter=@shopify/hydrogen-example-sveltekit...",
+    "dev:hydrogen-classic": "pnpm --dir examples/hydrogen-classic dev",
+    "dev:hub": "node scripts/examples-dev.ts",
+    "download:standard-types": "node scripts/download-standard-types.ts",
+    "prepare:preview-dist": "node scripts/preview-template-dist.ts prepare",
+    "validate:preview-dist": "node scripts/preview-template-dist.ts validate",
+    "examples:secrets:setup": "node scripts/setup-example-secrets-key.ts",
+    "examples:secrets:encrypt": "ejson encrypt examples/shared/secrets.ejson",
+    "examples:secrets:decrypt": "node scripts/decrypt-example-secrets.ts",
+    "benchmark:harness": "node scripts/storefront-benchmark-harness/run-opencode-docker.ts",
+    "typecheck": "turbo run typecheck",
+    "libcheck": "turbo run libcheck --filter='./packages/*'",
+    "lint": "oxlint --max-warnings=0 packages/ examples/ templates/ scripts/bundle-size*.ts scripts/calver*.ts scripts/preview-template-dist*.ts scripts/test-local-https.ts scripts/workspace-vite.test.ts scripts/examples-mock-smoke.ts",
+    "lint:ci": "oxlint --format github --max-warnings=0 packages/ examples/ templates/ scripts/bundle-size*.ts scripts/calver*.ts scripts/preview-template-dist*.ts scripts/test-local-https.ts scripts/workspace-vite.test.ts scripts/examples-mock-smoke.ts",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "changeset": "changeset",
+    "version-packages": "node scripts/calver.ts version",
+    "test": "pnpm run test:scripts && turbo run test",
+    "test:scripts": "node --test scripts/*.test.ts templates/*/__test__/*.test.ts",
+    "test:local-https": "node --use-system-ca scripts/test-local-https.ts",
+    "test:benchmark-harness": "tsc -p scripts/storefront-benchmark-harness/tsconfig.json && node --test scripts/storefront-benchmark-harness/*.test.ts",
+    "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test",
+    "test:e2e:storefront": "turbo run test:e2e --filter @shopify/storefront-e2e",
+    "agentic-e2e": "pnpm --filter @shopify/agentic-e2e run cli"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.3",
+    "@changesets/cli": "3.0.3",
+    "@changesets/parse": "1.0.0",
+    "@types/node": "^25.8.0",
+    "lefthook": "^2.1.6",
+    "oxfmt": "^0.47.0",
+    "oxlint": "^1.62.0",
+    "rolldown": "1.0.0-rc.17",
+    "turbo": "^2.9.14",
+    "typescript": "catalog:"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@10.33.0",
+  "pnpm": {
+    "overrides": {
+      "@remix-run/node-fetch-server": "1.1.0",
+      "fontkit": "3.1.0",
+      "compression": "1.8.2",
+      "@shopify/hydrogen": "workspace:*",
+      "parse5@>=7 <8": "8.1.1",
+      "tinypool@>=2 <2.1.2": "2.1.2",
+      "@ai-sdk/provider-utils@3>undici": "6.29.2",
+      "tsup@8>esbuild": "^0.28.1",
+      "@shopify/cli@3>esbuild": "^0.28.1",
+      "@mapbox/node-pre-gyp@2>tar": "^8.0.2",
+      "js-beautify@2>glob": "^14.0.6",
+      "editorconfig@3>minimatch": "^11.0.10",
+      "graphql-config@5>minimatch": "^11.0.10",
+      "readdir-glob@3>minimatch": "^11.0.10",
+      "miniflare@4>undici@>=7 <7.30.2": "7.30.4",
+      "miniflare@4>sharp@>=0.35 <0.35.5": "0.35.5",
+      "miniflare@4>ws@>=8 <8.23.1": "8.23.1",
+      "@graphql-tools/url-loader>@graphql-tools/wrap": "11.2.4",
+      "@graphql-tools/wrap>@graphql-tools/delegate": "12.3.2",
+      "vinxi@0.5>h3": "1.15.11",
+      "yaml-language-server@1>yaml": "2.8.4",
+      "zod@>=4 <4.6.6": "4.6.7",
+      "qs@>=6 <6.17.0": "6.17.1"
+    },
+    "onlyBuiltDependencies": [
+      "lefthook"
+    ],
+    "patchedDependencies": {
+      "@shopify/generate-docs@1.2.2": "patches/@shopify__generate-docs@1.2.2.patch"
+    }
+  }
+}

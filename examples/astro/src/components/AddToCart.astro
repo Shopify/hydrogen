@@ -1,0 +1,90 @@
+---
+import { createProductFormRegister } from "@shopify/hydrogen";
+import type { ProductData, ProductSelection } from "../lib/product";
+import { CART_ENDPOINT } from "../lib/cart-view";
+
+interface Props {
+  product: ProductData;
+  selection: ProductSelection;
+}
+
+const { product, selection } = Astro.props;
+const { addable, selectedVariant } = selection;
+// The page changes the variant with a page load, so the form never selects an option itself.
+const register = createProductFormRegister(selectedVariant, () => {});
+const label = addable ? "Add to cart" : selectedVariant ? "Sold out" : "Select options";
+---
+
+{/* Without JavaScript, the form posts to the cart route, which adds the line and redirects back. */}
+<form
+  method="post"
+  action={CART_ENDPOINT}
+  class="mt-8 flex items-center gap-3"
+  data-add-to-cart
+  data-product={JSON.stringify(product)}
+>
+  <input type="hidden" {...register("merchandiseId", {})} />
+  <div class="flex h-12 items-center rounded-full border border-black/15">
+    <button type="button" aria-label="Decrease quantity" class="grid h-12 w-12 place-items-center text-lg" data-quantity-step="-1">
+      –
+    </button>
+    <input
+      type="text"
+      inputmode="numeric"
+      pattern="\d+"
+      aria-label="Quantity"
+      {...register("quantity", { value: 1 })}
+      class="h-12 w-10 bg-transparent text-center text-sm font-semibold focus:outline-none"
+    />
+    <button type="button" aria-label="Increase quantity" class="grid h-12 w-12 place-items-center text-lg" data-quantity-step="1">
+      +
+    </button>
+  </div>
+  <button
+    {...register("addToCart", {})}
+    disabled={!addable}
+    class="flex h-12 flex-1 items-center justify-center gap-2 rounded-full bg-black px-6 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:bg-neutral-300"
+  >
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path d="M5 7h14l-1.5 12a2 2 0 0 1-2 1.8H8.5a2 2 0 0 1-2-1.8L5 7Z"></path>
+      <path d="M9 7V5a3 3 0 0 1 6 0v2"></path>
+    </svg>
+    {label}
+  </button>
+</form>
+<p role="alert" hidden class="mt-2 text-sm text-red-600" data-add-to-cart-error></p>
+
+<script>
+  import { createProductFormStore, sanitizeQuantity } from "@shopify/hydrogen";
+  import { cartStore } from "../lib/cart";
+  import { openCartDrawer } from "../lib/cart-drawer";
+
+  const form = document.querySelector<HTMLFormElement>("form[data-add-to-cart]");
+  const error = document.querySelector<HTMLElement>("[data-add-to-cart-error]");
+  const quantity = form?.querySelector<HTMLInputElement>('input[name="quantity"]');
+
+  if (form?.dataset.product && error && quantity) {
+    // The product form store sends the selected variant with the add, so the cart can show the new
+    // line before Shopify confirms it. It also collects the cart's errors about this product.
+    const productForm = createProductFormStore(JSON.parse(form.dataset.product), cartStore);
+    productForm.subscribe(({ errors }) => {
+      const message = errors.userErrors[0]?.message ?? errors.networkErrors[0]?.message ?? "";
+      error.textContent = message;
+      error.hidden = !message;
+    });
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      productForm.handleFormSubmit(event).catch(() => {});
+      // Opens the drawer at once, with the new line, while Shopify adds it.
+      openCartDrawer();
+    });
+
+    for (const button of form.querySelectorAll<HTMLButtonElement>("[data-quantity-step]")) {
+      button.addEventListener("click", () => {
+        const next = Number(quantity.value) + Number(button.dataset.quantityStep);
+        quantity.value = String(sanitizeQuantity(next));
+      });
+    }
+  }
+</script>

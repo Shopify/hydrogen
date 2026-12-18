@@ -1,0 +1,17 @@
+{
+  "extends": "$app/tsconfig",
+  "compilerOptions": {
+    "plugins": [
+      {
+        "name": "gql.tada/ts-plugin",
+        "schema": "node_modules/@shopify/hydrogen/dist/storefront.schema.json",
+        "trackFieldUsage": false
+      }
+    ],
+    "sourceMap": true,
+    "strict": true
+  },
+  // `$app/tsconfig` sets the compiler options that SvelteKit needs, but not `include` or `exclude`.
+  // See https://svelte.dev/docs/kit/migrating-to-sveltekit-3#$app-tsconfig
+  "include": ["src", "*"]
+}
