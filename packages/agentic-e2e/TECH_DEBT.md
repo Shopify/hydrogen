@@ -10,7 +10,7 @@ Ship the basic tests using the default locale that the Storefront API reports. D
 
 - [`storefront.ts`](./src/shopify/storefront.ts) sends one `localization` query without `@inContext`. It reads the country and language codes, the country name, the language's own name (`endonymName`, such as `Français`), and the currency that the API makes active by default. It sends no buyer-IP header, but a proxy at the origin can add one. The command uses the returned context as the run's target; it does not establish that this is the shop's primary market.
 - [`catalog.ts`](./src/shopify/catalog.ts) pins the variant with `@inContext` set to that country code and language code.
-- The CLI accepts only the storefront root URL, so locale routes such as `/en-ca` are not supported. It opens `<origin>/products/<handle>` (or `<origin>/collections/<handle>` for `browse-from-collection` and `filter-collection`) in a fresh browser profile. It sets no locale cookie, no `--lang` flag, and no market.
+- The CLI accepts only the storefront root URL, so locale routes such as `/en-ca` are not supported. It opens `<origin>/products/<handle>` (`<origin>/collections/<handle>` for `browse-from-collection` and `filter-collection`, and `<origin>/` for `search-for-product`) in a fresh browser profile. It sets no locale cookie, no `--lang` flag, and no market.
 - [`objective.ts`](./src/agent/objective.ts) names the target country name, language name (not the code), and currency in the task. It tells the agent to switch if the store shows another country, language, or currency. The [system prompt](./src/agent/stagehand-agent.ts) tells it to keep the store's country, language, and currency unless the task asks for a change.
 - The status comes from Standard Events (in `hand-off-to-checkout`, from the checkout navigation and the lines of its cart), not from the agent's report. Nothing checks the market or the language in the browser, and no test reads the cart's market.
 
@@ -101,3 +101,23 @@ The start URLs come from the manifest when it exists, with the standard routes a
 ### Done when
 
 The check asserts the exact number of products that match the pinned filter value.
+
+## Search
+
+### Decision
+
+`search-for-product` pins a product that a Storefront API product search for its title finds in its first 3 results, and checks the storefront's `shopify:search:update` for a submitted search of that title, then the product page view. It accepts these known gaps.
+
+### Current behavior
+
+- **Market and locale:** the same approach as the other tests (see [Locale and market](#locale-and-market)). The pin and its search use `@inContext` with the API context. Nothing checks the market or the language in the browser. If the page shows another market or language, a translated title (the agent types the pinned title, and the verdict compares the query with it) or a translated product handle can give a false `fail`.
+- **Suggestions can bypass the search:** a product page opened from a link that dispatches no `shopify:search:update` has no matching search, so the result is `fail`, also when the product is correct. On Hydrogen, this is a product suggestion: "View all results" and query suggestion links that use `getSearchLinkProps` dispatch the event. This is by design: the test checks the submitted search. The task tells the agent not to use them, but an agent that does gives a `fail` that code cannot tell from a storefront defect.
+- **`totalCount` differs by storefront:** the React Router template counts the product results of its search query (`types: [PRODUCT]`). The Next.js example counts every resource type of its search. The test requires only an integer of 1 or more, not a value that matches the pin's search.
+- **Relevance can change:** the pin reads the search relevance before the browser starts. The ranking can change before the agent searches, and the storefront can run its search with other arguments than the pin (the pin reads 10 results; the template reads 9 for each page). The pin requires only that the product is in the first 3 results and that no other result has the same normalized title, so a small change does not stop the agent from finding it.
+- **Search card views are required:** the pinned product's search result card must dispatch `shopify:product:view` with context `"search"` after the submitted search and before the product page view. A storefront that sends no card views, or sends them only when a card is clicked after the navigation starts, gives `fail` for a correct run. Suggestion cards also send context `"search"`. The order leaves out the ones shown before the submit.
+- **A suggestion after the submit counts as a result card:** after the title search, the agent can open the search again (on Hydrogen, the search drawer is on every page) and see the pinned product as a predictive suggestion. That suggestion card dispatches `shopify:product:view` with context `"search"` after the submitted search, and a click on it opens the product page with no new `shopify:search:update`. The verdict counts it as the result card and gives `pass`, although the submitted results did not show the product. The recorded event has only `context` and `product.handle`, so code cannot tell a suggestion card from a result card. The task tells the agent not to use suggestions. A fix needs the event to tell where the card is shown.
+- **Depends on deployed support:** the storefront must dispatch `shopify:search:update` with a `promise` when the search form is submitted. On Hydrogen, this comes from the search form's `usePredictiveSearchForm().formProps({ onNavigate })`, and search page links with `getSearchLinkProps(url, { onNavigate })` also send it. Until a storefront deploys it, its runs give `fail` (the agent reports completion, or the product page view comes without a search update) or `indeterminate`.
+
+### Done when
+
+Each gap is fixed or accepted with a recorded decision: a market check in the browser (see [Locale and market](#locale-and-market)), a decision on suggestions (for example a separate test that expects them), and a `totalCount` contract that is the same on every storefront.

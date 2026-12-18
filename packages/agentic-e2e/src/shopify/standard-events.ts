@@ -5,14 +5,16 @@ export const CART_LINES_UPDATE_EVENT_NAME = "shopify:cart:lines-update";
 export const COLLECTION_VIEW_EVENT_NAME = "shopify:collection:view";
 export const COLLECTION_UPDATE_EVENT_NAME = "shopify:collection:update";
 export const PRODUCT_VIEW_EVENT_NAME = "shopify:product:view";
+export const SEARCH_UPDATE_EVENT_NAME = "shopify:search:update";
 const STANDARD_EVENT_BINDING = "__agenticE2eStandardEvent";
 export const MAX_ARRAY_ITEMS = 50;
 export const MAX_STRING = 200;
 /**
- * The longest view handle that is recorded, in JavaScript string code units. A longer handle is
- * recorded as `null`, never cut: the verdict compares whole handles. This is a safety bound of the
- * recorder, not a Shopify handle limit. Escaped as JSON (at most 6 characters for each code unit),
- * a view message with it still fits in `MAX_MESSAGE_LENGTH`.
+ * The longest view handle, and the longest search query, that is recorded, in JavaScript string
+ * code units. A longer handle or query is recorded as `null`, never cut: the verdicts compare
+ * whole values. This is a safety bound of the recorder, not a Shopify limit. Escaped as JSON (at
+ * most 6 characters for each code unit), a view or search message with it still fits in
+ * `MAX_MESSAGE_LENGTH`.
  */
 export const MAX_HANDLE_LENGTH = 4096;
 // 50 lines of 2 strings of 200 characters fit in it.
@@ -54,6 +56,13 @@ export type ScriptLimits = {
  * is sent whole, or as `null` when it is longer than `maxString`, because the verdict compares
  * whole filters. A filter, and an object in it, is a plain object of at most `maxArrayItems`
  * keys; other values (arrays, deeper objects, keys longer than `maxString`) are sent as `null`.
+ *
+ * It also listens, the same way, for `shopify:search:update`. For each event it sends one `input`
+ * message with `search.query` (never cut, as a handle above), whether `search.productFilters` and
+ * `search.sortKey` are present (not `undefined`), and whether `event.promise` is thenable. When it
+ * is, it sends one `settled` message with the `totalCount` of the resolved value, or one `failed`
+ * message with the `name` of the rejection reason (for example `AbortError`), with the same
+ * correlation `id` as the input, as for the cart event.
  */
 export function recordStandardEvents({
   binding,
@@ -211,6 +220,20 @@ export function recordStandardEvents({
       (reason) => ({ error: text(field(reason, "name")) }),
     );
   };
+  const recordSearchUpdate = (event: Event): void => {
+    const search = field(event, "search");
+    recordPromiseEvent(
+      event,
+      () => ({
+        // Never cut, like a handle: the verdict compares the whole query with the pinned title.
+        query: handle(field(search, "query")),
+        hasProductFilters: field(search, "productFilters") !== undefined,
+        hasSortKey: field(search, "sortKey") !== undefined,
+      }),
+      (result) => ({ totalCount: number(field(result, "totalCount")) }),
+      (reason) => ({ error: text(field(reason, "name")) }),
+    );
+  };
   const recordCollectionView = (event: Event): void => {
     post({ name: event.type, handle: handle(field(field(event, "collection"), "handle")) });
   };
@@ -239,6 +262,7 @@ export function recordStandardEvents({
   listen("shopify:collection:view", recordCollectionView);
   listen("shopify:collection:update", recordCollectionUpdate);
   listen("shopify:product:view", recordProductView);
+  listen("shopify:search:update", recordSearchUpdate);
 }
 
 const id = z.string().min(1).max(64);
@@ -309,9 +333,16 @@ const collectionUpdateMessageSchema = promiseEventSchema(
   { productsCount: z.number().nullable() },
   { error: text },
 );
+const searchUpdateMessageSchema = promiseEventSchema(
+  SEARCH_UPDATE_EVENT_NAME,
+  { query: handle, hasProductFilters: z.boolean(), hasSortKey: z.boolean() },
+  { totalCount: z.number().nullable() },
+  { error: text },
+);
 const messageSchema = z.discriminatedUnion("name", [
   cartMessageSchema,
   collectionUpdateMessageSchema,
+  searchUpdateMessageSchema,
   z.object({ name: z.literal(COLLECTION_VIEW_EVENT_NAME), handle }),
   // `context` is any bounded string, also one that the Standard Events contract does not list.
   z.object({ name: z.literal(PRODUCT_VIEW_EVENT_NAME), context: text, handle }),
@@ -319,9 +350,10 @@ const messageSchema = z.discriminatedUnion("name", [
 
 /**
  * One recorded message: a cart message (`shopify:cart:lines-update`, with a `phase`), a collection
- * update message (`shopify:collection:update`, with a `phase`), or a collection or product view. `order` is its receive order in Node, from 0, shared by every kind.
- * A line `id` can hold the cart token: keep it in memory only, never in a result, a reason, or a
- * progress line.
+ * update message (`shopify:collection:update`, with a `phase`), a search message
+ * (`shopify:search:update`, with a `phase`), or a collection or product view. `order` is its
+ * receive order in Node, from 0, shared by every kind. A line `id` can hold the cart token: keep
+ * it in memory only, never in a result, a reason, or a progress line.
  */
 export type RecordedStandardEvent = z.infer<typeof messageSchema> & { order: number };
 
@@ -369,6 +401,11 @@ export function promiseEvents(
   name: typeof COLLECTION_UPDATE_EVENT_NAME,
   from: number,
 ): Array<PromiseEvent<typeof COLLECTION_UPDATE_EVENT_NAME>>;
+export function promiseEvents(
+  events: readonly RecordedStandardEvent[],
+  name: typeof SEARCH_UPDATE_EVENT_NAME,
+  from: number,
+): Array<PromiseEvent<typeof SEARCH_UPDATE_EVENT_NAME>>;
 // The overloads tie the field types to `name`: TypeScript cannot narrow the messages of a generic
 // `name` by `phase`, so the implementation works on the union of every event with a promise.
 // TypeScript does not check that it keeps only `name` messages: the filter below does.
@@ -428,7 +465,8 @@ export function parseStandardEventMessage(
 
 /**
  * The in-memory list of recorded Standard Event messages from the main page (cart messages,
- * collection update messages, and collection and product views), in receive order.
+ * collection update messages, search messages, and collection and product views), in receive
+ * order.
  */
 export class StandardEventLog {
   readonly events: RecordedStandardEvent[] = [];

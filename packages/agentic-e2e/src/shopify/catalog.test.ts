@@ -3,10 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   collectionUrl,
   FILTER_CHECK_LIMIT,
+  homeUrl,
+  normalizeSearchText,
   PAGE_LIMIT,
   pinCollectionFilter,
   pinCollectionProduct,
   pinNonDefaultVariant,
+  pinSearchProduct,
   pinVariant,
   pinVariantWithTwoUnits,
   productUrl,
@@ -994,5 +997,225 @@ describe("collectionUrl", () => {
     expect(collectionUrl(new URL("https://shop.example"), "a/b c").href).toBe(
       "https://shop.example/collections/a%2Fb%20c",
     );
+  });
+});
+
+function candidatesAnswer(nodes: Array<{ handle: string; title: string }>) {
+  return { body: { data: { products: { nodes } } } };
+}
+
+function searchAnswer(nodes: Array<{ handle: string; title: string }>) {
+  return { body: { data: { search: { nodes } } } };
+}
+
+/** A search result or candidate product with a title of `Title <handle>` unless given. */
+function found(handle: string, title = `Title ${handle}`) {
+  return { handle, title };
+}
+
+describe("pinSearchProduct", () => {
+  it("reads the candidates, then searches for a title like the template, both in the discovered context", async () => {
+    const requests = stubFetch([
+      candidatesAnswer([found("board")]),
+      searchAnswer([found("board")]),
+    ]);
+
+    await pinSearchProduct(STOREFRONT_URL, { country: "CA", language: "LA" }, signal);
+
+    expect(requests).toHaveLength(2);
+    const [candidates, search] = requests;
+    expect(candidates?.url).toMatch(/^https:\/\/shop\.example\/api\/[^/]+\/graphql\.json$/);
+    expect(candidates?.query).toContain("query AgenticE2ESearchCandidates(");
+    expect(candidates?.query).toContain(
+      "@inContext(country: $storefrontCountry, language: $storefrontLanguage)",
+    );
+    expect(candidates?.query).toContain(
+      'products(first: $first, sortKey: ID, query: "available_for_sale:true")',
+    );
+    expect(candidates?.variables).toEqual({
+      first: 10,
+      storefrontCountry: "CA",
+      storefrontLanguage: "LA",
+    });
+    expect(search?.query).toContain("query AgenticE2ESearchCheck(");
+    expect(search?.query).toContain(
+      "@inContext(country: $storefrontCountry, language: $storefrontLanguage)",
+    );
+    // Only products, by relevance, with no filter and no `unavailableProducts`: as the template.
+    expect(search?.query).toContain(
+      "search(query: $term, types: [PRODUCT], sortKey: RELEVANCE, first: $first)",
+    );
+    expect(search?.query).not.toContain("unavailableProducts");
+    expect(search?.query).not.toContain("productFilters");
+    expect(search?.variables).toEqual({
+      term: "Title board",
+      first: 10,
+      storefrontCountry: "CA",
+      storefrontLanguage: "LA",
+    });
+  });
+
+  it.each([1, 2, 3])("pins a product that is result %i of its search", async (position) => {
+    const others = [found("a"), found("b"), found("c")];
+    others.splice(position - 1, 0, found("board"));
+    stubFetch([candidatesAnswer([found("board")]), searchAnswer(others)]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "pinned",
+      pinned: { productHandle: "board", productTitle: "Title board" },
+    });
+  });
+
+  it("passes over a product that is not in the first 3 results, and searches for the next title", async () => {
+    const requests = stubFetch([
+      candidatesAnswer([found("board"), found("tee")]),
+      searchAnswer([found("a"), found("b"), found("c"), found("board")]),
+      searchAnswer([found("tee")]),
+    ]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "pinned",
+      pinned: { productHandle: "tee", productTitle: "Title tee" },
+    });
+    expect(requests.map((request) => request.variables.term)).toEqual([
+      undefined,
+      "Title board",
+      "Title tee",
+    ]);
+  });
+
+  it.each([
+    { case: "the same title", title: "Desk Lamp" },
+    { case: "the same title in another case", title: "desk lamp" },
+    { case: "the same title with other whitespace", title: " Desk   Lamp " },
+  ])("passes over a product when another result has $case", async ({ title }) => {
+    stubFetch([
+      candidatesAnswer([found("lamp", "Desk Lamp"), found("tee")]),
+      // The other result is after the first 3, but every returned result counts.
+      searchAnswer([found("lamp", "Desk Lamp"), found("a"), found("b"), found("lamp-2", title)]),
+      searchAnswer([found("tee")]),
+    ]);
+
+    const pin = await pinSearchProduct(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "pinned" && pin.pinned.productHandle).toBe("tee");
+  });
+
+  it("compares a decomposed title with its composed form", async () => {
+    stubFetch([
+      candidatesAnswer([found("cafe", "Cafe\u0301 Mug"), found("tee")]),
+      searchAnswer([found("cafe", "Cafe\u0301 Mug"), found("cafe-2", "Caf\u00e9 mug")]),
+      searchAnswer([found("tee")]),
+    ]);
+
+    const pin = await pinSearchProduct(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "pinned" && pin.pinned.productHandle).toBe("tee");
+  });
+
+  it.each([
+    { case: "an empty title", title: "" },
+    { case: "a title with a leading space", title: " Board" },
+    { case: "a title with a trailing newline", title: "Board\n" },
+    { case: "a 201-character title", title: "b".repeat(201) },
+  ])("does not search for $case", async ({ title }) => {
+    const requests = stubFetch([
+      candidatesAnswer([found("board", title), found("tee")]),
+      searchAnswer([found("tee")]),
+    ]);
+
+    const pin = await pinSearchProduct(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "pinned" && pin.pinned.productHandle).toBe("tee");
+    expect(requests.map((request) => request.variables.term)).toEqual([undefined, "Title tee"]);
+  });
+
+  it("searches for a 200-character title", async () => {
+    const title = "b".repeat(200);
+    stubFetch([candidatesAnswer([found("board", title)]), searchAnswer([found("board", title)])]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "pinned",
+      pinned: { productHandle: "board", productTitle: title },
+    });
+  });
+
+  it("skips with the number of searched titles, and sends at most 11 requests", async () => {
+    const products = Array.from({ length: 10 }, (_, index) => found(`p${index}`));
+    const requests = stubFetch([
+      candidatesAnswer(products),
+      ...products.map(() => searchAnswer([found("a"), found("b"), found("c")])),
+    ]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "skipped",
+      reason:
+        "No product available for sale is found by a search for its title: among the first 10 products, none has a title of 1 to 200 characters, without leading or trailing spaces, whose product search shows it in the first 3 results and no other result with the same title (10 titles searched).",
+    });
+    expect(requests).toHaveLength(11);
+  });
+
+  it.each([
+    { products: [], searched: "0 titles searched" },
+    { products: [found("board", " Board")], searched: "0 titles searched" },
+    { products: [found("board")], searched: "1 title searched" },
+  ])("skips with $searched", async ({ products, searched }) => {
+    stubFetch([candidatesAnswer(products), searchAnswer([])]);
+
+    const pin = await pinSearchProduct(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "skipped" && pin.reason).toMatch(new RegExp(`\\(${searched}\\)\\.$`));
+  });
+
+  it("throws on GraphQL errors", async () => {
+    stubFetch([
+      candidatesAnswer([found("board")]),
+      { body: { data: null, errors: [{ message: "Bad term" }] } },
+    ]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).rejects.toThrow(
+      "GraphQL errors: Bad term",
+    );
+  });
+
+  it("throws on a bad search shape", async () => {
+    stubFetch([candidatesAnswer([found("board")]), searchAnswer([{ handle: "board" } as never])]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).rejects.toThrow(
+      "Invalid response data: search.nodes.0.title: ",
+    );
+  });
+
+  it("passes the caller's signal to each request", async () => {
+    const controller = new AbortController();
+    const requests = stubFetch([
+      candidatesAnswer([found("board")]),
+      searchAnswer([found("board")]),
+    ]);
+
+    await pinSearchProduct(STOREFRONT_URL, CA_FR, controller.signal);
+
+    controller.abort();
+    expect(requests.map((request) => request.signal?.aborted)).toEqual([true, true]);
+  });
+});
+
+describe("normalizeSearchText", () => {
+  it.each([
+    ["Desk Lamp", "desk lamp"],
+    ["  Desk \t\n Lamp  ", "desk lamp"],
+    ["Cafe\u0301", "caf\u00e9"],
+    ["DESK\u00a0LAMP", "desk lamp"],
+  ])("normalizes %j to %j", (input, expected) => {
+    expect(normalizeSearchText(input)).toBe(expected);
+  });
+});
+
+describe("homeUrl", () => {
+  it.each([
+    ["https://shop.example/?q=1#top", "https://shop.example/"],
+    ["http://127.0.0.1:3000", "http://127.0.0.1:3000/"],
+  ])("builds the home page URL for %s", (input, expected) => {
+    expect(homeUrl(new URL(input)).href).toBe(expected);
   });
 });

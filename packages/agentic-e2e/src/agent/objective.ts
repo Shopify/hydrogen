@@ -1,6 +1,7 @@
 import type {
   PinnedCollectionFilter,
   PinnedCollectionProduct,
+  PinnedSearchProduct,
   PinnedVariant,
 } from "../shopify/catalog.ts";
 import type { StorefrontContext } from "../shopify/storefront.ts";
@@ -114,6 +115,31 @@ export function buildFilterCollectionObjective({
     `Apply the value ${JSON.stringify(pinned.valueLabel)} of the filter ${JSON.stringify(pinned.filterLabel)} with this page's own filter controls.`,
     "Apply only that one value. Do not change the sort, do not apply other filters, do not use search, do not type a URL, and do not open another page.",
     "As soon as the products update, stop and report that the filter is applied.",
+    NO_CART,
+    NO_PERSONAL_DATA,
+  ].join(" ");
+}
+
+/**
+ * The agent task of `search-for-product`: the home page is already open, and the agent searches
+ * for the pinned title with the store's search form (typed in full and submitted with Enter, not
+ * through a suggestion), then opens the product's page from the search results. The task ends
+ * when the product page is open.
+ */
+export function buildSearchForProductObjective({
+  pinned,
+  context,
+}: ObjectiveInput<PinnedSearchProduct>): string {
+  return [
+    DATA_SENTENCE,
+    "You are on the home page of the store.",
+    marketSentence(context),
+    `Use the store's search to search for exactly this product title: ${JSON.stringify(pinned.productTitle)}.`,
+    "Type the full title in the search field and press Enter to submit the search form.",
+    'Do not click any search suggestion, product suggestion, or "View all results" link.',
+    "On the search results page, open the product page of that product from the results.",
+    "Do not type a URL, do not use filters, do not change the sort, and do not open a collection.",
+    "As soon as the product page is open, stop and report that it is open.",
     NO_CART,
     NO_PERSONAL_DATA,
   ].join(" ");

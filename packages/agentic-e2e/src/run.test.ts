@@ -7,6 +7,7 @@ import { runTest, type TestDefinition } from "./run.ts";
 import type {
   PinnedCollectionFilter,
   PinnedCollectionProduct,
+  PinnedSearchProduct,
   PinnedVariant,
 } from "./shopify/catalog.ts";
 import { fakeFetch, type FakeResponse } from "./shopify/fake-fetch.ts";
@@ -29,8 +30,11 @@ import {
   recordAdd,
   recordCollectionUpdateOutcome,
   recordOutcome,
+  recordSearch,
+  recordSearchOutcome,
   recordView,
   resetFakeAgentRun,
+  searchAndOpen,
   views,
   waits,
   type View,
@@ -1069,5 +1073,90 @@ describe("runTest with filter-collection", () => {
     expect(progress).toContain(
       'Pinned filter value "Blue" of "Color" (count 3) in collection shoes for filter-collection',
     );
+  });
+});
+
+describe("runTest with search-for-product", () => {
+  const SEARCH_PINNED: PinnedSearchProduct = { productHandle: "lamp", productTitle: "Desk Lamp" };
+  const STOPPED_AT_PRODUCT: AgentOutcome = {
+    completed: false,
+    reason: "Stopped by the command after the product page opened.",
+  };
+  const runSearch = async () =>
+    run(
+      { ...testDefinition("search-for-product"), pin: pinOf(SEARCH_PINNED) },
+      { test: "search-for-product" },
+    );
+
+  it("opens the home page, stops at the product page view, waits for the search outcome, and passes", async () => {
+    const { session, agent } = fakeAgentRun({
+      scripts: [searchAndOpen("Desk Lamp", "lamp")],
+      onWait: () => recordSearchOutcome(2),
+    });
+
+    await expect(runSearch()).resolves.toEqual({
+      status: "pass",
+      reason:
+        'The search for the pinned title dispatched shopify:search:update, whose promise resolved with totalCount 2, the pinned product\'s search result card dispatched shopify:product:view with context "search", and then its page dispatched shopify:product:view.',
+      context: CONTEXT,
+      pinned: SEARCH_PINNED,
+      agent: STOPPED_AT_PRODUCT,
+    });
+    expect(calls).toEqual([
+      "context",
+      "pin",
+      "observe",
+      "attach",
+      "goto",
+      "ready",
+      "run",
+      "search",
+      "product view search lamp",
+      "product view page lamp",
+      "stop",
+      "detach",
+      "wait",
+      "search settled",
+      "detach",
+      "close",
+    ]);
+    expect(session.page.goto).toHaveBeenCalledWith("https://shop.example/", expect.anything());
+    expect(agent.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        task: expect.stringContaining('search for exactly this product title: "Desk Lamp".'),
+        stopReason: "Stopped by the command after the product page opened.",
+      }),
+    );
+    expect(waits).toEqual([{ ms: 5_000, signal: expect.any(AbortSignal) }]);
+  });
+
+  it("does not stop at the search update, only at the product page view", async () => {
+    const { agent } = fakeAgentRun({
+      scripts: [() => recordSearch("Desk Lamp")],
+      outcome: { completed: true, summary: "Searched." },
+    });
+
+    await expect(runSearch()).resolves.toEqual(
+      expect.objectContaining({
+        status: "fail",
+        reason:
+          'The agent reports that it opened the product page, but no shopify:product:view event with context "page" was dispatched.',
+      }),
+    );
+    expect(agent.run.mock.calls[0]?.[0].stop.aborted).toBe(false);
+  });
+
+  it("fails without waiting when the product page opened from a suggestion, with no search update", async () => {
+    fakeAgentRun({ scripts: [views({ context: "page", product: "lamp" })] });
+
+    await expect(runSearch()).resolves.toEqual(
+      expect.objectContaining({
+        status: "fail",
+        reason:
+          "The last shopify:search:update event before the product page opened is missing or is not for the pinned title without product filters or a sort key.",
+        agent: STOPPED_AT_PRODUCT,
+      }),
+    );
+    expect(calls).not.toContain("wait");
   });
 });

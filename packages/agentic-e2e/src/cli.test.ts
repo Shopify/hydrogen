@@ -8,10 +8,12 @@ import {
   pinCollectionFilter,
   pinCollectionProduct,
   pinNonDefaultVariant,
+  pinSearchProduct,
   pinVariant,
   pinVariantWithTwoUnits,
   type PinnedCollectionFilter,
   type PinnedCollectionProduct,
+  type PinnedSearchProduct,
   type PinnedVariant,
 } from "./shopify/catalog.ts";
 import { readCheckoutCart } from "./shopify/checkout-cart.ts";
@@ -29,6 +31,7 @@ import {
   recordAdd,
   recordOutcome,
   resetFakeAgentRun,
+  searchAndOpen,
   views,
   type Script,
 } from "./test-fixtures/fake-agent-run.ts";
@@ -55,6 +58,7 @@ vi.mock("./shopify/catalog.ts", async (importOriginal) => ({
   pinVariantWithTwoUnits: vi.fn(),
   pinCollectionProduct: vi.fn(),
   pinCollectionFilter: vi.fn(),
+  pinSearchProduct: vi.fn(),
 }));
 
 const KEY = "sk-secret-proxy-key-123";
@@ -88,7 +92,7 @@ const THIRD_PINNED: PinnedVariant = {
 const PASS_REASON =
   "One add event held exactly 1 unit of the pinned variant and resolved with a cart, without cart user errors or stock or availability warnings.";
 const VALID_TESTS =
-  "Valid tests: add-to-cart, choose-a-variant, change-quantity-and-remove, browse-from-collection, hand-off-to-checkout, filter-collection.";
+  "Valid tests: add-to-cart, choose-a-variant, change-quantity-and-remove, browse-from-collection, hand-off-to-checkout, filter-collection, search-for-product.";
 const ALL_TESTS = [
   "add-to-cart",
   "choose-a-variant",
@@ -96,6 +100,7 @@ const ALL_TESTS = [
   "browse-from-collection",
   "hand-off-to-checkout",
   "filter-collection",
+  "search-for-product",
 ];
 /** The pin of browse-from-collection. */
 const BROWSE_PINNED: PinnedCollectionProduct = {
@@ -127,6 +132,13 @@ const STOPPED_AT_UPDATE: AgentOutcome = {
   completed: false,
   reason: "Stopped by the command after the collection update.",
 };
+/** The pin of search-for-product. */
+const SEARCH_PINNED: PinnedSearchProduct = {
+  productHandle: "desk-lamp",
+  productTitle: "Desk Lamp",
+};
+const SEARCH_PASS_REASON =
+  'The search for the pinned title dispatched shopify:search:update, whose promise resolved with totalCount 3, the pinned product\'s search result card dispatched shopify:product:view with context "search", and then its page dispatched shopify:product:view.';
 /** The `agent` field of a run that the first add event stopped. */
 const STOPPED: AgentOutcome = {
   completed: false,
@@ -155,6 +167,9 @@ const browseViews = (): Script =>
 /** The collection update of a filter-collection run that passes. */
 const filterUpdate = (): Script =>
   collectionUpdateAndSettle(FILTER_PINNED.collectionHandle, FILTER, 2);
+/** The search and product page view of a search-for-product run that passes. */
+const searchViews = (): Script =>
+  searchAndOpen(SEARCH_PINNED.productTitle, SEARCH_PINNED.productHandle, 3);
 /** One script for each test of a run without --test, in list order, each of which passes. */
 const PASS_SCRIPTS: Script[] = [
   addAndSettle(),
@@ -163,6 +178,7 @@ const PASS_SCRIPTS: Script[] = [
   browseViews(),
   addThenNavigate(),
   filterUpdate(),
+  searchViews(),
 ];
 
 let stdout: string[];
@@ -199,6 +215,10 @@ beforeEach(() => {
     calls.push("pin collection filter");
     return { status: "pinned", pinned: FILTER_PINNED };
   });
+  vi.mocked(pinSearchProduct).mockImplementation(async () => {
+    calls.push("pin search product");
+    return { status: "pinned", pinned: SEARCH_PINNED };
+  });
   // The checkout's cart holds the pinned variant.
   vi.mocked(readCheckoutCart).mockImplementation(async () => {
     calls.push("cart read");
@@ -231,6 +251,7 @@ afterEach(() => {
   vi.mocked(pinVariantWithTwoUnits).mockReset();
   vi.mocked(pinCollectionProduct).mockReset();
   vi.mocked(pinCollectionFilter).mockReset();
+  vi.mocked(pinSearchProduct).mockReset();
   vi.mocked(readCheckoutCart).mockReset();
   vi.mocked(observeStandardEvents).mockReset();
 });
@@ -587,6 +608,7 @@ describe("main with every test", () => {
     "browse-from-collection": { reason: BROWSE_PASS_REASON, agent: STOPPED_AT_PRODUCT },
     "hand-off-to-checkout": { reason: CHECKOUT_PASS_REASON, agent: STOPPED_AT_CHECKOUT },
     "filter-collection": { reason: FILTER_PASS_REASON, agent: STOPPED_AT_UPDATE },
+    "search-for-product": { reason: SEARCH_PASS_REASON, agent: STOPPED_AT_PRODUCT },
   };
   /** The pass line of `test` with the fake pin and agent. */
   const passLine = (test: string, pinned: PinnedVariant | PinnedCollectionProduct = PINNED) => ({
@@ -599,7 +621,9 @@ describe("main with every test", () => {
         ? BROWSE_PINNED
         : test === "filter-collection"
           ? FILTER_PINNED
-          : pinned,
+          : test === "search-for-product"
+            ? SEARCH_PINNED
+            : pinned,
     agent: PASS_FIELDS[test]?.agent,
   });
 
@@ -613,6 +637,7 @@ describe("main with every test", () => {
         browseViews(),
         addThenNavigate(undefined, PINNED.variantId),
         filterUpdate(),
+        searchViews(),
       ],
     });
     const listenersBefore = process.listenerCount("SIGINT");
@@ -622,6 +647,7 @@ describe("main with every test", () => {
     let printedBeforeFourthPin: unknown[] = [];
     let printedBeforeFifthPin: unknown[] = [];
     let printedBeforeSixthPin: unknown[] = [];
+    let printedBeforeSeventhPin: unknown[] = [];
     // add-to-cart and hand-off-to-checkout both pin with `pinVariant`.
     vi.mocked(pinVariant).mockImplementation(async () => {
       calls.push("pin");
@@ -653,6 +679,12 @@ describe("main with every test", () => {
       printedBeforeSixthPin = results();
       return { status: "pinned", pinned: FILTER_PINNED };
     });
+    vi.mocked(pinSearchProduct).mockImplementation(async () => {
+      calls.push("pin search product");
+      listenersInRun.push(process.listenerCount("SIGINT"));
+      printedBeforeSeventhPin = results();
+      return { status: "pinned", pinned: SEARCH_PINNED };
+    });
 
     await expect(main(SUITE)).resolves.toBe(0);
 
@@ -664,8 +696,9 @@ describe("main with every test", () => {
       passLine("browse-from-collection"),
       passLine("hand-off-to-checkout"),
       passLine("filter-collection"),
+      passLine("search-for-product"),
     ]);
-    expect(session.page.goto).toHaveBeenCalledTimes(6);
+    expect(session.page.goto).toHaveBeenCalledTimes(7);
     expect(session.page.goto).toHaveBeenNthCalledWith(
       1,
       "https://shop.example/products/board",
@@ -696,7 +729,12 @@ describe("main with every test", () => {
       "https://shop.example/collections/shoes",
       expect.anything(),
     );
-    const [firstTask, secondTask, thirdTask, fourthTask, fifthTask, sixthTask] =
+    expect(session.page.goto).toHaveBeenNthCalledWith(
+      7,
+      "https://shop.example/",
+      expect.anything(),
+    );
+    const [firstTask, secondTask, thirdTask, fourthTask, fifthTask, sixthTask, seventhTask] =
       agent.run.mock.calls.map(([input]) => input.task);
     expect(firstTask).toContain('the product titled "Board"');
     expect(firstTask).not.toContain('the product titled "Tee"');
@@ -715,8 +753,10 @@ describe("main with every test", () => {
     expect(fifthTask).toContain("go to checkout with the store's Checkout button");
     expect(sixthTask).toContain('Apply the value "Blue" of the filter "Color"');
     expect(sixthTask).not.toContain('the product titled "Lamp"');
+    expect(seventhTask).toContain('search for exactly this product title: "Desk Lamp".');
+    expect(seventhTask).not.toContain('the product titled "Lamp"');
     expect(stdout.join("")).toMatch(
-      /^\{"test":"add-to-cart","status":"pass",.*\n\{"test":"choose-a-variant","status":"pass",.*\n\{"test":"change-quantity-and-remove","status":"pass",.*\n\{"test":"browse-from-collection","status":"pass",.*\n\{"test":"hand-off-to-checkout","status":"pass",.*\n\{"test":"filter-collection","status":"pass",.*\n$/,
+      /^\{"test":"add-to-cart","status":"pass",.*\n\{"test":"choose-a-variant","status":"pass",.*\n\{"test":"change-quantity-and-remove","status":"pass",.*\n\{"test":"browse-from-collection","status":"pass",.*\n\{"test":"hand-off-to-checkout","status":"pass",.*\n\{"test":"filter-collection","status":"pass",.*\n\{"test":"search-for-product","status":"pass",.*\n$/,
     );
     // Each line is printed when its test ends, before the next test starts.
     expect(printedBeforeSecondPin).toEqual([passLine("add-to-cart")]);
@@ -742,6 +782,14 @@ describe("main with every test", () => {
       passLine("browse-from-collection"),
       passLine("hand-off-to-checkout"),
     ]);
+    expect(printedBeforeSeventhPin).toEqual([
+      passLine("add-to-cart"),
+      passLine("choose-a-variant", OTHER_PINNED),
+      passLine("change-quantity-and-remove", THIRD_PINNED),
+      passLine("browse-from-collection"),
+      passLine("hand-off-to-checkout"),
+      passLine("filter-collection"),
+    ]);
     // One context read. Each test pins with its own function, in its own browser session, and
     // each session is closed before the next test starts.
     expect(
@@ -753,6 +801,7 @@ describe("main with every test", () => {
           "pin two units",
           "pin collection product",
           "pin collection filter",
+          "pin search product",
           "observe",
           "cart read",
           "close",
@@ -779,6 +828,9 @@ describe("main with every test", () => {
       "pin collection filter",
       "observe",
       "close",
+      "pin search product",
+      "observe",
+      "close",
     ]);
     expect(discoverContext).toHaveBeenCalledOnce();
     expect(discoverContext).toHaveBeenCalledWith(
@@ -794,9 +846,10 @@ describe("main with every test", () => {
     expect(pinVariantWithTwoUnits).toHaveBeenCalledOnce();
     expect(pinCollectionProduct).toHaveBeenCalledOnce();
     expect(pinCollectionFilter).toHaveBeenCalledOnce();
-    expect(createBrowserSession).toHaveBeenCalledTimes(6);
-    expect(session.close).toHaveBeenCalledTimes(6);
-    expect(agent.run).toHaveBeenCalledTimes(6);
+    expect(pinSearchProduct).toHaveBeenCalledOnce();
+    expect(createBrowserSession).toHaveBeenCalledTimes(7);
+    expect(session.close).toHaveBeenCalledTimes(7);
+    expect(agent.run).toHaveBeenCalledTimes(7);
     expect(stderr.filter((line) => line.startsWith("Running test "))).toEqual([
       "Running test add-to-cart\n",
       "Running test choose-a-variant\n",
@@ -804,6 +857,7 @@ describe("main with every test", () => {
       "Running test browse-from-collection\n",
       "Running test hand-off-to-checkout\n",
       "Running test filter-collection\n",
+      "Running test search-for-product\n",
     ]);
     // The checkout verdict reads the cart of the checkout's token at the storefront origin, with
     // the interrupt.
@@ -820,12 +874,14 @@ describe("main with every test", () => {
       listenersBefore + 1,
       listenersBefore + 1,
       listenersBefore + 1,
+      listenersBefore + 1,
     ]);
     expect(agent.run.mock.calls[1]?.[0].interrupt).toBe(agent.run.mock.calls[0]?.[0].interrupt);
     expect(agent.run.mock.calls[2]?.[0].interrupt).toBe(agent.run.mock.calls[0]?.[0].interrupt);
     expect(agent.run.mock.calls[3]?.[0].interrupt).toBe(agent.run.mock.calls[0]?.[0].interrupt);
     expect(agent.run.mock.calls[4]?.[0].interrupt).toBe(agent.run.mock.calls[0]?.[0].interrupt);
     expect(agent.run.mock.calls[5]?.[0].interrupt).toBe(agent.run.mock.calls[0]?.[0].interrupt);
+    expect(agent.run.mock.calls[6]?.[0].interrupt).toBe(agent.run.mock.calls[0]?.[0].interrupt);
     expect(process.listenerCount("SIGINT")).toBe(listenersBefore);
   });
 
@@ -843,8 +899,9 @@ describe("main with every test", () => {
       passLine("browse-from-collection"),
       passLine("hand-off-to-checkout"),
       passLine("filter-collection"),
+      passLine("search-for-product"),
     ]);
-    expect(createBrowserSession).toHaveBeenCalledTimes(5);
+    expect(createBrowserSession).toHaveBeenCalledTimes(6);
   });
 
   it("prints one indeterminate line for each test without SHOPIFY_PROXY_KEY, with no request and no browser", async () => {
@@ -860,6 +917,7 @@ describe("main with every test", () => {
       `${JSON.stringify({ test: "browse-from-collection", status: "indeterminate", reason })}\n`,
       `${JSON.stringify({ test: "hand-off-to-checkout", status: "indeterminate", reason })}\n`,
       `${JSON.stringify({ test: "filter-collection", status: "indeterminate", reason })}\n`,
+      `${JSON.stringify({ test: "search-for-product", status: "indeterminate", reason })}\n`,
     ]);
     expect(discoverContext).not.toHaveBeenCalled();
     expect(pinVariant).not.toHaveBeenCalled();
@@ -867,6 +925,7 @@ describe("main with every test", () => {
     expect(pinVariantWithTwoUnits).not.toHaveBeenCalled();
     expect(pinCollectionProduct).not.toHaveBeenCalled();
     expect(pinCollectionFilter).not.toHaveBeenCalled();
+    expect(pinSearchProduct).not.toHaveBeenCalled();
     expect(createBrowserSession).not.toHaveBeenCalled();
   });
 
@@ -887,12 +946,13 @@ describe("main with every test", () => {
       passLine("browse-from-collection"),
       passLine("hand-off-to-checkout"),
       passLine("filter-collection"),
+      passLine("search-for-product"),
     ]);
     // The second read succeeded: the later tests use it.
     expect(discoverContext).toHaveBeenCalledTimes(2);
     // Only hand-off-to-checkout pins with it.
     expect(pinVariant).toHaveBeenCalledOnce();
-    expect(createBrowserSession).toHaveBeenCalledTimes(5);
+    expect(createBrowserSession).toHaveBeenCalledTimes(6);
   });
 
   it("exits 2 when SIGINT after the first verdict stops the run before the second test", async () => {
@@ -958,10 +1018,11 @@ describe("main without --json", () => {
       "  pass           browse-from-collection\n",
       "  pass           hand-off-to-checkout\n",
       "  pass           filter-collection\n",
+      "  pass           search-for-product\n",
     ]);
     expect(stderr).toEqual([]);
     // The same run as with --json.
-    expect(createBrowserSession).toHaveBeenCalledTimes(6);
+    expect(createBrowserSession).toHaveBeenCalledTimes(7);
     expect(discoverContext).toHaveBeenCalledOnce();
   });
 
@@ -981,6 +1042,10 @@ describe("main without --json", () => {
       status: "skipped",
       reason: "No collection has a LIST filter value.",
     });
+    vi.mocked(pinSearchProduct).mockResolvedValue({
+      status: "skipped",
+      reason: "No product available for sale is found by a search for its title.",
+    });
 
     await expect(main(URL_ONLY)).resolves.toBe(2);
 
@@ -991,6 +1056,7 @@ describe("main without --json", () => {
       "  skipped        browse-from-collection       No collection has a product that is available for sale.\n",
       "  skipped        hand-off-to-checkout         No eligible variant.\n",
       "  skipped        filter-collection            No collection has a LIST filter value.\n",
+      "  skipped        search-for-product           No product available for sale is found by a search for its title.\n",
     ]);
     expect(stderr).toEqual([]);
   });
@@ -1007,6 +1073,7 @@ describe("main without --json", () => {
       "  indeterminate  browse-from-collection       SHOPIFY_PROXY_KEY is not set.\n",
       "  indeterminate  hand-off-to-checkout         SHOPIFY_PROXY_KEY is not set.\n",
       "  indeterminate  filter-collection            SHOPIFY_PROXY_KEY is not set.\n",
+      "  indeterminate  search-for-product           SHOPIFY_PROXY_KEY is not set.\n",
     ]);
     expect(stderr).toEqual([]);
   });
@@ -1090,6 +1157,9 @@ describe("main on an interactive terminal", () => {
       ["stderr", runningLine("filter-collection")],
       ["stderr", eraseLine("filter-collection")],
       ["stdout", "  pass           filter-collection\n"],
+      ["stderr", runningLine("search-for-product")],
+      ["stderr", eraseLine("search-for-product")],
+      ["stdout", "  pass           search-for-product\n"],
     ]);
     // The test name is in the same column as in the result line.
     expect(runningLine("add-to-cart").indexOf("add-to-cart")).toBe(
@@ -1142,6 +1212,9 @@ describe("main on an interactive terminal", () => {
       ["stderr", "  ⠋ running      fi"],
       ["stderr", `\r${" ".repeat(19)}\r`],
       ["stdout", "  pass           filter-collection\n"],
+      ["stderr", "  ⠋ running      se"],
+      ["stderr", `\r${" ".repeat(19)}\r`],
+      ["stdout", "  pass           search-for-product\n"],
     ]);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -1215,7 +1288,7 @@ describe("main on an interactive terminal", () => {
     await expect(main([...URL_ONLY, ...argv])).resolves.toBe(0);
 
     expect(stderr.join("")).not.toMatch(/\r| running /);
-    expect(stdout).toHaveLength(6);
+    expect(stdout).toHaveLength(7);
     expect(vi.getTimerCount()).toBe(0);
     if (argv.length === 0) {
       expect(stdout).toEqual([
@@ -1225,6 +1298,7 @@ describe("main on an interactive terminal", () => {
         "  pass           browse-from-collection\n",
         "  pass           hand-off-to-checkout\n",
         "  pass           filter-collection\n",
+        "  pass           search-for-product\n",
       ]);
       expect(stderr).toEqual([]);
     }

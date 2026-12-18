@@ -4,13 +4,16 @@ import {
   buildAddToCartObjective,
   buildFilterCollectionObjective,
   buildHandOffToCheckoutObjective,
+  buildSearchForProductObjective,
 } from "./agent/objective.ts";
 import type { TestDefinition } from "./run.ts";
 import {
   collectionUrl,
+  homeUrl,
   pinCollectionFilter,
   pinCollectionProduct,
   pinNonDefaultVariant,
+  pinSearchProduct,
   pinVariant,
   pinVariantWithTwoUnits,
   productUrl,
@@ -29,6 +32,7 @@ import {
   verifyCartLineChanges,
 } from "./verdict/cart.ts";
 import { verifyHandOffToCheckout } from "./verdict/checkout.ts";
+import { verifySearchForProduct } from "./verdict/search.ts";
 
 export const TEST_NAMES = [
   "add-to-cart",
@@ -37,6 +41,7 @@ export const TEST_NAMES = [
   "browse-from-collection",
   "hand-off-to-checkout",
   "filter-collection",
+  "search-for-product",
 ] as const;
 export type TestName = (typeof TEST_NAMES)[number];
 
@@ -154,6 +159,33 @@ const TESTS = {
         collectionHandle: pinned.collectionHandle,
         productFilter: pinned.productFilter,
         count: pinned.count,
+      }),
+  }),
+  "search-for-product": defineTest({
+    help: [
+      "Pins the first of the first 10 products available for sale whose title",
+      "(1 to 200 characters, no leading or trailing spaces) a Storefront API product search",
+      "shows in its first 3 results, with no other result of the same title (at most 11 requests).",
+      "Opens the home page. The agent searches for the title with the store's search form",
+      "(no suggestions) and opens the product's page from the search results.",
+      'Passes when shopify:product:view with context "page" is for the product, and before it',
+      "the page dispatched shopify:search:update for the title without filters or a sort key,",
+      "whose promise resolved with a totalCount of 1 or more,",
+      'and, between that search and the page view, shopify:product:view with context "search"',
+      "for the product (its search result card).",
+    ].join(" "),
+    pin: pinSearchProduct,
+    pinnedLine: (pinned) =>
+      `Pinned product ${pinned.productHandle} for the search ${JSON.stringify(pinned.productTitle)}`,
+    startUrl: (storefrontUrl) => homeUrl(storefrontUrl),
+    task: buildSearchForProductObjective,
+    stopReason: "Stopped by the command after the product page opened.",
+    stopWhen: (events, agentStart) => firstProductPageView(events, agentStart) !== undefined,
+    verify: async (input, pinned) =>
+      verifySearchForProduct({
+        ...input,
+        productHandle: pinned.productHandle,
+        productTitle: pinned.productTitle,
       }),
   }),
 } satisfies Record<TestName, unknown>;
