@@ -1,0 +1,87 @@
+---
+import { createCartFormRegister, type CartLine } from "@shopify/hydrogen";
+import { CART_ENDPOINT, getCartLineText, isOptimisticCartLine } from "../lib/cart-view";
+
+interface Props {
+  /** The line to render. Without one, the component renders the empty line that the browser copies. */
+  line?: CartLine;
+}
+
+const { line } = Astro.props;
+const text = line ? getCartLineText(line) : undefined;
+const image = line?.merchandise?.image;
+const optimistic = line ? isOptimisticCartLine(line) : false;
+const register = createCartFormRegister();
+---
+
+{/* Each line is its own form. Without JavaScript, its buttons post to the cart route. */}
+<li class="py-6" data-line-id={line?.id}>
+  <form method="post" action={CART_ENDPOINT} class="space-y-3">
+    {/* The first submit button. A change of the quantity input submits it to set the quantity. */}
+    <button {...register("set")} aria-hidden="true"></button>
+    <input type="hidden" {...register("lineId", { value: line?.id ?? "" })} />
+
+    {/* On a narrow screen, the controls wrap below the details, so neither covers the other. */}
+    <div class="flex flex-wrap items-center gap-4">
+      <img
+        src={image?.url}
+        alt={image?.altText ?? text?.title ?? ""}
+        hidden={!image}
+        class="h-20 w-20 shrink-0 rounded-lg bg-black/5 object-cover"
+        data-line-image
+      />
+
+      <div class="min-w-0 flex-1 basis-40">
+        <p class="font-semibold break-words" data-line-title>{text?.title}</p>
+        <p class="text-xs text-black/60" hidden={!text?.variant} data-line-variant>
+          {text?.variant}
+        </p>
+        <p class="text-sm text-black/60" data-line-price>{text?.price}</p>
+        <p class="text-sm font-medium transition-opacity" data-line-total>{text?.total}</p>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button
+          type="submit"
+          {...register("decrease")}
+          aria-label={text?.decreaseLabel}
+          disabled={optimistic}
+          class="grid h-8 w-8 place-items-center rounded-full border border-black/15 text-sm hover:border-black disabled:opacity-30"
+          data-line-decrease
+        >
+          -
+        </button>
+        <input
+          {...register("quantity", { value: line?.quantity ?? 1, interactive: true })}
+          aria-label={text?.quantityLabel}
+          disabled={optimistic}
+          class="w-10 text-center tabular-nums transition-opacity"
+          data-line-quantity
+        />
+        <button
+          type="submit"
+          {...register("increase")}
+          aria-label={text?.increaseLabel}
+          disabled={optimistic}
+          class="grid h-8 w-8 place-items-center rounded-full border border-black/15 text-sm hover:border-black disabled:opacity-30"
+          data-line-increase
+        >
+          +
+        </button>
+      </div>
+
+      <button
+        type="submit"
+        {...register("remove")}
+        aria-label={text?.removeLabel}
+        disabled={optimistic}
+        class="min-h-6 py-1 text-sm text-red-600 underline hover:text-red-800 disabled:opacity-30"
+        data-line-remove
+      >
+        Remove
+      </button>
+    </div>
+
+    <p role="alert" hidden class="text-sm text-red-600" data-line-error></p>
+  </form>
+</li>
