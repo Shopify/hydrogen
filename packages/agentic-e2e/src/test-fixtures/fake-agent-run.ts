@@ -18,6 +18,8 @@ import {
   collectionView,
   failed,
   productView,
+  searchSettled,
+  searchUpdate,
   settled,
   VARIANT,
   type Message,
@@ -235,6 +237,31 @@ export function recordCollectionUpdate(handle: string, productFilter: RecordedFi
 export function recordCollectionUpdateOutcome(productsCount: number): void {
   calls.push("update settled");
   receive(collectionUpdateSettled("u-1", productsCount));
+}
+
+/**
+ * Records one search update for `query`, then its promise resolved with `totalCount` unless it is
+ * `undefined`, then the search result card view and the product page view of `product`.
+ */
+export function searchAndOpen(query: string, product: string, totalCount?: number): Script {
+  return () => {
+    recordSearch(query);
+    if (totalCount !== undefined) recordSearchOutcome(totalCount);
+    recordView({ context: "search", product });
+    recordView({ context: "page", product });
+  };
+}
+
+/** Records one search update input for `query` in the current log, as the page would. */
+export function recordSearch(query: string): void {
+  calls.push("search");
+  receive(searchUpdate("s-1", query));
+}
+
+/** Records that the search update promise resolved with `totalCount`. */
+export function recordSearchOutcome(totalCount: number): void {
+  calls.push("search settled");
+  receive(searchSettled("s-1", totalCount));
 }
 
 /** Records one collection or product view in the current log, as the page would. */

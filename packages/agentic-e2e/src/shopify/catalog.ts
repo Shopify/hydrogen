@@ -625,6 +625,104 @@ function hasLongString(value: unknown): boolean {
   return Object.values(value).some(hasLongString);
 }
 
+/** `pinSearchProduct` reads at most this many products, and searches for each one's title. */
+export const SEARCH_CANDIDATES = 10;
+/** `pinSearchProduct` reads this many results of each search. */
+export const SEARCH_RESULTS = 10;
+/** The pinned product must be among this many first search results. */
+export const SEARCH_TOP_RESULTS = 3;
+/** The longest title that `pinSearchProduct` searches for, in JavaScript string code units. */
+export const MAX_SEARCH_TITLE_LENGTH = 200;
+
+/** The pin of `search-for-product`: one product, found by a search for its title. */
+export type PinnedSearchProduct = {
+  productHandle: string;
+  productTitle: string;
+};
+
+const SEARCH_CANDIDATES_QUERY = `query AgenticE2ESearchCandidates($first: Int!, $storefrontCountry: CountryCode!, $storefrontLanguage: LanguageCode!) @inContext(country: $storefrontCountry, language: $storefrontLanguage) {
+  products(first: $first, sortKey: ID, query: "available_for_sale:true") { nodes { handle title } }
+}`;
+
+// The arguments of the React Router template's search page for a new search: only products, by
+// relevance, with no filter, no `unavailableProducts` argument (the API default), and no `prefix`.
+// The template reads 9 results for each page. This query reads `SEARCH_RESULTS`.
+const SEARCH_CHECK_QUERY = `query AgenticE2ESearchCheck($term: String!, $first: Int!, $storefrontCountry: CountryCode!, $storefrontLanguage: LanguageCode!) @inContext(country: $storefrontCountry, language: $storefrontLanguage) {
+  search(query: $term, types: [PRODUCT], sortKey: RELEVANCE, first: $first) {
+    nodes { ... on Product { handle title } }
+  }
+}`;
+
+const searchCandidatesSchema = z.object({
+  products: z.object({ nodes: z.array(z.object({ handle: z.string(), title: z.string() })) }),
+});
+
+const searchCheckSchema = z.object({
+  search: z.object({ nodes: z.array(z.object({ handle: z.string(), title: z.string() })) }),
+});
+
+/**
+ * The form of a search term or a product title that `search-for-product` compares: Unicode NFC,
+ * no leading or trailing whitespace, each run of whitespace as one space, and lower case
+ * (`toLowerCase`, which does not depend on a locale).
+ */
+export function normalizeSearchText(value: string): string {
+  return value.normalize("NFC").trim().replaceAll(/\s+/gu, " ").toLowerCase();
+}
+
+/**
+ * Pins a product that a search for its title finds. It reads the first {@link SEARCH_CANDIDATES}
+ * products available for sale in `context`, in product ID order. For each one whose title has 1
+ * to {@link MAX_SEARCH_TITLE_LENGTH} characters and no leading or trailing whitespace, in that
+ * order, it runs one product search for the title, in `context`, and reads the first
+ * {@link SEARCH_RESULTS} results. It pins the first product that is among the first
+ * {@link SEARCH_TOP_RESULTS} results and whose title, compared with
+ * {@link normalizeSearchText}, no other result has. At most 1 + {@link SEARCH_CANDIDATES}
+ * requests. API and response-shape errors throw.
+ */
+export async function pinSearchProduct(
+  storefrontUrl: URL,
+  context: StorefrontLocale,
+  signal: AbortSignal,
+): Promise<Pin<PinnedSearchProduct>> {
+  const client = publicStorefrontClient(storefrontUrl);
+  const candidates = await client.graphql(SEARCH_CANDIDATES_QUERY, {
+    variables: { first: SEARCH_CANDIDATES, ...inContext(context) },
+    signal,
+  });
+  const products = readData(candidates, searchCandidatesSchema).products.nodes;
+  let searched = 0;
+  for (const product of products) {
+    const { title } = product;
+    if (title === "" || title.length > MAX_SEARCH_TITLE_LENGTH || title.trim() !== title) continue;
+    searched += 1;
+    const result = await client.graphql(SEARCH_CHECK_QUERY, {
+      variables: { term: title, first: SEARCH_RESULTS, ...inContext(context) },
+      signal,
+    });
+    const results = readData(result, searchCheckSchema).search.nodes;
+    const normalized = normalizeSearchText(title);
+    const top = results
+      .slice(0, SEARCH_TOP_RESULTS)
+      .some((candidate) => candidate.handle === product.handle);
+    const sameTitle = results.some(
+      (other) => other.handle !== product.handle && normalizeSearchText(other.title) === normalized,
+    );
+    if (top && !sameTitle) {
+      return { status: "pinned", pinned: { productHandle: product.handle, productTitle: title } };
+    }
+  }
+  return {
+    status: "skipped",
+    reason: `No product available for sale is found by a search for its title: among the first ${SEARCH_CANDIDATES} products, none has a title of 1 to ${MAX_SEARCH_TITLE_LENGTH} characters, without leading or trailing spaces, whose product search shows it in the first ${SEARCH_TOP_RESULTS} results and no other result with the same title (${searched} ${searched === 1 ? "title" : "titles"} searched).`,
+  };
+}
+
+/** `/` on the URL's origin: the home page. */
+export function homeUrl(storefrontUrl: URL): URL {
+  return new URL("/", storefrontUrl.origin);
+}
+
 /** `/collections/<handle>` on the URL's origin. */
 export function collectionUrl(storefrontUrl: URL, handle: string): URL {
   return new URL(`/collections/${encodeURIComponent(handle)}`, storefrontUrl.origin);

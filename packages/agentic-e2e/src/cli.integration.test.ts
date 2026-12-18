@@ -141,6 +141,20 @@ const STOPPED_AT_UPDATE = {
 };
 const FILTER_PASS =
   "The first collection update had only the pinned filter value and no sort key. Its promise resolved with 1 loaded product, from 1 to 1, the count of the filter value. This is an upper bound, not an exact count.";
+/** What search-for-product pins: the board, found by a search for its title. */
+const SEARCH_PINNED = { productHandle: PINNED.productHandle, productTitle: PINNED.productTitle };
+const SEARCH_PASS =
+  'The search for the pinned title dispatched shopify:search:update, whose promise resolved with totalCount 1, the pinned product\'s search result card dispatched shopify:product:view with context "search", and then its page dispatched shopify:product:view.';
+const NO_SEARCH =
+  "The last shopify:search:update event before the product page opened is missing or is not for the pinned title without product filters or a sort key.";
+/** The agent types the title in the home page's search field, presses Enter, and opens the result. */
+const SEARCH_STEPS: Step[] = [
+  { target: "searchbox: Search", method: "fill", arguments: [PINNED.productTitle] },
+  { target: "searchbox: Search", method: "press", arguments: ["Enter"] },
+  `link: ${PINNED.productTitle}`,
+];
+/** The suggestion link of the home page's search, which opens the board without a search. */
+const SUGGESTION_LINK = `link: Suggested product: ${PINNED.productTitle}`;
 
 type ApiRequest = { query: string; variables: Record<string, unknown> };
 type CollectionProduct = { id: string; handle: string; title: string; availableForSale: boolean };
@@ -167,6 +181,13 @@ type StoreMode = {
   collectionView: boolean;
   /** Each product page dispatches `shopify:product:view` with context "page" when it loads. */
   productView: boolean;
+  /**
+   * What the promise of the home page's `shopify:search:update` does: it resolves with
+   * `{ totalCount }` (the number of results), or it rejects with a `TimeoutError`.
+   */
+  searchOutcome: "resolve" | "reject";
+  /** The home page's search result links dispatch `shopify:product:view` with context "search". */
+  searchCardView: boolean;
 };
 
 type ModelRequest = {
@@ -190,6 +211,10 @@ let modelRequests: ModelRequest[];
 let reply: Reply;
 let held: ServerResponse[];
 let catalog: Catalog;
+/** The results of the Storefront API search, and of the home page's search. */
+let searchResults: Array<{ handle: string; title: string }>;
+/** The path of each home page request. */
+let homePageRequests: string[];
 /** The collections that the collections query returns, and that have a collection page. */
 let collections: Array<{
   handle: string;
@@ -244,6 +269,8 @@ beforeEach(async () => {
   reply = () => undefined;
   catalog = { products: [eligibleProduct(PINNED.productHandle)] };
   collections = [fixtureCollection()];
+  searchResults = [{ handle: PINNED.productHandle, title: PINNED.productTitle }];
+  homePageRequests = [];
   apiRequests = [];
   mode = {
     addEvent: "with-promise",
@@ -253,6 +280,8 @@ beforeEach(async () => {
     stock: 2,
     collectionView: true,
     productView: true,
+    searchOutcome: "resolve",
+    searchCardView: true,
   };
   storeLog = [];
   cartQuantity = 0;
@@ -1015,6 +1044,181 @@ describe("main with hand-off-to-checkout", () => {
   });
 });
 
+describe("main with search-for-product", () => {
+  const ARGS = () => [origin, "--test", "search-for-product", "--json"];
+
+  it("opens the home page, stops the agent when the product page opens from the search results, and passes", async () => {
+    // After the click, the script holds the next model request: only the command's stop can end
+    // the run.
+    reply = actThen(SEARCH_STEPS, () => undefined);
+
+    await expect(main(ARGS())).resolves.toBe(0);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "pass",
+        reason: SEARCH_PASS,
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: STOPPED_AT_PRODUCT,
+      },
+    ]);
+    expect(homePageRequests).toEqual(["/"]);
+    expect(productPageRequests).toEqual(["/products/fixture-board"]);
+    expect(stderr).toContain(`Opening ${origin}/\n`);
+    // The pin: the candidates, then one search for the first title, in the discovered context.
+    expect(apiRequests.map(({ query }) => /^query (\w+)/.exec(query)?.[1])).toEqual([
+      "AgenticE2ELocalization",
+      "AgenticE2ESearchCandidates",
+      "AgenticE2ESearchCheck",
+    ]);
+    expect(apiRequests[1]?.variables).toEqual({
+      first: 10,
+      storefrontCountry: "CA",
+      storefrontLanguage: "FR",
+    });
+    expect(apiRequests[2]?.variables).toEqual({
+      term: PINNED.productTitle,
+      first: 10,
+      storefrontCountry: "CA",
+      storefrontLanguage: "FR",
+    });
+    const [planning] = modelRequests;
+    expect(planning?.body).toContain(
+      String.raw`Use the store's search to search for exactly this product title: \"Fixture Board\".`,
+    );
+    expect(planning?.body).toContain(
+      String.raw`Do not click any search suggestion, product suggestion, or \"View all results\" link.`,
+    );
+    expect(planning?.tools).not.toContain("goto");
+    expectStagehandDetached();
+  });
+
+  it("fails when the agent opens the product from a search suggestion, with no search update", async () => {
+    reply = clickThenHold(SUGGESTION_LINK);
+
+    await expect(main(ARGS())).resolves.toBe(1);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "fail",
+        reason: NO_SEARCH,
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: STOPPED_AT_PRODUCT,
+      },
+    ]);
+    expect(productPageRequests).toEqual(["/products/fixture-board"]);
+    expectStagehandDetached();
+  });
+
+  it("fails when the search results dispatch no search card view", async () => {
+    mode.searchCardView = false;
+    reply = actThen(SEARCH_STEPS, () => undefined);
+
+    await expect(main(ARGS())).resolves.toBe(1);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "fail",
+        reason:
+          'No shopify:product:view event with context "search" for the pinned product was dispatched between the search and the product page.',
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: STOPPED_AT_PRODUCT,
+      },
+    ]);
+    expectStagehandDetached();
+  });
+
+  it("fails when the search update promise rejects", async () => {
+    mode.searchOutcome = "reject";
+    reply = actThen(SEARCH_STEPS, () => undefined);
+
+    await expect(main(ARGS())).resolves.toBe(1);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "fail",
+        reason:
+          "The shopify:search:update promise for the pinned title was rejected with TimeoutError.",
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: STOPPED_AT_PRODUCT,
+      },
+    ]);
+    expectStagehandDetached();
+  });
+
+  it("fails when the product page dispatches no shopify:product:view and the agent reports done", async () => {
+    mode.productView = false;
+    reply = actThen(SEARCH_STEPS, () => done(true));
+
+    await expect(main(ARGS())).resolves.toBe(1);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "fail",
+        reason:
+          'The agent reports that it opened the product page, but no shopify:product:view event with context "page" was dispatched.',
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: { completed: true, summary: "Added 1 unit." },
+      },
+    ]);
+    expect(productPageRequests).toEqual(["/products/fixture-board"]);
+    expectStagehandDetached();
+  });
+
+  it("is indeterminate when the product page dispatches no shopify:product:view and the agent reaches the step limit", async () => {
+    mode.productView = false;
+    const steps = actThen(SEARCH_STEPS, scroll);
+    reply = (request) => (isFinalAssessment(request.tools) ? done(true) : steps(request));
+
+    await expect(main(ARGS())).resolves.toBe(2);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "indeterminate",
+        reason:
+          'No shopify:product:view event with context "page" was recorded by the time Stagehand was disconnected.',
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: {
+          completed: false,
+          reason: `The agent reached the ${MAX_STEPS}-step limit.`,
+          message: expect.any(String),
+        },
+      },
+    ]);
+    expectStagehandDetached();
+  });
+
+  it("skips when the search does not find the product, exits 3, and starts no browser", async () => {
+    searchResults = [];
+
+    await expect(main(ARGS())).resolves.toBe(3);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "skipped",
+        reason:
+          "No product available for sale is found by a search for its title: among the first 10 products, none has a title of 1 to 200 characters, without leading or trailing spaces, whose product search shows it in the first 3 results and no other result with the same title (1 title searched).",
+        context: CONTEXT,
+      },
+    ]);
+    expect(homePageRequests).toEqual([]);
+    expectNoBrowser();
+  });
+});
+
 describe("main with every test", () => {
   it("runs every test in list order, each in a new browser session, and exits 0", async () => {
     catalog = suiteCatalog();
@@ -1025,6 +1229,7 @@ describe("main with every test", () => {
       clickThenHold(`link: ${PINNED.productTitle}`),
       clickThenHold("button: Add to cart", "link: Checkout"),
       clickThenHold("button: Blue"),
+      actThen(SEARCH_STEPS, () => undefined),
     );
 
     await expect(main([origin, "--json"])).resolves.toBe(0);
@@ -1078,6 +1283,14 @@ describe("main with every test", () => {
         pinned: FILTER_PINNED,
         agent: STOPPED_AT_UPDATE,
       },
+      {
+        test: "search-for-product",
+        status: "pass",
+        reason: SEARCH_PASS,
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: STOPPED_AT_PRODUCT,
+      },
     ]);
     expect(stderr.filter((line) => line.startsWith("Running test "))).toEqual([
       "Running test add-to-cart\n",
@@ -1086,11 +1299,12 @@ describe("main with every test", () => {
       "Running test browse-from-collection\n",
       "Running test hand-off-to-checkout\n",
       "Running test filter-collection\n",
+      "Running test search-for-product\n",
     ]);
     // One context read, then the pin requests of each test: the third test reads the catalog,
     // then checks the stock of its candidate. The fourth reads the collections. The fifth reads
     // the catalog, then the cart of the checkout. The sixth reads the collection filters, then
-    // checks its candidate.
+    // checks its candidate. The seventh reads the candidates, then searches for the first title.
     expect(apiRequests.map(({ query }) => /^(?:query|mutation) (\w+)/.exec(query)?.[1])).toEqual([
       "AgenticE2ELocalization",
       "AgenticE2ECatalog",
@@ -1102,6 +1316,8 @@ describe("main with every test", () => {
       "AgenticE2ECheckoutCart",
       "AgenticE2ECollectionFilters",
       "AgenticE2ECollectionFilterCheck",
+      "AgenticE2ESearchCandidates",
+      "AgenticE2ESearchCheck",
     ]);
     expect(addedVariants).toEqual([
       PINNED.variantId,
@@ -1110,8 +1326,8 @@ describe("main with every test", () => {
       PINNED.variantId,
     ]);
     // Each test starts from an empty session: its product page request has no cookie, and its add
-    // sends only the cookie that its own page set. The fourth test opens the product page from
-    // the collection page, which sets no cookie.
+    // sends only the cookie that its own page set. The fourth and seventh tests open the product
+    // page from the collection page or the home page, which set no cookie.
     expect(storeCookies).toEqual([
       { path: "/products/fixture-board", cookie: undefined },
       { path: "/cart/add", cookie: "fixture-session=1" },
@@ -1122,16 +1338,19 @@ describe("main with every test", () => {
       { path: "/products/fixture-board", cookie: undefined },
       { path: "/products/fixture-board", cookie: undefined },
       { path: "/cart/add", cookie: "fixture-session=5" },
+      { path: "/products/fixture-board", cookie: undefined },
     ]);
     expect(collectionPageRequests).toEqual([
       "/collections/fixture-collection",
       "/collections/fixture-collection",
     ]);
     expect(checkoutPageRequests).toEqual([CHECKOUT_PATH]);
-    expect(createBrowserSession).toHaveBeenCalledTimes(6);
+    expect(homePageRequests).toEqual(["/"]);
+    expect(createBrowserSession).toHaveBeenCalledTimes(7);
     // Each test attached Stagehand once and detached it before its browser closed.
-    expect(Stagehand.prototype.init).toHaveBeenCalledTimes(6);
+    expect(Stagehand.prototype.init).toHaveBeenCalledTimes(7);
     expect(stagehandCloses).toEqual([
+      { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
@@ -1149,6 +1368,7 @@ describe("main with every test", () => {
     // browse-from-collection: the agent opens the other product's page.
     // hand-off-to-checkout: the agent adds and reports done without going to checkout.
     // filter-collection: the agent applies the other value of the filter.
+    // search-for-product: the agent opens the product from a search suggestion.
     reply = perRun(
       clickAdd(),
       clickAdd(),
@@ -1156,6 +1376,7 @@ describe("main with every test", () => {
       clickThenHold(`link: ${TEE_PINNED.productTitle}`),
       clickAdd(),
       clickThenHold("button: Red"),
+      clickThenHold(SUGGESTION_LINK),
     );
 
     await expect(main([origin])).resolves.toBe(1);
@@ -1168,6 +1389,7 @@ describe("main with every test", () => {
         "  fail           browse-from-collection       The product page that opened is not the pinned product.",
         "  fail           hand-off-to-checkout         The agent reports that it went to checkout, but the browser did not navigate to a /checkouts/cn/ page within 5000 ms after the agent stopped.",
         "  fail           filter-collection            The product filters of the first collection update are not exactly the pinned filter value.",
+        `  fail           search-for-product           ${NO_SEARCH}`,
         "",
       ].join("\n"),
     );
@@ -1178,8 +1400,9 @@ describe("main with every test", () => {
       PINNED.variantId,
       PINNED.variantId,
     ]);
-    expect(createBrowserSession).toHaveBeenCalledTimes(6);
+    expect(createBrowserSession).toHaveBeenCalledTimes(7);
     expect(stagehandCloses).toEqual([
+      { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
@@ -1224,9 +1447,16 @@ describe("main with every test", () => {
           "No collection has a LIST filter value that removes some of its first 50 products and has unique labels (0 collections searched).",
         context: CONTEXT,
       },
+      {
+        test: "search-for-product",
+        status: "skipped",
+        reason:
+          "No product available for sale is found by a search for its title: among the first 10 products, none has a title of 1 to 200 characters, without leading or trailing spaces, whose product search shows it in the first 3 results and no other result with the same title (0 titles searched).",
+        context: CONTEXT,
+      },
     ]);
-    // No candidate: no stock check and no filter check.
-    expect(apiRequests).toHaveLength(7);
+    // No candidate: no stock check, no filter check, and no search.
+    expect(apiRequests).toHaveLength(8);
     expectNoBrowser();
   });
 });
@@ -1342,6 +1572,7 @@ function onStoreRequest(request: IncomingMessage, response: ServerResponse) {
   if (path.startsWith("/products/")) productPageRequests.push(path);
   if (path.startsWith("/collections/")) collectionPageRequests.push(path);
   if (path.startsWith("/checkouts/")) checkoutPageRequests.push(path);
+  if (path === "/") homePageRequests.push(path);
   if (path.startsWith("/products/") || path === "/cart/add") {
     storeCookies.push({ path, cookie: request.headers.cookie });
   }
@@ -1367,6 +1598,8 @@ function onStoreRequest(request: IncomingMessage, response: ServerResponse) {
     response
       .writeHead(200, { "content-type": "text/html" })
       .end("<!doctype html><title>Checkout</title><h1>Checkout</h1>");
+  } else if (path === "/") {
+    response.writeHead(200, { "content-type": "text/html" }).end(homePage());
   } else if (path.startsWith("/collections/") && collectionPage(path) !== undefined) {
     response.writeHead(200, { "content-type": "text/html" }).end(collectionPage(path));
   } else if (path === "/cart/add" && request.method === "POST") {
@@ -1488,6 +1721,49 @@ for (const button of document.querySelectorAll("[data-value]")) {
     });
   });
 }
+</script>`;
+}
+
+/**
+ * The home page: a search form with a suggestion link to the board, like a predictive search. The
+ * suggestion dispatches `shopify:product:view` with context "search" when the page loads. A
+ * submit (Enter in the search field) dispatches `shopify:search:update` on the form with the
+ * trimmed term and a promise, like Hydrogen's `formProps({ onNavigate })`, then shows a link to each search
+ * result on the same page. By default each result link then dispatches `shopify:product:view`
+ * with context "search" (see `mode.searchCardView`). The promise then resolves with
+ * `{ totalCount }`, the number of results, or rejects with a `TimeoutError` (see
+ * `mode.searchOutcome`).
+ */
+function homePage(): string {
+  const reject = mode.searchOutcome === "reject";
+  return `<!doctype html><title>Fixture Store</title>
+<h1>Fixture Store</h1>
+<form role="search" action="/search" method="get">
+  <input type="search" name="q" aria-label="Search">
+  <p><a id="suggestion" href="/products/${PINNED.productHandle}">Suggested product: ${PINNED.productTitle}</a></p>
+</form>
+<section aria-label="Search results"><ul id="results"></ul></section>
+<script>
+const results = ${JSON.stringify(searchResults)};
+const form = document.querySelector("form");
+const cardView = (element, handle) => element.dispatchEvent(Object.assign(new Event("shopify:product:view", { bubbles: true }), { context: "search", product: { id: "gid://shopify/Product/1", handle } }));
+cardView(document.getElementById("suggestion"), ${JSON.stringify(PINNED.productHandle)});
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const query = new FormData(form).get("q").trim();
+  let settle;
+  const promise = new Promise((resolve, reject) => {
+    settle = ${reject} ? () => reject(new DOMException("The search didn't finish.", "TimeoutError")) : () => resolve({ totalCount: results.length });
+  });
+  form.dispatchEvent(Object.assign(new Event("shopify:search:update", { bubbles: true }), { search: { query }, promise }));
+  document.getElementById("results").innerHTML = results
+    .map((result) => '<li><a href="/products/' + result.handle + '">' + result.title + "</a></li>")
+    .join("");
+  if (${mode.searchCardView}) {
+    results.forEach((result, index) => cardView(document.querySelectorAll("#results a")[index], result.handle));
+  }
+  settle();
+});
 </script>`;
 }
 
@@ -1654,8 +1930,11 @@ function apiAnswer(
       return { collections: { nodes: collections } };
     case "AgenticE2ECollectionFilterCheck":
       return filterCheckAnswer(variables);
+    case "AgenticE2ESearchCheck":
+      return { search: { nodes: searchResults } };
     case "AgenticE2ECatalog":
     case "AgenticE2EVariantChoice":
+    case "AgenticE2ESearchCandidates":
       return { products: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: products } };
     default:
       return undefined;
@@ -1848,27 +2127,50 @@ function clickThenHold(...targets: string[]): Reply {
 
 /** The agent clicks each target in order (see `click`), then the planning reply is `end()`. */
 function clickThen(targets: string[], end: () => Record<string, unknown> | undefined): Reply {
+  return actThen(targets, end);
+}
+
+/**
+ * One `act` step: a click on a target (a string), or another `act` method on a target with its
+ * arguments, such as `fill` with the text or `press` with the key.
+ */
+type Step = string | { target: string; method: "fill" | "press"; arguments: string[] };
+
+/** The target, `act` method, and arguments of `step`. */
+function actionOf(step: Step): { target: string; method: string; arguments: string[] } {
+  return typeof step === "string" ? { target: step, method: "click", arguments: [] } : step;
+}
+
+/** The agent does each step in order (see `click`), then the planning reply is `end()`. */
+function actThen(steps: Step[], end: () => Record<string, unknown> | undefined): Reply {
   let planningTurns = 0;
   return ({ tools, body }) => {
     if (!tools.includes("act") && !isFinalAssessment(tools)) {
-      const target = targets[planningTurns - 1] ?? "";
+      const step = steps[planningTurns - 1];
+      const { target, method, arguments: args } = actionOf(step ?? "");
       const elementId = new RegExp(`\\[(\\d+-\\d+)\\] ${target}`).exec(body)?.[1];
       if (elementId === undefined) throw new Error(`No ${target} in the act request.`);
       return message([
         {
           type: "text",
           text: JSON.stringify({
-            action: { elementId, description: target, method: "click", arguments: [] },
+            action: { elementId, description: target, method, arguments: args },
             twoStep: false,
           }),
         },
       ]);
     }
     planningTurns += 1;
-    const target = targets[planningTurns - 1];
-    if (target === undefined) return end();
+    const step = steps[planningTurns - 1];
+    if (step === undefined) return end();
+    const { target, method } = actionOf(step);
     return message([
-      { type: "tool_use", id: "toolu_act", name: "act", input: { action: `click the ${target}` } },
+      {
+        type: "tool_use",
+        id: "toolu_act",
+        name: "act",
+        input: { action: `${method} the ${target}` },
+      },
     ]);
   };
 }

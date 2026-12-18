@@ -44,8 +44,11 @@ browse-from-collection pins a collection and a product in it, opens the collecti
 the agent to open that product's page. hand-off-to-checkout pins a variant, opens its product
 page, asks the agent to add it and go to checkout, checks that the browser navigated to checkout,
 and reads the Storefront API cart of that checkout. filter-collection pins a filter value of a
-collection, opens the collection page, and asks the agent to apply that filter value. Each test is
-one agent run (one paid model run), so a run without --test makes ${TEST_NAMES.length} agent runs.
+collection, opens the collection page, and asks the agent to apply that filter value.
+search-for-product pins a product that the Storefront API search finds by its title, opens the
+home page, and asks the agent to search for that title and open the product's page from the
+results. Each test is one agent run (one paid model run), so a run without --test makes
+${TEST_NAMES.length} agent runs.
 Requires SHOPIFY_PROXY_KEY.
 
 Output: one table line for each test, with the status, the test name, and the reason when the

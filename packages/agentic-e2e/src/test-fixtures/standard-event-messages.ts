@@ -4,6 +4,7 @@ import {
   COLLECTION_UPDATE_EVENT_NAME,
   COLLECTION_VIEW_EVENT_NAME,
   PRODUCT_VIEW_EVENT_NAME,
+  SEARCH_UPDATE_EVENT_NAME,
   type RecordedStandardEvent,
 } from "../shopify/standard-events.ts";
 
@@ -17,6 +18,7 @@ type Settled = Extract<Message, { name: typeof CART_LINES_UPDATE_EVENT_NAME; pha
 type UpdateInput = Extract<Message, { name: typeof COLLECTION_UPDATE_EVENT_NAME; phase: "input" }>;
 /** One product filter as the page script copies it. */
 export type RecordedFilter = NonNullable<NonNullable<UpdateInput["productFilters"]>[number]>;
+type SearchInput = Extract<Message, { name: typeof SEARCH_UPDATE_EVENT_NAME; phase: "input" }>;
 type Line = { id?: string | null; merchandiseId: string | null; quantity: number | null };
 
 /** The variant that the cart messages add by default. */
@@ -104,6 +106,27 @@ export function collectionUpdate(
   };
 }
 
+/**
+ * A search update input for `query` with no product filters, no sort key, and a promise, unless
+ * `fields` says otherwise.
+ */
+export function searchUpdate(
+  id: string,
+  query: string | null,
+  fields: Partial<Pick<SearchInput, "hasProductFilters" | "hasSortKey" | "hasPromise">> = {},
+): Message {
+  return {
+    name: SEARCH_UPDATE_EVENT_NAME,
+    phase: "input",
+    id,
+    query,
+    hasProductFilters: false,
+    hasSortKey: false,
+    hasPromise: true,
+    ...fields,
+  };
+}
+
 /** A collection update promise that resolved with `productsCount` loaded products. */
 export function collectionUpdateSettled(id: string, productsCount: number | null): Message {
   return { name: COLLECTION_UPDATE_EVENT_NAME, phase: "settled", id, productsCount };
@@ -112,6 +135,16 @@ export function collectionUpdateSettled(id: string, productsCount: number | null
 /** A collection update promise that was rejected with an error named `error`. */
 export function collectionUpdateFailed(id: string, error: string | null): Message {
   return { name: COLLECTION_UPDATE_EVENT_NAME, phase: "failed", id, error };
+}
+
+/** A search update promise that resolved with `totalCount`. */
+export function searchSettled(id: string, totalCount: number | null): Message {
+  return { name: SEARCH_UPDATE_EVENT_NAME, phase: "settled", id, totalCount };
+}
+
+/** A search update promise that was rejected with an error named `error`. */
+export function searchFailed(id: string, error: string | null): Message {
+  return { name: SEARCH_UPDATE_EVENT_NAME, phase: "failed", id, error };
 }
 
 /** A live event list, in receive order. */

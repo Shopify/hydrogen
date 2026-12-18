@@ -12,6 +12,7 @@ import {
   parseStandardEventMessage,
   PRODUCT_VIEW_EVENT_NAME,
   recordStandardEvents,
+  SEARCH_UPDATE_EVENT_NAME,
 } from "./standard-events.ts";
 
 const VARIANT = "gid://shopify/ProductVariant/1";
@@ -85,6 +86,16 @@ const update = {
   hasPromise: true,
 };
 
+const searchInput = {
+  name: SEARCH_UPDATE_EVENT_NAME,
+  phase: "input",
+  id: "abc-2",
+  query: "Desk Lamp",
+  hasProductFilters: false,
+  hasSortKey: false,
+  hasPromise: true,
+};
+
 describe("parseStandardEventMessage for collection update messages", () => {
   it.each([
     [
@@ -104,6 +115,47 @@ describe("parseStandardEventMessage for collection update messages", () => {
     ],
     ["an array in a filter", { ...update, productFilters: [{ tag: ["x"] }] }],
   ])("drops a collection update input with %s", (_case, message) => {
+    expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeUndefined();
+  });
+});
+
+describe("parseStandardEventMessage for search messages", () => {
+  it("parses input, settled, and failed messages, with null fields", () => {
+    const settledSearch = { name: SEARCH_UPDATE_EVENT_NAME, phase: "settled", id: "abc-2" };
+    const failedSearch = { name: SEARCH_UPDATE_EVENT_NAME, phase: "failed", id: "abc-2" };
+    for (const message of [
+      searchInput,
+      { ...searchInput, query: null, hasProductFilters: true, hasSortKey: true, hasPromise: false },
+      // A query is kept whole up to the handle limit, not cut to `MAX_STRING`.
+      { ...searchInput, query: "q".repeat(MAX_HANDLE_LENGTH) },
+      { ...settledSearch, totalCount: 4 },
+      { ...settledSearch, totalCount: null },
+      { ...failedSearch, error: "AbortError" },
+      { ...failedSearch, error: null },
+    ]) {
+      expect(parseStandardEventMessage(JSON.stringify(message), 2)).toEqual({
+        ...message,
+        order: 2,
+      });
+    }
+  });
+
+  it.each([
+    ["a too long query", { ...searchInput, query: "q".repeat(MAX_HANDLE_LENGTH + 1) }],
+    ["a numeric query", { ...searchInput, query: 1 }],
+    ["no filters flag", { ...searchInput, hasProductFilters: undefined }],
+    ["no sort key flag", { ...searchInput, hasSortKey: undefined }],
+    ["no promise flag", { ...searchInput, hasPromise: undefined }],
+    [
+      "a string total count",
+      { name: SEARCH_UPDATE_EVENT_NAME, phase: "settled", id: "x", totalCount: "4" },
+    ],
+    [
+      "a too long error name",
+      { name: SEARCH_UPDATE_EVENT_NAME, phase: "failed", id: "x", error: "e".repeat(201) },
+    ],
+    ["a cart field in place of the query", { ...searchInput, query: undefined, action: "add" }],
+  ])("drops a search message with %s", (_case, message) => {
     expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeUndefined();
   });
 });
@@ -623,6 +675,173 @@ describe("recordStandardEvents", () => {
     for (const message of messages) {
       expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeDefined();
     }
+  });
+
+  it("sends the search fields of a search update and its resolved total count, and the messages parse", async () => {
+    dispatch(
+      {
+        search: { query: "Desk Lamp", other: "secret" },
+        promise: Promise.resolve({ totalCount: 4, detail: { secret: true } }),
+        detail: { secret: true },
+      },
+      SEARCH_UPDATE_EVENT_NAME,
+    );
+    await flush();
+
+    expect(messages).toEqual([
+      {
+        name: SEARCH_UPDATE_EVENT_NAME,
+        phase: "input",
+        id: expect.any(String),
+        query: "Desk Lamp",
+        hasProductFilters: false,
+        hasSortKey: false,
+        hasPromise: true,
+      },
+      { name: SEARCH_UPDATE_EVENT_NAME, phase: "settled", id: expect.any(String), totalCount: 4 },
+    ]);
+    const [first, second] = messages as Array<{ id: string }>;
+    expect(second?.id).toBe(first?.id);
+    expect(JSON.stringify(messages)).not.toContain("secret");
+    for (const message of messages) {
+      expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeDefined();
+    }
+  });
+
+  it("records whether productFilters and sortKey are present, also when empty", async () => {
+    dispatch(
+      { search: { query: "lamp", productFilters: [{ available: true }], sortKey: "PRICE" } },
+      SEARCH_UPDATE_EVENT_NAME,
+    );
+    dispatch({ search: { query: "lamp", productFilters: [] } }, SEARCH_UPDATE_EVENT_NAME);
+    dispatch({ search: { query: "lamp", sortKey: null } }, SEARCH_UPDATE_EVENT_NAME);
+    await flush();
+
+    expect(
+      (messages as Array<{ hasProductFilters: boolean; hasSortKey: boolean }>).map(
+        ({ hasProductFilters, hasSortKey }) => ({ hasProductFilters, hasSortKey }),
+      ),
+    ).toEqual([
+      { hasProductFilters: true, hasSortKey: true },
+      { hasProductFilters: true, hasSortKey: false },
+      { hasProductFilters: false, hasSortKey: true },
+    ]);
+  });
+
+  it("sends a failed message with the name of the rejection reason", async () => {
+    dispatch(
+      {
+        search: { query: "lamp" },
+        promise: Promise.reject(new DOMException("A new search started.", "AbortError")),
+      },
+      SEARCH_UPDATE_EVENT_NAME,
+    );
+    dispatch(
+      { search: { query: "lamp" }, promise: Promise.reject(new Error("down")) },
+      SEARCH_UPDATE_EVENT_NAME,
+    );
+    dispatch(
+      { search: { query: "lamp" }, promise: Promise.reject("down") },
+      SEARCH_UPDATE_EVENT_NAME,
+    );
+    await flush();
+
+    expect(
+      (messages as Array<{ phase: string; error?: unknown }>)
+        .filter((message) => message.phase === "failed")
+        .map((message) => message.error),
+    ).toEqual(["AbortError", "Error", null]);
+    for (const message of messages) {
+      expect(parseStandardEventMessage(JSON.stringify(message), 0)).toBeDefined();
+    }
+  });
+
+  it.each([
+    ["a missing total count", {}, null],
+    ["a string total count", { totalCount: "4" }, null],
+    ["an infinite total count", { totalCount: Number.POSITIVE_INFINITY }, null],
+    ["a fractional total count", { totalCount: 1.5 }, 1.5],
+    ["an undefined value", undefined, null],
+  ])("records %s", async (_case, value, totalCount) => {
+    dispatch(
+      { search: { query: "lamp" }, promise: Promise.resolve(value) },
+      SEARCH_UPDATE_EVENT_NAME,
+    );
+    await flush();
+
+    expect(messages[1]).toEqual({
+      name: SEARCH_UPDATE_EVENT_NAME,
+      phase: "settled",
+      id: expect.any(String),
+      totalCount,
+    });
+  });
+
+  it("sends only an input message, with null fields, without a search or a thenable promise", async () => {
+    dispatch({ promise: {} }, SEARCH_UPDATE_EVENT_NAME);
+    dispatch({ search: { query: 7 } }, SEARCH_UPDATE_EVENT_NAME);
+    await flush();
+
+    expect(messages).toEqual([
+      {
+        name: SEARCH_UPDATE_EVENT_NAME,
+        phase: "input",
+        id: expect.any(String),
+        query: null,
+        hasProductFilters: false,
+        hasSortKey: false,
+        hasPromise: false,
+      },
+      expect.objectContaining({ query: null, hasPromise: false }),
+    ]);
+  });
+
+  it("keeps a long query whole, and sends null for a query over the limit, so every message parses", () => {
+    // JSON escapes each control character as 6 characters: the largest search message.
+    const longest = "\u0001".repeat(MAX_HANDLE_LENGTH);
+    dispatch({ search: { query: "q".repeat(MAX_STRING + 5) } }, SEARCH_UPDATE_EVENT_NAME);
+    dispatch({ search: { query: longest } }, SEARCH_UPDATE_EVENT_NAME);
+    dispatch({ search: { query: "q".repeat(MAX_HANDLE_LENGTH + 1) } }, SEARCH_UPDATE_EVENT_NAME);
+
+    expect((messages as Array<{ query: unknown }>).map((message) => message.query)).toEqual([
+      "q".repeat(MAX_STRING + 5),
+      longest,
+      null,
+    ]);
+    const log = new StandardEventLog();
+    for (const message of sent) log.receive(message);
+    expect(log.events).toHaveLength(3);
+  });
+
+  it("does not throw into the page when a search field throws on read", async () => {
+    const hostile = new Event(SEARCH_UPDATE_EVENT_NAME);
+    Object.defineProperty(hostile, "search", {
+      get() {
+        throw new Error("getter");
+      },
+    });
+    const value = {
+      get totalCount() {
+        throw new Error("getter");
+      },
+    };
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", onRejection);
+    try {
+      expect(target.dispatchEvent(hostile)).toBe(true);
+      dispatch(
+        { search: { query: "lamp" }, promise: Promise.resolve(value) },
+        SEARCH_UPDATE_EVENT_NAME,
+      );
+      await flush();
+      await flush();
+    } finally {
+      process.off("unhandledRejection", onRejection);
+    }
+
+    expect(rejections).toEqual([]);
+    expect(messages).toEqual([expect.objectContaining({ phase: "input", query: "lamp" })]);
   });
 
   /**
