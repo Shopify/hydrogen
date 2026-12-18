@@ -304,24 +304,41 @@ for (const missing of [
 
 async function serveCheckout(
   context: import('@playwright/test').BrowserContext,
-  options: {unrelated?: boolean; leakOnFocus?: boolean},
+  options: {
+    allowed?: boolean;
+    unrelated?: boolean;
+    leakOnFocus?: boolean;
+    suppressPublish?: boolean;
+  },
 ) {
+  const allowed = Boolean(options.allowed);
   const publish = {
     schema_id: 'web_pixels_manager_event_publish/1.7',
     payload: {
       surface: 'checkout-one',
       event_name: options.unrelated ? 'unrelated_publish' : 'page_viewed',
       page_url: `${CHECKOUT_ORIGIN}/checkouts/test`,
+      ...(allowed
+        ? {
+            unique_token: SESSION.uniqueToken,
+            deprecated_visit_token: SESSION.visitToken,
+          }
+        : {}),
     },
   };
-  const events = [
-    publish,
-    {...publish, payload: {...publish.payload, event_name: 'checkout_started'}},
-    {
-      schema_id: 'checkout_lifecycle_events/7.7',
-      payload: {buyer_consent_analytics_allowed: false},
-    },
-  ];
+  const events = options.suppressPublish
+    ? []
+    : [
+        publish,
+        {
+          ...publish,
+          payload: {...publish.payload, event_name: 'checkout_started'},
+        },
+        {
+          schema_id: 'checkout_lifecycle_events/7.7',
+          payload: {buyer_consent_analytics_allowed: allowed},
+        },
+      ];
   const leak = {
     schema_id: 'checkout_track/3.8',
     payload: {
@@ -329,11 +346,12 @@ async function serveCheckout(
       tracking_visit: SESSION.visitToken,
     },
   };
+  const injectedConsent = allowed ? '3AMP.S_CAON_f_f' : '3amp.S_CAON_f_f';
   const html = `<input type="email" aria-label="Email"><button>Continue</button>
     <script>
-      window.Shopify = {customerPrivacy: {injectedConsent: '3amp.S_CAON_f_f'}};
+      window.Shopify = {customerPrivacy: {injectedConsent: ${JSON.stringify(injectedConsent)}}};
       const send = (events) => fetch('/produce_batch', {method: 'POST', body: JSON.stringify({events})});
-      send(${JSON.stringify(events)});
+      if (${events.length > 0}) send(${JSON.stringify(events)});
       document.querySelector('input').addEventListener('focus', () => {
         if (${Boolean(options.leakOnFocus)}) send([${JSON.stringify(leak)}]);
       });
@@ -347,11 +365,25 @@ async function serveCheckout(
   );
 }
 
+test('denied checkout succeeds without publish events', async ({
+  page,
+  context,
+}) => {
+  await serveCheckout(context, {suppressPublish: true});
+  const storefront = new StorefrontPage(page);
+  const events = await storefront.collectCheckoutAnalytics(
+    `${CHECKOUT_ORIGIN}/checkouts/test`,
+    {expectTokens: false},
+  );
+  storefront.expectCheckoutWithoutTracking(events);
+  expect(context.pages()).toHaveLength(1);
+});
+
 test('checkout collection retains a tracking leak triggered after initial readiness', async ({
   page,
   context,
 }) => {
-  await serveCheckout(context, {leakOnFocus: true});
+  await serveCheckout(context, {suppressPublish: true, leakOnFocus: true});
   const storefront = new StorefrontPage(page);
   await expect(
     storefront.collectCheckoutAnalytics(`${CHECKOUT_ORIGIN}/checkouts/test`, {
@@ -365,11 +397,11 @@ test('checkout collector rejects unrelated publish telemetry and closes its tab 
   page,
   context,
 }) => {
-  await serveCheckout(context, {unrelated: true});
+  await serveCheckout(context, {allowed: true, unrelated: true});
   await expect(
     new StorefrontPage(page).collectCheckoutAnalytics(
       `${CHECKOUT_ORIGIN}/checkouts/test`,
-      {expectTokens: false},
+      {expectTokens: true},
     ),
   ).rejects.toThrow();
   expect(context.pages()).toHaveLength(1);

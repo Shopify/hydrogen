@@ -183,10 +183,6 @@ function expectCheckoutPhaseEvidence(
   for (const phase of phases) {
     const current = events.filter((event) => event.phase === phase);
     expect(
-      current.some(isCheckoutPageView),
-      'Each checkout document must publish its page view',
-    ).toBe(true);
-    expect(
       current.some((event) => event.analyticsAllowed === allowed),
       'Each checkout document must explicitly report analytics consent',
     ).toBe(true);
@@ -203,6 +199,10 @@ function expectCheckoutPhaseEvidence(
       ).toBe(false);
       continue;
     }
+    expect(
+      current.some(isCheckoutPageView),
+      'Each checkout document must publish its page view',
+    ).toBe(true);
     expect(
       current.some((event) => Boolean(event.uniqueToken)),
       'Each checkout document must report Y',
@@ -930,6 +930,14 @@ export class StorefrontPage {
       .poll(
         () => {
           const current = events.slice(baseline);
+          const consent = current.some(
+            (event) => event.analyticsAllowed === expectTokens,
+          );
+          // Checkout does not emit analytics publish events when analytics
+          // consent is denied.
+          if (!expectTokens) {
+            return consent;
+          }
           const pageView = current.some(
             (event) =>
               isCheckoutPageView(event) &&
@@ -943,13 +951,12 @@ export class StorefrontPage {
           const tokens =
             current.some((event) => event.uniqueToken) &&
             current.some((event) => event.visitToken);
-          const consent = current.some(
-            (event) => event.analyticsAllowed === expectTokens,
-          );
-          return pageView && started && consent && (!expectTokens || tokens);
+          return pageView && started && consent && tokens;
         },
         {
-          message: 'Checkout must publish its page view and checkout lifecycle',
+          message: expectTokens
+            ? 'Checkout must publish its page view and checkout lifecycle'
+            : 'Checkout must explicitly report denied analytics consent',
           timeout: CHECKOUT_ANALYTICS_TIMEOUT_IN_MS,
         },
       )
@@ -1006,10 +1013,6 @@ export class StorefrontPage {
   /** Require explicit denied consent, not merely an absence of telemetry. */
   expectCheckoutWithoutTracking(events: AnalyticsEventTokens[]) {
     expectCheckoutPhaseEvidence(events, false);
-    expect(
-      events.some(isCheckoutPageView),
-      'Checkout must report its own page view',
-    ).toBe(true);
     expect(
       events.some((event) => event.analyticsAllowed === false),
       'Checkout must explicitly report analytics consent as denied',
