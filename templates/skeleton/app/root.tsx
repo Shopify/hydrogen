@@ -143,7 +143,7 @@ function loadDeferredData({context}: Route.LoaderArgs) {
 
 export function Layout({children}: {children?: React.ReactNode}) {
   const nonce = useNonce();
-
+  // React reads link nonces via getAttribute(), which browsers mask as ''.
   return (
     <html lang="en">
       <head>
@@ -152,7 +152,7 @@ export function Layout({children}: {children?: React.ReactNode}) {
         <link rel="stylesheet" href={resetStyles}></link>
         <link rel="stylesheet" href={appStyles}></link>
         <Meta />
-        <Links />
+        <Links nonce={typeof document === 'undefined' ? nonce : ''} />
       </head>
       <body>
         {children}

@@ -725,7 +725,7 @@ Simplify root layout for Express template by removing complex components
 -        <link rel="stylesheet" href={appStyles}></link>
 +        <link rel="stylesheet" href={styles}></link>
          <Meta />
-         <Links />
+         <Links nonce={typeof document === 'undefined' ? nonce : ''} />
        </head>
 @@ -176,9 +120,11 @@ export default function App() {
        shop={data.shop}
