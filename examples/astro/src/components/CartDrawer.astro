@@ -1,0 +1,40 @@
+---
+import type { CartData } from "@shopify/hydrogen";
+import Cart from "./Cart.astro";
+import { CART_DRAWER_ID } from "../lib/cart-drawer";
+
+interface Props {
+  /** The cart that the server read, or `undefined` when the browser loads it. */
+  cart?: CartData | null;
+}
+
+const { cart } = Astro.props;
+---
+
+{/* A native modal dialog, which traps focus, closes on Escape and restores focus on close. */}
+<dialog id={CART_DRAWER_ID} aria-labelledby="cart-drawer-title" closedby="any">
+  <div class="flex h-full flex-col">
+    <div class="flex shrink-0 items-center justify-between border-b border-black/10 px-6 py-4">
+      <h2 id="cart-drawer-title" class="text-lg font-bold">Cart</h2>
+      <button
+        type="button"
+        aria-label="Close cart"
+        class="grid h-10 w-10 place-items-center hover:opacity-60"
+        data-cart-drawer-close
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M18 6 6 18"></path>
+          <path d="m6 6 12 12"></path>
+        </svg>
+      </button>
+    </div>
+    <Cart cart={cart} layout="drawer" errorIdPrefix="cart-drawer-line-error" />
+  </div>
+</dialog>
+
+<script>
+  import { closeCartDrawer, configureOpenCartAction } from "../lib/cart-drawer";
+
+  configureOpenCartAction();
+  document.querySelector("[data-cart-drawer-close]")?.addEventListener("click", closeCartDrawer);
+</script>

@@ -1,0 +1,75 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import ProductCard from "../components/ProductCard.astro";
+import { gql } from "@shopify/hydrogen";
+
+const SEARCH_QUERY = gql(`
+  query Search($term: String!, $first: Int!) {
+    search(query: $term, first: $first, types: [PRODUCT], unavailableProducts: HIDE) {
+      totalCount
+      nodes {
+        ... on Product {
+          handle
+          title
+          featuredImage {
+            url
+            altText
+          }
+          priceRange {
+            minVariantPrice {
+              amount
+              currencyCode
+            }
+          }
+        }
+      }
+    }
+  }
+`);
+
+// A plain GET form, so search works without JavaScript and each result page has its own URL.
+const term = Astro.url.searchParams.get("q")?.trim() ?? "";
+const { data } = term
+  ? await Astro.locals.storefrontClient.graphql(SEARCH_QUERY, {
+      variables: { term, first: 24 },
+    })
+  : { data: null };
+const products = (data?.search.nodes ?? []).flatMap((node) => ("handle" in node ? [node] : []));
+const totalCount = data?.search.totalCount ?? 0;
+---
+
+<BaseLayout title={term ? `Search results for “${term}” — Mock.shop` : "Search — Mock.shop"}>
+  <main id="main-content" tabindex="-1" class="mx-auto max-w-[1480px] px-6 py-16 md:py-20">
+    <h1 class="text-6xl font-black tracking-tight md:text-8xl">Search</h1>
+
+    <form method="get" action="/search" role="search" class="mt-10 flex max-w-2xl gap-3">
+      <label for="search-term" class="sr-only">Search products</label>
+      <input
+        id="search-term"
+        type="search"
+        name="q"
+        value={term}
+        placeholder="Search products"
+        class="h-12 min-w-0 flex-1 rounded-full border border-black/15 px-5 text-sm focus:border-black focus:outline-none"
+      />
+      <button
+        type="submit"
+        class="h-12 shrink-0 rounded-full bg-black px-6 sm:px-8 text-sm font-semibold text-white hover:opacity-90"
+      >
+        Search
+      </button>
+    </form>
+
+    {
+      term && (
+        <p class="mt-8 text-sm text-black/60">
+          {totalCount === 1 ? "1 result" : `${totalCount} results`} for “{term}”
+        </p>
+      )
+    }
+
+    <section class="mt-10 grid grid-cols-2 gap-x-6 gap-y-12 md:grid-cols-3 lg:grid-cols-4">
+      {products.map((product) => <ProductCard product={product} />)}
+    </section>
+  </main>
+</BaseLayout>

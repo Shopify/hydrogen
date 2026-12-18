@@ -1,0 +1,46 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Cart from "../components/Cart.astro";
+import { cartHandlers } from "../lib/cart-handlers";
+
+// Reads the cart on the server, so the page shows it without JavaScript. The handler marks the
+// response as personalized, so the middleware sends this page with private cache headers.
+const { data } = await cartHandlers.get({
+  storefrontClient: Astro.locals.storefrontClient,
+  request: Astro.request,
+});
+// A failed read returns no cart. Showing it as an empty cart would hide the shopper's items, so the
+// page shows the error, and the browser's cart store loads the cart again instead of starting empty.
+const readFailed = (data.errors?.length ?? 0) > 0;
+---
+
+<BaseLayout title="Cart — Mock.shop" cartData={readFailed ? undefined : data}>
+  <main id="main-content" tabindex="-1" class="mx-auto max-w-3xl px-6 py-16 md:py-20">
+    <h1 class="text-6xl font-black tracking-tight md:text-8xl">Cart</h1>
+    <div class="mt-12">
+      {
+        readFailed && (
+          <p role="alert" class="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900" data-cart-read-error>
+            We could not load your cart. <a href="/cart" class="underline">Reload the page</a> to try again.
+          </p>
+        )
+      }
+      <Cart cart={readFailed ? undefined : data.cart} layout="page" errorIdPrefix="cart-line-error" />
+    </div>
+  </main>
+</BaseLayout>
+
+<script>
+  import { cartStore } from "../lib/cart";
+
+  // The store cannot tell a failed first load from an empty cart, so the error stays until the
+  // store's own load shows the cart's lines.
+  const readError = document.querySelector<HTMLElement>("[data-cart-read-error]");
+  if (readError) {
+    const unsubscribe = cartStore.subscribe((state) => {
+      if (state.loading || state.data.lines.nodes.length === 0) return;
+      readError.hidden = true;
+      unsubscribe();
+    });
+  }
+</script>

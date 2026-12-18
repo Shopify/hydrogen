@@ -1,0 +1,104 @@
+---
+import { buildProductSelectionSearchParams, type SelectedOption } from "@shopify/hydrogen";
+import type { ProductData, ProductSelection } from "../lib/product";
+
+interface Props {
+  product: ProductData;
+  options: ProductSelection["options"];
+}
+
+const { product, options } = Astro.props;
+
+// Colors for mock.shop's color names, for values that have no swatch color in Shopify.
+const SWATCHES: Record<string, string> = {
+  Green: "#7ea993",
+  Clay: "#7d6635",
+  Ocean: "#5b8aa6",
+  Purple: "#5e4a8a",
+  Red: "#a26a72",
+};
+
+const optionNames = product.options.map((option) => option.name);
+const isColor = (optionName: string) => optionName.toLowerCase() === "color";
+
+// Each existing value is a link to the URL of its selection, so a variant changes with a page load
+// and also works without JavaScript. The link keeps the URL's other query params, such as `?ref=`.
+function optionHref(handle: string, selectedOptions: SelectedOption[]) {
+  const params = buildProductSelectionSearchParams({
+    selectedOptions,
+    optionNames,
+    base: Astro.url.searchParams,
+  });
+  return `/products/${handle}${params.size > 0 ? `?${params}` : ""}`;
+}
+
+// A value that no variant has with the other options as they are, such as Small when only Small/Red
+// and Large/Blue exist, links to its first variant that can be selected, so every variant stays
+// reachable. That selection also changes the other options.
+function firstSelectableVariant(optionName: string, valueName: string) {
+  return product.options
+    .find((option) => option.name === optionName)
+    ?.optionValues.find((value) => value.name === valueName)?.firstSelectableVariant;
+}
+---
+
+{
+  options.some((option) => option.values.length > 1) && (
+    <div class="space-y-8">
+      {options.map((option) => (
+        <div>
+          <p class="text-sm font-semibold">
+            {option.name}{" "}
+            <span class="font-normal text-black/60">
+              {option.values.find((value) => value.selected)?.name}
+            </span>
+          </p>
+          <div class={isColor(option.name) ? "mt-3 flex items-center gap-3" : "mt-3 flex flex-wrap gap-2"}>
+            {option.values.map((value) => {
+              const color = isColor(option.name);
+              const shape = color
+                ? `block h-7 w-7 rounded-full ${value.selected ? "ring-2 ring-black ring-offset-2" : ""}`
+                : `inline-flex h-11 min-w-20 items-center justify-center rounded-full px-5 text-sm font-semibold ${
+                    value.selected ? "bg-black text-white" : "border border-black/15 hover:border-black"
+                  }`;
+              const style = color
+                ? `background: ${value.swatch?.color ?? SWATCHES[value.name] ?? "#999"}`
+                : undefined;
+              const fallback = value.exists ? undefined : firstSelectableVariant(option.name, value.name);
+              const target = value.exists
+                ? { handle: value.handle, selectedOptions: value.selectedOptions }
+                : fallback && { handle: fallback.product.handle, selectedOptions: fallback.selectedOptions };
+              const available = fallback ? fallback.availableForSale : value.available;
+              const soldOut = available ? "" : "line-through opacity-60";
+
+              // A value with no variant to link to cannot be chosen.
+              return target ? (
+                <a
+                  href={optionHref(target.handle, target.selectedOptions)}
+                  aria-current={value.selected && value.handle === product.handle ? "true" : undefined}
+                  aria-label={color ? `${value.name}${available ? "" : ", sold out"}` : undefined}
+                  class={`${shape} ${soldOut}`}
+                  style={style}
+                >
+                  {!color && value.name}
+                  {!color && !available && <span class="sr-only">, sold out</span>}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  aria-pressed={value.selected ? "true" : "false"}
+                  aria-label={color ? `${value.name}, unavailable` : undefined}
+                  class={`${shape} opacity-30`}
+                  style={style}
+                >
+                  {!color && value.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
