@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Stagehand } from "@browserbasehq/stagehand";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,9 @@ import { MAX_STEPS } from "./agent/stagehand-agent.ts";
 import { within } from "./async.ts";
 import { createBrowserSession, WINDOW_SIZE } from "./browser/session.ts";
 import { main } from "./cli.ts";
+import { REPORT_DIR } from "./report/location.ts";
+import { TEXT_ONLY_DEBRIEF } from "./test-fixtures/debrief-response.ts";
+import { TEST_NAMES } from "./tests.ts";
 
 // Real headless Chromium, real Stagehand 3.7.3, and the real Hydrogen Storefront client against
 // local HTTP fixtures. The store fixture serves the storefront pages, the Storefront API
@@ -36,10 +39,21 @@ const CLI_EXIT_LIMIT_MS = 15_000;
 vi.mock("./agent/model-config.ts", async (importOriginal) => {
   const original = await importOriginal<typeof import("./agent/model-config.ts")>();
   return {
+    ...original,
     shopifyProxyModel: (env: NodeJS.ProcessEnv) => ({
       ...original.shopifyProxyModel(env),
       baseURL: `${fake.modelOrigin}/v1`,
     }),
+  };
+});
+
+// Every run saves results.json in REPORT_DIR: a temporary folder here, never the package folder.
+vi.mock("./report/location.ts", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir: temporary } = await import("node:os");
+  const { join: joinPath } = await import("node:path");
+  return {
+    REPORT_DIR: joinPath(mkdtempSync(joinPath(temporary(), "agentic-e2e-results-")), "report-dir"),
   };
 });
 
@@ -205,10 +219,18 @@ let origin: string;
 let closedPortOrigin: string;
 let workDir: string;
 let profileRoot: string;
+/** The report folder of the CLI processes of a test. */
+let cliReportDir: string;
 let stdout: string[];
 let modelRequests: ModelRequest[];
 /** Builds the reply for each model request. `undefined` holds the request open. */
 let reply: Reply;
+/** The debrief requests. They are not in `modelRequests`. */
+let debriefRequests: ModelRequest[];
+/** How long the agent's model requests wait for their reply, as a real model does. Default: 0. */
+let replyDelayMs: number;
+/** Builds the reply for each debrief request. Default: no friction. */
+let debriefReply: Reply;
 let held: ServerResponse[];
 let catalog: Catalog;
 /** The results of the Storefront API search, and of the home page's search. */
@@ -257,7 +279,10 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  // Each test starts with no saved run.
+  await rm(REPORT_DIR, { recursive: true, force: true });
   profileRoot = await mkdtemp(join(workDir, "tmp-"));
+  cliReportDir = await mkdtemp(join(workDir, "cli-report-"));
   vi.stubEnv("TMPDIR", profileRoot);
   vi.stubEnv("SHOPIFY_PROXY_KEY", DUMMY_KEY);
   vi.stubEnv("BRAVE_API_KEY", undefined);
@@ -267,6 +292,9 @@ beforeEach(async () => {
   stagehandCloses = [];
   children = [];
   reply = () => undefined;
+  debriefRequests = [];
+  replyDelayMs = 0;
+  debriefReply = () => debriefAnswer([]);
   catalog = { products: [eligibleProduct(PINNED.productHandle)] };
   collections = [fixtureCollection()];
   searchResults = [{ handle: PINNED.productHandle, title: PINNED.productTitle }];
@@ -356,10 +384,13 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED,
+        friction: [],
       },
     ]);
     // One planning request and the `act` tool's own request. No step after the add event.
     expect(modelRequests).toHaveLength(2);
+    // The agent wrote no step text: friction is [] without a debrief request.
+    expect(debriefRequests).toEqual([]);
     // One add only.
     expect(storeLog).toEqual(["add"]);
     // The bootstrap sends no context. The catalog query carries the discovered context as codes,
@@ -398,6 +429,37 @@ describe("main with the agent", () => {
     expectStagehandDetached();
   });
 
+  it("adds the debrief's friction notes to the JSON line, and still passes", async () => {
+    const said = "The cart still reads 0, so I will try the button again.";
+    const notes = [{ step: 1, note: "The cart did not update after the first click." }];
+    // Step 1: text and a scroll. Step 2: the click on Add, which the stop at the add ends.
+    reply = firstPlanningThen(message([{ type: "text", text: said }, scrollCall()]), clickAdd());
+    debriefReply = () => debriefAnswer(notes);
+
+    await expect(main([origin, "--test", "add-to-cart", "--json"])).resolves.toBe(0);
+
+    expect(results()).toEqual([
+      {
+        test: "add-to-cart",
+        status: "pass",
+        reason: ADD_PASS,
+        context: CONTEXT,
+        pinned: PINNED,
+        agent: STOPPED,
+        friction: notes,
+      },
+    ]);
+    expect(storeLog).toEqual(["add"]);
+    // One debrief request after the run, with the agent's step text.
+    expect(debriefRequests).toHaveLength(1);
+    const [debrief] = debriefRequests;
+    expect(debrief?.body).toContain(`Step 1: ${said}`);
+    // A pass asks no outcome. The request is text only.
+    expect(debriefBody(debrief)).toStrictEqual(TEXT_ONLY_DEBRIEF);
+    expect(debrief?.body).not.toContain("Also decide why the agent did not finish");
+    expectStagehandDetached();
+  });
+
   it("waits after the detach for an add that resolves late, then passes", async () => {
     mode.holdAdd = true;
     reply = clickAdd();
@@ -426,6 +488,7 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED,
+        friction: [],
       },
     ]);
     expect(storeLog).toEqual(["add rejected"]);
@@ -446,6 +509,7 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED,
+        friction: [],
       },
     ]);
     expectStagehandDetached();
@@ -466,6 +530,7 @@ describe("main with the agent", () => {
         pinned: PINNED,
         // Nothing stopped the agent: it clicked Add and reported done by itself.
         agent: { completed: true, summary: "Added 1 unit." },
+        friction: [],
       },
     ]);
     // The add happened, but the storefront dispatched no add event.
@@ -486,15 +551,21 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: { completed: true, summary: expect.stringContaining("Added 1 unit.") },
+        friction: [],
       },
     ]);
     expect(modelRequests).toHaveLength(1);
+    // The `done` reasoning is step text: one debrief request with it, which found nothing.
+    expect(debriefRequests).toHaveLength(1);
+    expect(debriefRequests[0]?.body).toContain("Step 1: Added 1 unit.");
     expect(storeLog).toEqual([]);
     expectStagehandDetached();
   });
 
-  it("reports indeterminate with the step limit and the final message in the agent field when no add event came", async () => {
+  it("reports indeterminate with the step limit, the final message, and the debrief's interview when no add event came", async () => {
     reply = ({ tools }) => (isFinalAssessment(tools) ? done(true) : scroll());
+    const blocked = { status: "blocked", reason: "The Add to cart button does nothing." };
+    debriefReply = () => debriefAnswer([], blocked);
 
     await expect(main([origin, "--test", "add-to-cart", "--json"])).resolves.toBe(2);
 
@@ -510,11 +581,19 @@ describe("main with the agent", () => {
           reason: `The agent reached the ${MAX_STEPS}-step limit.`,
           message: expect.any(String),
         },
+        friction: [],
+        interview: blocked,
       },
     ]);
     expect(modelRequests.filter((request) => !isFinalAssessment(request.tools))).toHaveLength(
       MAX_STEPS,
     );
+    // One debrief request (the scroll steps have no text, but the outcome is asked for), from
+    // text only: no screenshot of the final page.
+    expect(debriefRequests).toHaveLength(1);
+    expect(debriefBody(debriefRequests[0])).toStrictEqual(TEXT_ONLY_DEBRIEF);
+    expect(debriefRequests[0]?.body).toContain("Also decide why the agent did not finish");
+    expect(debriefRequests[0]?.body).toContain("(none)");
     expectStagehandDetached();
   });
 
@@ -535,6 +614,7 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: { completed: true, summary: expect.stringContaining("Added 1 unit.") },
+        friction: [],
       },
     ]);
     // Stagehand ended the loop on `done`: no forced final assessment followed.
@@ -588,8 +668,11 @@ describe("main with the agent", () => {
           // Stagehand returned the failure as a result, so its final message is kept, redacted.
           message: "Failed to execute task: invalid x-api-key: [redacted]",
         },
+        friction: [],
       },
     ]);
+    // The agent failed and wrote no step text: no interview and no debrief request.
+    expect(debriefRequests).toEqual([]);
     expect(stdout.join("")).toContain("[redacted]");
     expect(stdout.join("")).not.toContain(DUMMY_KEY);
     expect(stderr.join("")).not.toContain(DUMMY_KEY);
@@ -645,6 +728,7 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: TEE_PINNED,
         agent: STOPPED,
+        friction: [],
       },
     ]);
     // The page opened with no variant in the URL, and the add held the selected variant.
@@ -672,6 +756,7 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: TEE_PINNED,
         agent: STOPPED,
+        friction: [],
       },
     ]);
     expect(addedVariants).toEqual([TEE_DEFAULT.id]);
@@ -769,6 +854,7 @@ describe("main with change-quantity-and-remove", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED_AFTER_CHANGES,
+        friction: [],
       },
     ]);
     expect(storeLog).toEqual(["add", "update 2", "update 1", "remove"]);
@@ -809,6 +895,7 @@ describe("main with change-quantity-and-remove", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED_AFTER_CHANGES,
+        friction: [],
       },
     ]);
     expect(storeLog).toEqual(["add", "update 2"]);
@@ -829,6 +916,7 @@ describe("main with change-quantity-and-remove", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: { completed: true, summary: expect.stringContaining("Added 1 unit.") },
+        friction: [],
       },
     ]);
     expect(storeLog).toEqual(["add"]);
@@ -861,6 +949,10 @@ describe("main with change-quantity-and-remove", () => {
 
 describe("main with browse-from-collection", () => {
   const ARGS = () => [origin, "--test", "browse-from-collection", "--json"];
+  const BLOCKED_BROWSE = {
+    status: "blocked",
+    reason: "The product link did not open a page view.",
+  };
   const BOARD_LINK = `link: ${PINNED.productTitle}`;
 
   it("opens the collection page, stops the agent when the pinned product's page opens, and passes", async () => {
@@ -878,6 +970,7 @@ describe("main with browse-from-collection", () => {
         context: CONTEXT,
         pinned: BROWSE_PINNED,
         agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
     ]);
     expect(collectionPageRequests).toEqual(["/collections/fixture-collection"]);
@@ -922,6 +1015,7 @@ describe("main with browse-from-collection", () => {
         context: CONTEXT,
         pinned: BROWSE_PINNED,
         agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
     ]);
     expectStagehandDetached();
@@ -943,6 +1037,7 @@ describe("main with browse-from-collection", () => {
         pinned: BROWSE_PINNED,
         // Nothing stopped the agent: it opened the page and reported done by itself.
         agent: { completed: true, summary: "Added 1 unit." },
+        friction: [],
       },
     ]);
     expect(productPageRequests).toEqual(["/products/fixture-board"]);
@@ -953,6 +1048,8 @@ describe("main with browse-from-collection", () => {
     mode.productView = false;
     const clicks = clickThen([BOARD_LINK], scroll);
     reply = (request) => (isFinalAssessment(request.tools) ? done(true) : clicks(request));
+    // The agent ended by itself without a pass: the debrief also asks why, from text only.
+    debriefReply = () => debriefAnswer([], BLOCKED_BROWSE);
 
     await expect(main(ARGS())).resolves.toBe(2);
 
@@ -969,9 +1066,13 @@ describe("main with browse-from-collection", () => {
           reason: `The agent reached the ${MAX_STEPS}-step limit.`,
           message: expect.any(String),
         },
+        friction: [],
+        interview: BLOCKED_BROWSE,
       },
     ]);
     expect(productPageRequests).toEqual(["/products/fixture-board"]);
+    expect(debriefRequests).toHaveLength(1);
+    expect(debriefBody(debriefRequests[0])).toStrictEqual(TEXT_ONLY_DEBRIEF);
     expectStagehandDetached();
   });
 });
@@ -994,8 +1095,11 @@ describe("main with hand-off-to-checkout", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED_AT_CHECKOUT,
+        friction: [],
       },
     ]);
+    // Stopped by its own stop rule, with no step text: no debrief request.
+    expect(debriefRequests).toEqual([]);
     expect(storeLog).toEqual(["add"]);
     // The checkout page is not blocked: it loads.
     expect(checkoutPageRequests).toEqual([CHECKOUT_PATH]);
@@ -1022,8 +1126,49 @@ describe("main with hand-off-to-checkout", () => {
     expectStagehandDetached();
   });
 
+  it("writes a self-contained journey report whose final page is the checkout page", async () => {
+    const reportDir = await mkdtemp(join(workDir, "report-"));
+    const file = join(reportDir, "report.html");
+    reply = clickThenHold("button: Add to cart", "link: Checkout");
+    // A real model takes time to answer, so the screenshot after step 1 ends before step 2 ends.
+    // Without the wait, the report would drop that screenshot, as it could show step 2.
+    replyDelayMs = 1_000;
+
+    await expect(main([...ARGS(), `--report=${file}`])).resolves.toBe(0);
+
+    // The report changes no result.
+    expect(results()).toEqual([
+      expect.objectContaining({ status: "pass", agent: STOPPED_AT_CHECKOUT, friction: [] }),
+    ]);
+    // The results link comes first, then the report link.
+    const runs = await readdir(REPORT_DIR);
+    const resultsFile = join(REPORT_DIR, runs[0] ?? "", "results.json");
+    expect(stderr.filter((line) => /^(?:Results|Report): /.test(line))).toEqual([
+      `Results: ${pathToFileURL(resultsFile).href}\n`,
+      `Report: ${pathToFileURL(file).href}\n`,
+    ]);
+    expect(await readdir(reportDir)).toEqual(["report.html"]);
+    expect(await readFile(resultsFile, "utf8")).not.toContain(DUMMY_KEY);
+    const html = await readFile(file, "utf8");
+    expect(html).toContain('id="test-hand-off-to-checkout"');
+    // Real JPEG screenshots (base64 "/9j/"): one after step 1, and the End card's final page.
+    expect(html).toMatch(
+      /<img src="data:image\/jpeg;base64,\/9j\/[^"]+" alt="The page after step 1">/,
+    );
+    // The browser opened the checkout page: the final page screenshot is taken after that.
+    expect(checkoutPageRequests).toEqual([CHECKOUT_PATH]);
+    expect(html).toMatch(
+      /<p class="number">End<\/p><div class="shot">.*?<img src="data:image\/jpeg;base64,\/9j\/[^"]+" alt="The final page">/,
+    );
+    expect(html).not.toMatch(/(?:src|href)="https?:/);
+    expect(html).not.toContain(DUMMY_KEY);
+    expectStagehandDetached();
+  });
+
   it("fails when the agent reports done without a checkout navigation", async () => {
     reply = clickAdd();
+    const gaveUp = { status: "gave-up", reason: "The agent stopped after the add." };
+    debriefReply = () => debriefAnswer([], gaveUp);
 
     await expect(main(ARGS())).resolves.toBe(1);
 
@@ -1037,9 +1182,38 @@ describe("main with hand-off-to-checkout", () => {
         pinned: PINNED,
         // Nothing stopped the agent: the add does not stop this test.
         agent: { completed: true, summary: "Added 1 unit." },
+        friction: [],
+        // Not stopped by this test's own stop rule: the debrief also asks why.
+        interview: gaveUp,
       },
     ]);
     expect(storeLog).toEqual(["add"]);
+    expect(debriefRequests).toHaveLength(1);
+    expect(debriefBody(debriefRequests[0])).toStrictEqual(TEXT_ONLY_DEBRIEF);
+    expectStagehandDetached();
+  });
+
+  it("keeps the report's real final page JPEG out of the text-only debrief that asks why", async () => {
+    const reportDir = await mkdtemp(join(workDir, "report-"));
+    const file = join(reportDir, "report.html");
+    reply = clickAdd();
+    const gaveUp = { status: "gave-up", reason: "The agent stopped after the add." };
+    debriefReply = () => debriefAnswer([], gaveUp);
+
+    await expect(main([...ARGS(), `--report=${file}`])).resolves.toBe(1);
+
+    expect(results()).toEqual([expect.objectContaining({ status: "fail", interview: gaveUp })]);
+    // The report stored a real JPEG of the final page (base64 "/9j/") in its End card.
+    const html = await readFile(file, "utf8");
+    expect(html).toMatch(/<img src="data:image\/jpeg;base64,\/9j\/[^"]+" alt="The final page">/);
+    expect(html).toContain(gaveUp.reason);
+    // The one debrief request of the same run asks why, in one text block: no image.
+    expect(debriefRequests).toHaveLength(1);
+    expect(debriefBody(debriefRequests[0])).toStrictEqual(TEXT_ONLY_DEBRIEF);
+    expect(debriefRequests[0]?.body).toContain(
+      "The agent reported that it finished, but the test did not pass. Decide why:",
+    );
+    expect(debriefRequests[0]?.body).not.toContain("/9j/");
     expectStagehandDetached();
   });
 });
@@ -1062,6 +1236,7 @@ describe("main with search-for-product", () => {
         context: CONTEXT,
         pinned: SEARCH_PINNED,
         agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
     ]);
     expect(homePageRequests).toEqual(["/"]);
@@ -1108,6 +1283,7 @@ describe("main with search-for-product", () => {
         context: CONTEXT,
         pinned: SEARCH_PINNED,
         agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
     ]);
     expect(productPageRequests).toEqual(["/products/fixture-board"]);
@@ -1129,6 +1305,7 @@ describe("main with search-for-product", () => {
         context: CONTEXT,
         pinned: SEARCH_PINNED,
         agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
     ]);
     expectStagehandDetached();
@@ -1149,6 +1326,7 @@ describe("main with search-for-product", () => {
         context: CONTEXT,
         pinned: SEARCH_PINNED,
         agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
     ]);
     expectStagehandDetached();
@@ -1169,6 +1347,7 @@ describe("main with search-for-product", () => {
         context: CONTEXT,
         pinned: SEARCH_PINNED,
         agent: { completed: true, summary: "Added 1 unit." },
+        friction: [],
       },
     ]);
     expect(productPageRequests).toEqual(["/products/fixture-board"]);
@@ -1195,6 +1374,7 @@ describe("main with search-for-product", () => {
           reason: `The agent reached the ${MAX_STEPS}-step limit.`,
           message: expect.any(String),
         },
+        friction: [],
       },
     ]);
     expectStagehandDetached();
@@ -1242,6 +1422,7 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED,
+        friction: [],
       },
       {
         test: "choose-a-variant",
@@ -1250,6 +1431,7 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: TEE_PINNED,
         agent: STOPPED,
+        friction: [],
       },
       {
         test: "change-quantity-and-remove",
@@ -1258,6 +1440,7 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED_AFTER_CHANGES,
+        friction: [],
       },
       {
         test: "browse-from-collection",
@@ -1266,6 +1449,7 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: BROWSE_PINNED,
         agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
       {
         test: "hand-off-to-checkout",
@@ -1274,6 +1458,7 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED_AT_CHECKOUT,
+        friction: [],
       },
       {
         test: "filter-collection",
@@ -1282,6 +1467,7 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: FILTER_PINNED,
         agent: STOPPED_AT_UPDATE,
+        friction: [],
       },
       {
         test: "search-for-product",
@@ -1290,6 +1476,7 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: SEARCH_PINNED,
         agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
     ]);
     expect(stderr.filter((line) => line.startsWith("Running test "))).toEqual([
@@ -1381,6 +1568,9 @@ describe("main with every test", () => {
 
     await expect(main([origin])).resolves.toBe(1);
 
+    // The debrief runs without --json too, for results.json, with no progress line.
+    expect(debriefRequests.length).toBeGreaterThan(0);
+
     expect(stdout.join("")).toBe(
       [
         "  pass           add-to-cart",
@@ -1393,7 +1583,20 @@ describe("main with every test", () => {
         "",
       ].join("\n"),
     );
-    expect(stderr).toEqual([]);
+    // stderr gets only the link of the saved results, which hold every result line with its steps.
+    const runs = await readdir(REPORT_DIR);
+    expect(runs).toHaveLength(1);
+    const resultsFile = join(REPORT_DIR, runs[0] ?? "", "results.json");
+    expect(stderr).toEqual([`Results: ${pathToFileURL(resultsFile).href}\n`]);
+    const saved = JSON.parse(await readFile(resultsFile, "utf8")) as Array<{ test: string }>;
+    expect(saved.map(({ test }) => test)).toEqual(TEST_NAMES);
+    // Every agent ran, so every result has its steps (none when the stop came in step 1) and the
+    // debrief's friction.
+    expect(saved).toEqual(
+      TEST_NAMES.map(() =>
+        expect.objectContaining({ steps: expect.any(Array), friction: expect.any(Array) }),
+      ),
+    );
     expect(addedVariants).toEqual([
       PINNED.variantId,
       TEE_DEFAULT.id,
@@ -1480,9 +1683,9 @@ describe("the CLI process", () => {
     await requested;
     cli.child.kill("SIGINT");
 
-    await expect(
-      within(cli.exited, CLI_EXIT_LIMIT_MS, "The CLI did not exit after SIGINT."),
-    ).resolves.toEqual({
+    const exit = await within(cli.exited, CLI_EXIT_LIMIT_MS, "The CLI did not exit after SIGINT.");
+
+    expect(exit).toEqual({
       code: 2,
       signal: null,
       stdout: `${JSON.stringify({ test: "add-to-cart", status: "indeterminate", reason: "Interrupted by SIGINT.", context: CONTEXT, pinned: PINNED })}\n`,
@@ -1494,6 +1697,7 @@ describe("the CLI process", () => {
         "Running the agent task.",
         "Received SIGINT. Stopping the run.",
         "Indeterminate: Interrupted by SIGINT.",
+        await cliResultsLine(),
         "",
       ].join("\n"),
     });
@@ -1515,7 +1719,9 @@ describe("the CLI process", () => {
       BROWSERBASE_FLOW_LOGS: "1",
     });
 
-    await expect(within(cli.exited, CLI_EXIT_LIMIT_MS, "The CLI did not exit.")).resolves.toEqual({
+    const exit = await within(cli.exited, CLI_EXIT_LIMIT_MS, "The CLI did not exit.");
+
+    expect(exit).toEqual({
       code: 2,
       signal: null,
       stdout: `${JSON.stringify({ test: "add-to-cart", status: "indeterminate", reason: "HTTP 500", context: CONTEXT, pinned: { ...PINNED, productHandle: "broken" } })}\n`,
@@ -1525,6 +1731,7 @@ describe("the CLI process", () => {
         `Pinned variant ${PINNED.variantId} of broken for add-to-cart`,
         `Opening ${origin}/products/broken`,
         "Indeterminate: HTTP 500",
+        await cliResultsLine(),
         "",
       ].join("\n"),
     });
@@ -2082,14 +2289,22 @@ function onModelRequest(request: IncomingMessage, response: ServerResponse) {
       tools: (parsed.tools ?? []).map((tool) => tool.name),
       body,
     };
-    modelRequests.push(entry);
-    const answer = reply(entry);
+    const debrief = isDebrief(entry);
+    (debrief ? debriefRequests : modelRequests).push(entry);
+    const answer = (debrief ? debriefReply : reply)(entry);
     if (answer === undefined) {
       held.push(response);
       return;
     }
     const status = answer.type === "error" ? 401 : 200;
-    response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(answer));
+    const send = () => {
+      if (response.destroyed) return;
+      response
+        .writeHead(status, { "content-type": "application/json" })
+        .end(JSON.stringify(answer));
+    };
+    if (debrief || replyDelayMs === 0) send();
+    else setTimeout(send, replyDelayMs);
   });
 }
 
@@ -2175,15 +2390,49 @@ function actThen(steps: Step[], end: () => Record<string, unknown> | undefined):
   };
 }
 
+/** The parsed body of a debrief request. */
+function debriefBody(request: ModelRequest | undefined): unknown {
+  assert(request, "No debrief request was sent.");
+  return JSON.parse(request.body);
+}
+
+/** The debrief request offers no tools and asks for the moments that made the task harder. */
+function isDebrief({ tools, body }: ModelRequest): boolean {
+  return (
+    tools.length === 0 &&
+    body.includes("List the moments where the storefront made the task harder")
+  );
+}
+
+function debriefAnswer(
+  friction: Array<{ step: number | null; note: string }>,
+  outcome?: { status: string; reason: string },
+) {
+  return message([{ type: "text", text: JSON.stringify({ friction, outcome }) }]);
+}
+
 /** Stagehand's forced final call offers only the `done` tool. */
 function isFinalAssessment(tools: string[]): boolean {
   return tools.length === 1 && tools[0] === "done";
 }
 
+/** Answers the first planning request with `first`, then every request with `next`. */
+function firstPlanningThen(first: Record<string, unknown>, next: Reply): Reply {
+  let answered = false;
+  return (request) => {
+    // The `act` tool's own request does not offer `act`.
+    if (answered || !request.tools.includes("act")) return next(request);
+    answered = true;
+    return first;
+  };
+}
+
 function scroll() {
-  return message([
-    { type: "tool_use", id: "toolu_scroll", name: "scroll", input: { direction: "down" } },
-  ]);
+  return message([scrollCall()]);
+}
+
+function scrollCall() {
+  return { type: "tool_use", id: "toolu_scroll", name: "scroll", input: { direction: "down" } };
 }
 
 function text(value: string) {
@@ -2241,6 +2490,13 @@ type CliExit = {
   stderr: string;
 };
 
+/** The `Results:` line of the one run that a CLI process saved in its test report folder. */
+async function cliResultsLine(): Promise<string> {
+  const runs = await readdir(cliReportDir);
+  expect(runs).toHaveLength(1);
+  return `Results: ${pathToFileURL(join(cliReportDir, runs[0] ?? "", "results.json")).href}`;
+}
+
 /**
  * Starts the CLI with `args` in a fresh Node process with the test environment (TMPDIR and the
  * dummy key) plus `env`. `exited` resolves when the process ended and its output closed.
@@ -2253,6 +2509,7 @@ function spawnCli(args: string[], env: NodeJS.ProcessEnv) {
       BROWSERBASE_CONFIG_DIR: undefined,
       BROWSERBASE_FLOW_LOGS: undefined,
       AGENTIC_E2E_TEST_MODEL_BASE_URL: `${fake.modelOrigin}/v1`,
+      AGENTIC_E2E_TEST_REPORT_DIR: cliReportDir,
       ...env,
     },
     stdio: ["ignore", "pipe", "pipe"],

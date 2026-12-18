@@ -1,8 +1,22 @@
+import { existsSync, mkdirSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { attachStagehand, type AgentOutcome } from "./agent/stagehand-agent.ts";
 import { createBrowserSession } from "./browser/session.ts";
-import { formatResultLine, main, parseCliArgs, suiteExitCode, USAGE } from "./cli.ts";
+import {
+  formatResultLine,
+  main,
+  parseCliArgs,
+  runFolderName,
+  suiteExitCode,
+  USAGE,
+} from "./cli.ts";
+import { REPORT_DIR } from "./report/location.ts";
 import type { RunResult } from "./run.ts";
 import {
   pinCollectionFilter,
@@ -21,6 +35,12 @@ import { observeStandardEvents } from "./shopify/standard-events.ts";
 import { discoverContext, type StorefrontContext } from "./shopify/storefront.ts";
 import { SPINNER_INTERVAL_MS } from "./spinner.ts";
 import {
+  debriefResponse,
+  sentDebriefBody,
+  STEP_LIMIT,
+  TEXT_ONLY_DEBRIEF,
+} from "./test-fixtures/debrief-response.ts";
+import {
   addAndReject,
   addAndSettle,
   addThenNavigate,
@@ -28,16 +48,35 @@ import {
   cartChanges,
   collectionUpdateAndSettle,
   fakeAgentRun,
+  finishStep,
+  inOrder,
+  nothing,
   recordAdd,
   recordOutcome,
+  REPORT_STEP,
   resetFakeAgentRun,
   searchAndOpen,
+  screenshotBytes,
   views,
   type Script,
 } from "./test-fixtures/fake-agent-run.ts";
 import { TEST_NAMES } from "./tests.ts";
 
 vi.mock("./browser/session.ts", () => ({ createBrowserSession: vi.fn() }));
+// Every run saves results.json in REPORT_DIR: a temporary folder here, never the package folder.
+vi.mock("./report/location.ts", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir: temporary } = await import("node:os");
+  const { join: joinPath } = await import("node:path");
+  return {
+    REPORT_DIR: joinPath(mkdtempSync(joinPath(temporary(), "agentic-e2e-results-")), "report-dir"),
+  };
+});
+// Calls through: only records the creation of the report folders.
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, mkdirSync: vi.fn(actual.mkdirSync) };
+});
 vi.mock("./agent/stagehand-agent.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./agent/stagehand-agent.ts")>()),
   attachStagehand: vi.fn(),
@@ -89,6 +128,7 @@ const THIRD_PINNED: PinnedVariant = {
   variantId: "gid://shopify/ProductVariant/3",
   selectedOptions: [{ name: "Material", value: "Ceramic" }],
 };
+const NO_ADD = "No add Standard Event was recorded by the time Stagehand was disconnected.";
 const PASS_REASON =
   "One add event held exactly 1 unit of the pinned variant and resolved with a cart, without cart user errors or stock or availability warnings.";
 const VALID_TESTS =
@@ -186,7 +226,9 @@ let stderr: string[];
 /** Every stdout and stderr write in order, to check the order across the two streams. */
 let writes: Array<[stream: "stdout" | "stderr", chunk: string]>;
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Each test starts with no saved run.
+  await rm(REPORT_DIR, { recursive: true, force: true });
   stdout = [];
   stderr = [];
   resetFakeAgentRun();
@@ -237,12 +279,18 @@ beforeEach(() => {
   });
   // Not an interactive terminal unless a test says so: no spinner.
   setTty({ stdout: false, stderr: false });
+  // Only the debrief uses `fetch` here. No test reaches the network.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Promise.reject(new Error("No network in unit tests."))),
+  );
 });
 
 afterEach(() => {
   restoreTty();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.mocked(createBrowserSession).mockReset();
   vi.mocked(attachStagehand).mockReset();
   vi.mocked(discoverContext).mockReset();
@@ -376,6 +424,260 @@ describe("parseCliArgs", () => {
 
   it("rejects unknown flags", () => {
     expect(parseCliArgs(["https://shop.example", "--model", "x"]).kind).toBe("error");
+  });
+
+  describe("--report", () => {
+    let dir: string;
+    beforeEach(async () => {
+      dir = await mkdtemp(join(tmpdir(), "agentic-e2e-args-"));
+      // The folder where the user ran the command, the working directory, and the local time.
+      vi.stubEnv("INIT_CWD", dir);
+      vi.spyOn(process, "cwd").mockReturnValue("/elsewhere");
+      vi.setSystemTime(new Date(2026, 10, 13, 14, 25, 1));
+    });
+    afterEach(async () => {
+      vi.useRealTimers();
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    it("writes a bare --report to report.html in a new run folder, not in INIT_CWD, also with --json and --test", async () => {
+      const runFolder = join(REPORT_DIR, "shop.example-20261113-142501");
+
+      expect(
+        parseCliArgs(["https://Shop.Example", "--json", "--report", "--test", "add-to-cart"]),
+      ).toEqual({
+        kind: "run",
+        url: new URL("https://shop.example"),
+        tests: ["add-to-cart"],
+        json: true,
+        reportFile: join(runFolder, "report.html"),
+        runFolder,
+      });
+      // The run folder is made before the run.
+      expect(await readdir(REPORT_DIR)).toEqual(["shop.example-20261113-142501"]);
+    });
+
+    it("never reuses the run folder of another run in the same second", () => {
+      const first = parseCliArgs(["https://shop.example", "--report"]);
+      const second = parseCliArgs(["https://shop.example", "--report"]);
+
+      expect(first.kind === "run" && first.runFolder).toBe(
+        join(REPORT_DIR, "shop.example-20261113-142501"),
+      );
+      expect(second.kind === "run" && second.runFolder).toBe(
+        join(REPORT_DIR, "shop.example-20261113-142501-2"),
+      );
+    });
+
+    it("uses agentic-e2e-report/ in this package as the report folder of the module", async () => {
+      const actual =
+        await vi.importActual<typeof import("./report/location.ts")>("./report/location.ts");
+
+      expect(actual.REPORT_DIR).toBe(join(import.meta.dirname, "..", "agentic-e2e-report"));
+    });
+
+    it("rejects a bare --report when the report folder cannot be created", () => {
+      vi.mocked(mkdirSync).mockImplementationOnce(() => {
+        throw Object.assign(new Error("EACCES: permission denied, mkdir"), { code: "EACCES" });
+      });
+
+      expect(parseCliArgs(["https://shop.example", "--report"])).toEqual({
+        kind: "error",
+        message: "The report folder cannot be created: EACCES: permission denied, mkdir",
+      });
+    });
+
+    it.each([
+      { case: "unset", env: undefined },
+      { case: "empty", env: "" },
+    ])(
+      "resolves a relative --report=<file> from the working directory when INIT_CWD is $case",
+      ({ env }) => {
+        vi.stubEnv("INIT_CWD", env);
+        vi.mocked(process.cwd).mockReturnValue(dir);
+
+        const parsed = parseCliArgs(["https://shop.example", "--report=report.html"]);
+
+        expect(parsed.kind === "run" && parsed.reportFile).toBe(join(dir, "report.html"));
+      },
+    );
+
+    it("keeps only lowercase letters, digits, dots, and dashes of the host in the run folder name", () => {
+      const now = new Date(2026, 0, 2, 3, 4, 5);
+
+      expect(runFolderName(new URL("http://127.0.0.1:3000/"), now)).toBe(
+        "127.0.0.1-3000-20260102-030405",
+      );
+      expect(runFolderName(new URL("https://xn--bcher-kva.example/"), now)).toBe(
+        "xn--bcher-kva.example-20260102-030405",
+      );
+      expect(runFolderName(new URL("http://[::1]:8080/"), now)).toBe("---1--8080-20260102-030405");
+    });
+
+    it("resolves a relative --report=<file> from INIT_CWD, and keeps an absolute one", () => {
+      const relative = parseCliArgs(["https://shop.example", "--report=report.html"]);
+      vi.stubEnv("INIT_CWD", "/somewhere/else");
+      const absolute = parseCliArgs(["https://shop.example", `--report=${join(dir, "out.html")}`]);
+
+      expect(relative.kind === "run" && relative.reportFile).toBe(join(dir, "report.html"));
+      expect(absolute.kind === "run" && absolute.reportFile).toBe(join(dir, "out.html"));
+    });
+
+    it("has no report without the flag", () => {
+      expect(parseCliArgs(["https://shop.example"])).not.toHaveProperty("reportFile");
+    });
+
+    it.each([
+      {
+        case: "an empty value",
+        argv: () => ["https://shop.example", "--report="],
+        message: "--report needs a file path.",
+      },
+      {
+        case: "the space form",
+        argv: () => ["https://shop.example", "--report", "report.html"],
+        message: "Expected exactly one URL. Use --report=<file> to set the report path.",
+      },
+      {
+        case: "--report twice",
+        argv: () => ["https://shop.example", "--report", "--report=report.html"],
+        message: "--report can be given only once.",
+      },
+      {
+        case: "a directory that does not exist",
+        argv: () => ["https://shop.example", `--report=${join(dir, "missing", "report.html")}`],
+        message: expect.stringMatching(/^The report directory does not exist: .*missing$/),
+      },
+      {
+        case: "a path that is a directory",
+        argv: () => ["https://shop.example", `--report=${dir}`],
+        message: expect.stringMatching(/^The report path is a directory: /),
+      },
+    ])("rejects $case", ({ argv, message }) => {
+      expect(parseCliArgs(argv())).toEqual({ kind: "error", message });
+    });
+
+    it.each([
+      {
+        case: "--report after --, as a URL",
+        argv: ["https://shop.example", "--", "--report"],
+        message: "Expected exactly one URL.",
+      },
+      {
+        case: "--report=<file> after --, as a URL",
+        argv: ["https://shop.example", "--", "--report=report.html"],
+        message: "Expected exactly one URL.",
+      },
+      {
+        case: "--report as the value of --test",
+        argv: ["--test", "--report", "https://shop.example"],
+        message: expect.stringMatching(/^Option '--test' argument is ambiguous\./),
+      },
+      {
+        case: "--test without a value",
+        argv: ["https://shop.example", "--test"],
+        message: "Option '--test <value>' argument missing",
+      },
+    ])("reads no report path from $case", ({ argv, message }) => {
+      expect(parseCliArgs(argv)).toEqual({ kind: "error", message });
+      // No run folder was made.
+      expect(existsSync(REPORT_DIR)).toBe(false);
+    });
+
+    it("reads a URL after -- without a report", () => {
+      expect(parseCliArgs(["--json", "--", "https://shop.example"])).toEqual({
+        kind: "run",
+        url: new URL("https://shop.example"),
+        tests: TEST_NAMES,
+        json: true,
+      });
+    });
+
+    it.each([
+      { case: "a bare --report before the URL", argv: ["--report", "https://shop.example"] },
+      { case: "a bare --report after the URL", argv: ["https://shop.example", "--report"] },
+      {
+        case: "--test=<name> and --report",
+        argv: ["--test=add-to-cart", "--report", "https://shop.example"],
+      },
+      {
+        case: "--test <name> before --report",
+        argv: ["--test", "add-to-cart", "--report", "https://shop.example"],
+      },
+      { case: "--report before -- and the URL", argv: ["--report", "--", "https://shop.example"] },
+    ])("reads $case", ({ argv }) => {
+      const parsed = parseCliArgs(argv);
+
+      expect(parsed).toEqual(
+        expect.objectContaining({
+          kind: "run",
+          url: new URL("https://shop.example"),
+          reportFile: join(REPORT_DIR, "shop.example-20261113-142501", "report.html"),
+        }),
+      );
+    });
+
+    it("keeps a report path that has = in it, and --help with --report", () => {
+      const parsed = parseCliArgs(["https://shop.example", "--report=a=b.html"]);
+
+      expect(parsed.kind === "run" && parsed.reportFile).toBe(join(dir, "a=b.html"));
+      expect(parseCliArgs(["https://shop.example", "--report", "--help"])).toEqual({
+        kind: "help",
+      });
+    });
+
+    // Unix paths: a symlink loop and a name longer than the 255-byte file name limit.
+    it.skipIf(process.platform === "win32").each([
+      {
+        case: "a symlink loop",
+        path: async () => {
+          await symlink(join(dir, "b"), join(dir, "a"));
+          await symlink(join(dir, "a"), join(dir, "b"));
+          return join(dir, "a", "report.html");
+        },
+      },
+      {
+        case: "a name that is too long",
+        path: async () => join(dir, "x".repeat(300), "report.html"),
+      },
+    ])("rejects a report path that cannot be checked: $case", async ({ path }) => {
+      expect(parseCliArgs(["https://shop.example", `--report=${await path()}`])).toEqual({
+        kind: "error",
+        message: expect.stringMatching(/^The report path cannot be used: /),
+      });
+    });
+
+    // Root can write anywhere, and Windows has no such file modes.
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0).each([
+      {
+        case: "a directory that is not writable",
+        setUp: async () => {
+          await chmod(dir, 0o555);
+          return join(dir, "report.html");
+        },
+        message: `The report directory is not writable: `,
+      },
+      {
+        case: "an existing file that is not writable",
+        setUp: async () => {
+          const file = join(dir, "report.html");
+          await writeFile(file, "old");
+          await chmod(file, 0o444);
+          return file;
+        },
+        message: `The report file is not writable: `,
+      },
+    ])("rejects $case before any test runs", async ({ setUp, message }) => {
+      const file = await setUp();
+      try {
+        expect(parseCliArgs(["https://shop.example", `--report=${file}`])).toEqual({
+          kind: "error",
+          message: expect.stringContaining(message),
+        });
+      } finally {
+        await chmod(dir, 0o755);
+      }
+    });
   });
 });
 
@@ -625,6 +927,8 @@ describe("main with every test", () => {
             ? SEARCH_PINNED
             : pinned,
     agent: PASS_FIELDS[test]?.agent,
+    // The fake agent writes no step text: no debrief request, and no friction.
+    friction: [],
   });
 
   it("runs every test in list order, each with its own pin and browser session, and reads the context once", async () => {
@@ -1003,6 +1307,428 @@ describe("main with every test", () => {
   });
 });
 
+describe("main with a debrief", () => {
+  const ADD_TO_CART = ["https://shop.example", "--test", "add-to-cart"];
+  const STEPS = [
+    { step: 1, text: "The cart still reads 0, so I try the button again.", actions: [] },
+  ];
+  const NOTES = [{ step: 1, note: "The Add to cart button did not update the cart at once." }];
+  const BLOCKED = { status: "blocked", reason: "A dialog covered the Add to cart button." };
+
+  it("writes friction after agent, and interview after friction, in the JSON line", async () => {
+    fakeAgentRun({ scripts: [nothing], outcome: STEP_LIMIT, steps: STEPS });
+    vi.mocked(fetch).mockResolvedValue(debriefResponse({ friction: NOTES, outcome: BLOCKED }));
+
+    await expect(main([...ADD_TO_CART, "--json"])).resolves.toBe(2);
+
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(stdout.join("")).toMatch(
+      /"agent":\{[^}]*\},"friction":\[[^\]]*\],"interview":\{"status":"blocked",/,
+    );
+    expect(stderr).toContain("Running the debrief.\n");
+    expect(stdout.join("") + stderr.join("")).not.toContain(KEY);
+  });
+
+  it("runs the debrief once without --json, prints no progress, keeps the table line and the exit code, and saves its answer", async () => {
+    const { session } = fakeAgentRun({ scripts: [nothing], outcome: STEP_LIMIT, steps: STEPS });
+    vi.mocked(fetch).mockResolvedValue(debriefResponse({ friction: NOTES, outcome: BLOCKED }));
+
+    await expect(main(ADD_TO_CART)).resolves.toBe(2);
+
+    expect(stdout).toEqual([`  indeterminate  add-to-cart                  ${NO_ADD}\n`]);
+    // No "Running the debrief." without --json: only the results link.
+    expect(stderr).toEqual([await savedResultsLine()]);
+    expect(fetch).toHaveBeenCalledOnce();
+    // The interview from text only: no screenshot.
+    expect(sentDebriefBody()).toStrictEqual(TEXT_ONLY_DEBRIEF);
+    expect(session.page.screenshot).not.toHaveBeenCalled();
+    expect(await savedResults()).toEqual([
+      expect.objectContaining({ friction: NOTES, interview: BLOCKED }),
+    ]);
+  });
+
+  it("uses the one debrief answer in the JSON line and results.json, from a text-only request", async () => {
+    const { session } = fakeAgentRun({ scripts: [nothing], outcome: STEP_LIMIT, steps: STEPS });
+    vi.mocked(fetch).mockResolvedValue(debriefResponse({ friction: NOTES, outcome: BLOCKED }));
+
+    await expect(main([...ADD_TO_CART, "--json"])).resolves.toBe(2);
+
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(sentDebriefBody()).toStrictEqual(TEXT_ONLY_DEBRIEF);
+    // No screenshot without --report.
+    expect(session.page.screenshot).not.toHaveBeenCalled();
+    expect(results()).toEqual([expect.objectContaining({ friction: NOTES, interview: BLOCKED })]);
+    expect(await savedResults()).toEqual([
+      expect.objectContaining({ friction: NOTES, interview: BLOCKED }),
+    ]);
+    expect(stdout.join("") + stderr.join("")).not.toContain(KEY);
+  });
+
+  it("uses the one debrief answer in the report too, and keeps the report's final page out of the text-only debrief", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentic-e2e-debrief-all-"));
+    try {
+      const file = join(dir, "report.html");
+      const { session } = fakeAgentRun({ scripts: [nothing], outcome: STEP_LIMIT, steps: STEPS });
+      vi.mocked(fetch).mockResolvedValue(debriefResponse({ friction: NOTES, outcome: BLOCKED }));
+
+      await expect(main([...ADD_TO_CART, "--json", `--report=${file}`])).resolves.toBe(2);
+
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(results()).toEqual([expect.objectContaining({ friction: NOTES, interview: BLOCKED })]);
+      expect(await savedResults()).toEqual([
+        expect.objectContaining({ friction: NOTES, interview: BLOCKED }),
+      ]);
+      const html = await readFile(file, "utf8");
+      expect(html).toContain(NOTES[0]?.note);
+      expect(html).toContain(BLOCKED.reason);
+      // The report stored its final page screenshot, before the debrief request of the same run.
+      expect(session.page.screenshot).toHaveBeenCalledOnce();
+      expect(html).toContain(dataUri(screenshotBytes(1)));
+      expect(session.page.screenshot.mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(fetch).mock.invocationCallOrder[0] ?? 0,
+      );
+      // The debrief, with the interview, got one text block only: not that screenshot.
+      expect(sentDebriefBody()).toStrictEqual(TEXT_ONLY_DEBRIEF);
+      expect(JSON.stringify(sentDebriefBody())).not.toContain(
+        screenshotBytes(1).toString("base64"),
+      );
+      expect(stdout.join("") + stderr.join("") + html).not.toContain(KEY);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/** The stderr line of a saved `results.json`: its file URL. */
+function resultsLine(file: string): string {
+  return `Results: ${pathToFileURL(file).href}\n`;
+}
+
+/** The stderr line of the one saved `results.json` of the test. */
+async function savedResultsLine(): Promise<string> {
+  return resultsLine(join(await savedRunFolder(), "results.json"));
+}
+
+/** The one saved run folder of the test: REPORT_DIR has nothing else. */
+async function savedRunFolder(): Promise<string> {
+  const folders = await readdir(REPORT_DIR);
+  expect(folders).toHaveLength(1);
+  return join(REPORT_DIR, folders[0] ?? "");
+}
+
+/** The parsed `results.json` of the one saved run of the test. */
+async function savedResults(): Promise<unknown> {
+  return JSON.parse(await readFile(join(await savedRunFolder(), "results.json"), "utf8"));
+}
+
+/** The stderr line of a written report: its file URL. */
+function reportLine(file: string): string {
+  return `Report: ${pathToFileURL(file).href}\n`;
+}
+
+/** The data URI of a JPEG in the report. */
+function dataUri(bytes: Buffer): string {
+  return `data:image/jpeg;base64,${bytes.toString("base64")}`;
+}
+
+describe("main with --report", () => {
+  let dir: string;
+  let file: string;
+  const ADD_TO_CART = ["https://shop.example", "--test", "add-to-cart"];
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "agentic-e2e-report-"));
+    file = join(dir, "report.html");
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([{ extra: [] }, { extra: ["--json"] }])(
+    "keeps stdout and the exit code of the run without --report (extra flags $extra), runs the debrief once, and writes the report",
+    async ({ extra }) => {
+      const script = inOrder(finishStep, addAndReject());
+      fakeAgentRun({ scripts: [script, script] });
+      // The debrief finds one friction note on step 1.
+      vi.mocked(fetch).mockImplementation(async () =>
+        debriefResponse({ friction: [{ step: 1, note: "The first click did not work." }] }),
+      );
+      await expect(main([...ADD_TO_CART, ...extra])).resolves.toBe(1);
+      const withoutReport = stdout.join("");
+      // The debrief runs in every run.
+      expect(fetch).toHaveBeenCalledOnce();
+      vi.mocked(fetch).mockClear();
+      stdout.length = 0;
+      stderr.length = 0;
+
+      await expect(main([...ADD_TO_CART, ...extra, `--report=${file}`])).resolves.toBe(1);
+
+      expect(stdout.join("")).toBe(withoutReport);
+      // One debrief request: its friction is in the report.
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(stderr.at(-1)).toBe(reportLine(file));
+      expect(await readdir(dir)).toEqual(["report.html"]);
+      const html = await readFile(file, "utf8");
+      expect(html).toContain("An add event promise was rejected.");
+      expect(html).toContain("The first click did not work.");
+      expect(html).toContain("act: click the Add to cart button");
+      // The first screenshot is the one after step 1, the second one the final page.
+      expect(html).toContain(dataUri(screenshotBytes(1)));
+      expect(html).toContain(dataUri(screenshotBytes(2)));
+      expect(html.indexOf(dataUri(screenshotBytes(1)))).toBeLessThan(
+        html.indexOf(dataUri(screenshotBytes(2))),
+      );
+    },
+  );
+
+  it("writes a bare --report next to results.json in the run folder, with one clock for the folder name and the report's start time", async () => {
+    fakeAgentRun({ scripts: [addAndSettle()] });
+    // Not the folder of a bare --report.
+    vi.stubEnv("INIT_CWD", dir);
+    vi.setSystemTime(new Date(2001, 0, 2, 3, 4, 5));
+    const runFolder = join(REPORT_DIR, "shop.example-20010102-030405");
+    try {
+      await expect(main([...ADD_TO_CART, "--report"])).resolves.toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(stderr).toEqual([
+      resultsLine(join(runFolder, "results.json")),
+      reportLine(join(runFolder, "report.html")),
+    ]);
+    expect(await readdir(dir)).toEqual([]);
+    expect((await readdir(runFolder)).toSorted()).toEqual(["report.html", "results.json"]);
+    expect(await readFile(join(runFolder, "report.html"), "utf8")).toMatch(
+      /<dd><time datetime="[^"]+">2001-01-02 03:04:05 [+-]\d{2}:\d{2}<\/time><\/dd>/,
+    );
+  });
+
+  it("prints the report's file URL once, also for a path with a space, #, and %", async () => {
+    fakeAgentRun({ scripts: [addAndReject()] });
+    const folder = join(dir, "a b#c%d");
+    await mkdir(folder);
+    const special = join(folder, "report #1 100%.html");
+
+    await expect(main([...ADD_TO_CART, `--report=${special}`])).resolves.toBe(1);
+
+    const lines = stderr.filter((line) => line.startsWith("Report: "));
+    expect(lines).toEqual([reportLine(special)]);
+    const href = lines[0]?.slice("Report: ".length).trimEnd() ?? "";
+    // Escaped, so the URL ends at the end of the line and leads back to the file.
+    expect(href).toMatch(/^file:\/\/\/\S+$/);
+    expect(href).toContain("a%20b%23c%25d/report%20%231%20100%25.html");
+    expect(fileURLToPath(href)).toBe(special);
+    expect(await readdir(folder)).toEqual(["report #1 100%.html"]);
+  });
+
+  it("prints one stderr line and keeps the exit code when the report cannot be written", async () => {
+    fakeAgentRun({ scripts: [addAndSettle()] });
+    // The directory disappears after the arguments were checked.
+    vi.mocked(pinVariant).mockImplementation(async () => {
+      await rm(dir, { recursive: true, force: true });
+      return { status: "pinned", pinned: PINNED };
+    });
+
+    await expect(main([...ADD_TO_CART, `--report=${file}`])).resolves.toBe(0);
+
+    expect(stdout).toEqual(["  pass           add-to-cart\n"]);
+    expect(stderr).toEqual([
+      await savedResultsLine(),
+      expect.stringMatching(/^Report not written: .+\n$/),
+    ]);
+  });
+
+  it("writes a debrief failure to stderr also without --json", async () => {
+    fakeAgentRun({ scripts: [inOrder(finishStep, addAndSettle())] });
+    vi.mocked(fetch).mockResolvedValue(new Response("{}", { status: 500 }));
+
+    await expect(main([...ADD_TO_CART, `--report=${file}`])).resolves.toBe(0);
+
+    expect(stdout).toEqual(["  pass           add-to-cart\n"]);
+    expect(stderr).toEqual([
+      "Debrief failed: HTTP 500.\n",
+      await savedResultsLine(),
+      reportLine(file),
+    ]);
+    expect(await readFile(file, "utf8")).toContain(
+      "Friction was not measured: the debrief did not run or failed.",
+    );
+  });
+
+  it("writes the finished tests and the interrupted one when an interrupt stops the run", async () => {
+    const { running, script } = untilInterrupted();
+    fakeAgentRun({ scripts: [inOrder(finishStep, addAndSettle()), inOrder(finishStep, script)] });
+
+    const run = main(["https://shop.example", `--report=${file}`]);
+    await running;
+    process.emit("SIGINT", "SIGINT");
+
+    await expect(run).resolves.toBe(2);
+    const html = await readFile(file, "utf8");
+    expect(html).toContain('id="test-add-to-cart"');
+    expect(html).toContain('id="test-choose-a-variant"');
+    expect(html).toContain("Interrupted by SIGINT.");
+    // The interrupted test shows the step it reached, and has no agent outcome.
+    const interrupted = html.slice(html.indexOf('id="test-choose-a-variant"'));
+    expect(interrupted).toContain('alt="The page after step 1"');
+    expect(html).toContain(
+      "No agent outcome: the agent did not run, or an interrupt stopped it before it ended.",
+    );
+    expect(html).not.toContain("test-change-quantity-and-remove");
+    expect(stderr).toContain(reportLine(file));
+  });
+});
+
+describe("main saving results.json", () => {
+  const ADD_TO_CART = ["https://shop.example", "--test", "add-to-cart"];
+  /** A step whose text holds the key, as a model could echo it. */
+  const KEYED_STEP = { step: 1, text: `I typed ${KEY} by mistake.`, actions: ["act: type"] };
+
+  it("saves the results and the redacted step texts of a table run, and keeps stdout and the exit code", async () => {
+    // The agent reports the step as it ends, as the real agent does.
+    const keyedStep: Script = (input) => input.onStep?.(KEYED_STEP);
+    const { session } = fakeAgentRun({ scripts: [inOrder(keyedStep, addAndReject())] });
+    // The debrief of the step text finds nothing.
+    vi.mocked(fetch).mockResolvedValue(debriefResponse({ friction: [] }));
+
+    await expect(main(ADD_TO_CART)).resolves.toBe(1);
+
+    expect(stdout).toEqual([
+      "  fail           add-to-cart                  An add event promise was rejected.\n",
+    ]);
+    expect(stderr).toEqual([await savedResultsLine()]);
+    const text = await readFile(join(await savedRunFolder(), "results.json"), "utf8");
+    expect(text).not.toContain(KEY);
+    expect(JSON.parse(text)).toEqual([
+      {
+        test: "add-to-cart",
+        status: "fail",
+        reason: "An add event promise was rejected.",
+        context: CONTEXT,
+        pinned: PINNED,
+        agent: { completed: false, reason: "Stopped by the command after the add event." },
+        friction: [],
+        // The step number and text only: no tool captions, no images.
+        steps: [{ step: 1, text: "I typed [redacted] by mistake." }],
+      },
+    ]);
+    // No step screenshots without --report.
+    expect(session.page.screenshot).not.toHaveBeenCalled();
+  });
+
+  it("keeps the --json lines as they were: the same results without steps", async () => {
+    fakeAgentRun({ scripts: [inOrder(finishStep, addAndSettle())] });
+
+    await expect(main([...ADD_TO_CART, "--json"])).resolves.toBe(0);
+
+    const [line] = results();
+    expect(line).not.toHaveProperty("steps");
+    expect(await savedResults()).toEqual([
+      { ...(line as object), steps: [{ step: REPORT_STEP.step, text: REPORT_STEP.text }] },
+    ]);
+  });
+
+  it("saves results.json in the default run folder next to a custom --report=<file>, and prints its link first", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentic-e2e-results-report-"));
+    try {
+      const file = join(dir, "custom.html");
+      fakeAgentRun({ scripts: [addAndSettle()] });
+
+      await expect(main([...ADD_TO_CART, "--json", `--report=${file}`])).resolves.toBe(0);
+
+      expect(stderr.filter((line) => /^(?:Results|Report): /.test(line))).toEqual([
+        await savedResultsLine(),
+        reportLine(file),
+      ]);
+      expect(await readdir(dir)).toEqual(["custom.html"]);
+      expect(await readdir(await savedRunFolder())).toEqual(["results.json"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("saves the finished results and the interrupted one, with the steps that it reached", async () => {
+    const { running, script } = untilInterrupted();
+    fakeAgentRun({ scripts: [addAndSettle(), inOrder(finishStep, script)] });
+
+    const run = main(["https://shop.example"]);
+    await running;
+    process.emit("SIGINT", "SIGINT");
+
+    await expect(run).resolves.toBe(2);
+    expect(await savedResults()).toEqual([
+      expect.objectContaining({ test: "add-to-cart", status: "pass", steps: [] }),
+      expect.objectContaining({
+        test: "choose-a-variant",
+        status: "indeterminate",
+        reason: "Interrupted by SIGINT.",
+        steps: [{ step: REPORT_STEP.step, text: REPORT_STEP.text }],
+      }),
+    ]);
+  });
+
+  it("saves the results of a run without SHOPIFY_PROXY_KEY, without steps", async () => {
+    vi.stubEnv("SHOPIFY_PROXY_KEY", undefined);
+
+    await expect(main(ADD_TO_CART)).resolves.toBe(2);
+
+    expect(await savedResults()).toEqual([
+      { test: "add-to-cart", status: "indeterminate", reason: "SHOPIFY_PROXY_KEY is not set." },
+    ]);
+  });
+
+  it("never replaces the results of another run in the same second", async () => {
+    fakeAgentRun({ scripts: [addAndSettle(), addAndSettle()] });
+    vi.setSystemTime(new Date(2001, 0, 2, 3, 4, 5));
+    try {
+      await main(ADD_TO_CART);
+      await main(ADD_TO_CART);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect((await readdir(REPORT_DIR)).toSorted()).toEqual([
+      "shop.example-20010102-030405",
+      "shop.example-20010102-030405-2",
+    ]);
+  });
+
+  it("prints one line and keeps stdout, the exit code, and the report when results.json cannot be saved", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentic-e2e-results-fail-"));
+    try {
+      const file = join(dir, "report.html");
+      fakeAgentRun({ scripts: [addAndReject()] });
+      vi.mocked(pinVariant).mockImplementation(async () => {
+        // The report folder fails only after the arguments were checked.
+        vi.mocked(mkdirSync).mockImplementationOnce(() => {
+          throw new Error("EACCES: permission denied, mkdir");
+        });
+        return { status: "pinned", pinned: PINNED };
+      });
+
+      await expect(main([...ADD_TO_CART, `--report=${file}`])).resolves.toBe(1);
+
+      expect(stdout).toEqual([
+        "  fail           add-to-cart                  An add event promise was rejected.\n",
+      ]);
+      expect(stderr).toEqual([
+        "Results not written: EACCES: permission denied, mkdir\n",
+        reportLine(file),
+      ]);
+      expect(await readdir(dir)).toEqual(["report.html"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([[["--help"]], [["not a url"]]])("saves no results for %j", async (argv) => {
+    await main(argv);
+
+    await expect(readdir(REPORT_DIR)).rejects.toThrow();
+  });
+});
+
 describe("main without --json", () => {
   const URL_ONLY = ["https://shop.example"];
 
@@ -1020,7 +1746,7 @@ describe("main without --json", () => {
       "  pass           filter-collection\n",
       "  pass           search-for-product\n",
     ]);
-    expect(stderr).toEqual([]);
+    expect(stderr).toEqual([await savedResultsLine()]);
     // The same run as with --json.
     expect(createBrowserSession).toHaveBeenCalledTimes(7);
     expect(discoverContext).toHaveBeenCalledOnce();
@@ -1058,7 +1784,7 @@ describe("main without --json", () => {
       "  skipped        filter-collection            No collection has a LIST filter value.\n",
       "  skipped        search-for-product           No product available for sale is found by a search for its title.\n",
     ]);
-    expect(stderr).toEqual([]);
+    expect(stderr).toEqual([await savedResultsLine()]);
   });
 
   it("prints one table line for each test without SHOPIFY_PROXY_KEY", async () => {
@@ -1075,7 +1801,7 @@ describe("main without --json", () => {
       "  indeterminate  filter-collection            SHOPIFY_PROXY_KEY is not set.\n",
       "  indeterminate  search-for-product           SHOPIFY_PROXY_KEY is not set.\n",
     ]);
-    expect(stderr).toEqual([]);
+    expect(stderr).toEqual([await savedResultsLine()]);
   });
 
   it("still writes the interrupt line on stderr", async () => {
@@ -1090,7 +1816,7 @@ describe("main without --json", () => {
     expect(stdout).toEqual([
       "  indeterminate  add-to-cart                  Interrupted by SIGINT.\n",
     ]);
-    expect(stderr).toEqual(["Received SIGINT. Stopping the run.\n"]);
+    expect(stderr).toEqual(["Received SIGINT. Stopping the run.\n", await savedResultsLine()]);
   });
 
   it("still writes a cleanup failure on stderr", async () => {
@@ -1100,7 +1826,7 @@ describe("main without --json", () => {
     await expect(main([...URL_ONLY, "--test", "add-to-cart"])).resolves.toBe(0);
 
     expect(stdout).toEqual(["  pass           add-to-cart\n"]);
-    expect(stderr).toEqual(["Cleanup failed: profile is busy\n"]);
+    expect(stderr).toEqual(["Cleanup failed: profile is busy\n", await savedResultsLine()]);
   });
 });
 
@@ -1116,6 +1842,29 @@ describe("main on an interactive terminal", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("stops the spinner before it writes the report line", async () => {
+    fakeAgentRun({ scripts: [addAndSettle()] });
+    const dir = await mkdtemp(join(tmpdir(), "agentic-e2e-spinner-report-"));
+    try {
+      const file = join(dir, "report.html");
+
+      await expect(main([...URL_ONLY, "--test", "add-to-cart", `--report=${file}`])).resolves.toBe(
+        0,
+      );
+
+      expect(writes).toEqual([
+        ["stderr", runningLine("add-to-cart")],
+        ["stderr", eraseLine("add-to-cart")],
+        ["stdout", "  pass           add-to-cart\n"],
+        ["stderr", await savedResultsLine()],
+        ["stderr", reportLine(file)],
+      ]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("shows a spinner line on stderr while each test runs, and replaces it with the result line", async () => {
@@ -1160,6 +1909,7 @@ describe("main on an interactive terminal", () => {
       ["stderr", runningLine("search-for-product")],
       ["stderr", eraseLine("search-for-product")],
       ["stdout", "  pass           search-for-product\n"],
+      ["stderr", await savedResultsLine()],
     ]);
     // The test name is in the same column as in the result line.
     expect(runningLine("add-to-cart").indexOf("add-to-cart")).toBe(
@@ -1215,6 +1965,7 @@ describe("main on an interactive terminal", () => {
       ["stderr", "  ⠋ running      se"],
       ["stderr", `\r${" ".repeat(19)}\r`],
       ["stdout", "  pass           search-for-product\n"],
+      ["stderr", await savedResultsLine()],
     ]);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -1238,6 +1989,7 @@ describe("main on an interactive terminal", () => {
       ["stderr", runningLine("add-to-cart", "⠙")],
       ["stderr", eraseLine("add-to-cart")],
       ["stdout", "  indeterminate  add-to-cart                  Interrupted by SIGINT.\n"],
+      ["stderr", await savedResultsLine()],
     ]);
     expect(pinNonDefaultVariant).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
@@ -1255,6 +2007,7 @@ describe("main on an interactive terminal", () => {
       ["stderr", eraseLine("add-to-cart")],
       ["stderr", "Cleanup failed: profile is busy\n"],
       ["stdout", "  pass           add-to-cart\n"],
+      ["stderr", await savedResultsLine()],
     ]);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -1300,7 +2053,7 @@ describe("main on an interactive terminal", () => {
         "  pass           filter-collection\n",
         "  pass           search-for-product\n",
       ]);
-      expect(stderr).toEqual([]);
+      expect(stderr).toEqual([await savedResultsLine()]);
     }
   });
 });
