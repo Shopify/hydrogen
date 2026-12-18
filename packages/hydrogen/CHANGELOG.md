@@ -1,5 +1,128 @@
 # @shopify/hydrogen
 
+## 2026.10.5
+
+### Minor Changes
+
+- Add `createAppProxyServerHandlers()`. Shopify apps such as Digital Downloads, reviews, wishlists, and loyalty programs serve pages and endpoints through app proxy URLs (`/apps/*`, `/a/*`, `/community/*`, `/tools/*`). Those links, including ones already in customers' inboxes, 404 on a headless storefront unless something forwards them to the store.
+  
+  ```ts
+  import { createAppProxyServerHandlers } from "@shopify/hydrogen";
+  
+  const appProxyHandlers = createAppProxyServerHandlers({ prefixes: ["a"] }); // omit prefixes for all four
+  
+  const shopifyRoute = handleShopifyRoutes({
+    request,
+    requestContext,
+    storefrontClient,
+    handlers: [cartHandlers, appProxyHandlers],
+  });
+  if (shopifyRoute) return shopifyRoute;
+  ```
+  
+  Hydrogen forwards every HTTP method and preserves the app's status, body, `content-type` and `content-disposition`. It translates non-default storefront locales to Shopify's primary-host route prefix upstream (pass `storeDefaultLanguage` when the upstream store's primary language differs from `defaultLocale.language`, and `storeLocalePrefix` to override per-locale upstream prefixes for non-primary hosts, market subfolders, or storefront-only locales) and sends `_fd=0` to avoid redirect loops. Redirects that resolve to the store origin go to the storefront instead, translating explicit upstream route prefixes to the matching storefront locale. External redirects, including signed downloads, pass through unchanged.
+  
+  The handlers are opt-in and don't require `sessionManager`. Like other Hydrogen proxies, they reject `callback` (JSONP) requests and follow the request context's cookie and cache rules. Responses that set cookies become private even when the app sends a public cache policy. Pass `personalized: true` to make all proxied responses private and uncacheable when an app renders customer-specific pages. Proxied app documents run on the storefront origin, matching Shopify Online Store, so limit `prefixes` to trusted installed apps.
+  
+  To support it, registered route handlers gain two declarative options and one result kind: a pathname ending in `/*` matches as a prefix (literal pathnames win), a `method` of `"*"` matches every HTTP method, and handlers may return `{ type: "response", response }` to pass a `Response` through unchanged.
+- The collection store's `toggleFilter` and `reset` actions now accept an optional last `{ history: "push" | "replace" }` argument, such as `toggleFilter(filter, { history: "push" })`. The store passes the options to its browse change callback, and the reconciler passes a history strategy as the second argument of `emitChange`. `CollectionProvider` for React (`onChange`) and Vue (the `change` event) now receives `(searchString, strategy)`: push a new history entry for `"push"` and replace the current entry for `"replace"`.
+  
+  Without the `history` option, the strategy is `"replace"` when the URL already has search params and `"push"` when it has none. A change back to the current URL, such as a filter turned on and off before the URL changes, and a navigation again to the latest target after rapid changes, always use `"replace"`, also with `history: "push"`. This avoids duplicate history entries.
+- `CollectionProvider` for React and Vue now sends Shopify's `shopify:collection:view` and `shopify:collection:update` events. Add the collection `id` (`null` on a page without a collection record, such as an all-products page) and `productsCount` to `data`, such as `data={{ id: collection.id, handle, productsCount: products.length, dataSearch }}`. `productsCount` is the number of products that the page shows. The update event's promise resolves with the `productsCount` of the new data. Back and forward navigation and links send no update event.
+  
+  Inside `CollectionProvider`, the `collection` and `productsCount` props of `CollectionView` are now optional, and a standard collection page needs no `CollectionView`. Use it only for another `trigger`, such as `intersect`.
+  
+  Frameworks without a binding can use the new `createCollectionController({ data, urlSearch, navigate })`. It returns `{ store, update, destroy }` and sends the same events. Its TSDoc tells when to call `update()` and `destroy()`.
+- `defineShopifyRouteTemplates` now returns every standard route: `article`, `blog`, `cart`, `collection`, `collectionList`, `page`, `policy`, `product`, `productInCollection`, and `search`. A key that you set keeps your template, and a key that you leave out holds Shopify's default template. The return type makes every key required, and a key that you set keeps its literal type, so `routeTemplates.product` is always a string:
+  
+  ```ts
+  const routeTemplates = defineShopifyRouteTemplates({ collection: "/c/:collectionHandle" });
+  
+  routeTemplates.collection; // "/c/:collectionHandle"
+  routeTemplates.product; // "/products/:productHandle"
+  ```
+  
+  The deprecated `createShopifyRouteTemplates` returns the same object. Hydrogen now treats a route whose template is Shopify's default as not customized, so a route that you leave out still adds no redirect, and route matching and the Hydrogen manifest don't change. Redirects change in one case: a `collectionList` template of `/collections` no longer redirects the legacy `/products` path to `/collections`. This applies to any route templates that you pass to Hydrogen, not only the result of `defineShopifyRouteTemplates`. If your app needs that redirect, add it in your app's router.
+- Apply Shopify discount links (`/discount/{code}`) from `handleShopifyRoutes` when the cart handlers from `createCartServerHandlers()` are registered. The code is added to the shopper's cart, or a new cart is created with it and attached to the logged-in customer when the cart handlers have a `customerSession`. The shopper is then redirected with a 303 to the same-origin `redirect` or `return_to` path (default `/`), also when the path has no leading slash, such as `collections/sale`, keeping the link's other query params such as `utm_*`. A cart permalink target also gets the code as its `discount` param, because the checkout that a permalink builds never reads the cart. Links under a locale path prefix, such as `/fr-ca/discount/{code}`, apply the code in that locale, and a target without a locale stays in it. `/checkout` and buy permalinks stay without a prefix, because Hydrogen answers them only there. `HEAD` requests get the redirect without changing the cart. Prefetches (`Sec-Purpose: prefetch` or `prerender`, and Next.js router prefetches) get a 503 without changing the cart, because browsers and Next.js reuse a prefetched redirect for the click and discard a failed prefetch. The click then requests the link again and applies the code. A client router's data request for a discount link, such as React Router's `/discount/{code}.data` or a Next.js RSC request (`Sec-Fetch-Mode` other than `navigate`), gets a 204 without changing the cart. Its `X-Remix-Redirect` and `X-Remix-Reload-Document` headers make React Router load the link as a document, and Next.js loads it as a document because the response isn't an RSC payload. The document load then applies the code. In-app navigation to a discount link through `Shopify.routes.navigate`, also under another locale's prefix, becomes a document navigation so the handler can run.
+  
+  Hydrogen now handles `/discount/{code}` before framework routing, as the Online Store does. If your app has its own `/discount/$code` route, such as the one the previous skeleton template shipped, you can delete it. In-app links to a discount link, such as a menu link, keep working: the router loads them as a document.
+- New public API: `@shopify/hydrogen` now exports the `getStandardRoute` function and the `StandardRouteName`, `StandardRouteHandles`, and `StandardRouteOptions` types. Before this release, Hydrogen used them only internally. From this release, they are supported public API, so a later removal or an incompatible change of them is a breaking change.
+  
+  `getStandardRoute` builds the path of a Shopify standard route, such as a product or a collection, from your app's route templates. It fills each placeholder with the URL-encoded handle, uses Shopify's default template for a route that you leave out, and adds the locale path prefix that you pass:
+  
+  ```ts
+  import { defineShopifyRouteTemplates, getStandardRoute } from "@shopify/hydrogen";
+  
+  const routeTemplates = defineShopifyRouteTemplates({ product: "/p/:productHandle" });
+  
+  getStandardRoute(routeTemplates, "product", { productHandle: "snow board" }); // "/p/snow%20board"
+  getStandardRoute(routeTemplates, "collection", { collectionHandle: "winter" }); // "/collections/winter"
+  getStandardRoute(routeTemplates, "cart", {}, { pathPrefix: "/fr-ca" }); // "/fr-ca/cart"
+  ```
+  
+  Use it in place of `routeTemplates.product.replace(":productHandle", encodeURIComponent(handle))`. TypeScript requires the handles of the route's placeholders, and the handles of each route when the route is chosen at runtime, such as `isCollection ? "collection" : "product"`. The three types type the parameters of `getStandardRoute`: `StandardRouteName` is a route's name, `StandardRouteHandles` holds the handles that its template needs, and `StandardRouteOptions` holds the locale path prefix. Use them to type your own route helpers.
+- The Storefront API client now streams `@defer`. `graphql()` resolves as soon as the first part of the response arrives, and each deferred field holds a promise that resolves when its part arrives. Return the promise from a loader to stream it to the page:
+  
+  ```ts
+  const result = await storefront.graphql(
+    gql(`mutation Discounts($cartId: ID!, $codes: [String!]!) {
+      cartDiscountCodesUpdate(cartId: $cartId, discountCodes: $codes) {
+        userErrors { message }
+        ... @defer { asyncCart: cart { cost { totalAmount { amount currencyCode } } } }
+      }
+    }`),
+    { variables: { cartId, codes } },
+  );
+  
+  // Promise<StorefrontDeferredResult<{ cost: … } | null>>
+  const asyncCart = result.data?.cartDiscountCodesUpdate?.asyncCart;
+  ```
+  
+  A deferred field resolves to a `StorefrontDeferredResult`, `{ data, errors? }`, like the result of `graphql()`. When the Storefront API fails the deferred fragment, `data` is `null` and `errors` holds the fragment's errors. When the request fails or times out before the part arrives, the promise rejects with the error that `graphql()` throws, such as `StorefrontTimeoutError`. When the Storefront API answers a deferred fragment inline, the promise is already settled. A promise that the app never awaits doesn't report an unhandled rejection.
+  
+  Each deferred fragment selects exactly one field, as in `... @defer { cart { id } }`, which then holds the promise. TypeScript rejects a `@defer` on a fragment spread, with a type condition, with `if`, `@include`, or `@skip`, or with more than one field, and `graphql()` throws for one before it sends the request. A typed fragment that holds a `@defer` at any depth, such as `... on Product { __typename ... @defer { title } }`, must select `__typename` and be on an object type, and only objects of that type get the promise. No selection around a `@defer`, a field, fragment, or spread, can use `@include` or `@skip`. A query with `@defer` can't pass a `cache` strategy. `@defer` streams only through the app's own `graphql()` calls: `createCartServerHandlers` and `createPredictiveSearchServerHandlers` throw for fragments with `@defer`, because their routes answer with JSON. [Discount Functions with network access](https://shopify.dev/docs/apps/build/discounts/network-access-in-cart) need `@defer` on the cart of each mutation that changes prices.
+  
+  Before this change, the client failed to parse the streamed (`multipart/mixed`) response that the Storefront API sends for a query with `@defer`. The client loads its streaming code and GraphQL parser only for documents that contain `@defer`.
+- `initializeShopifyScripts()` now sends a `shopify:page:view` event only when the buyer moves to another page. On a path that `window.Shopify.routes` matches, the path names the page, and on the search route also the `q` term. A query change on that path, such as a selected variant, a collection filter, a sort or a pagination cursor, no longer sends an event, whether the storefront pushes or replaces the history entry. On a path that matches no route, each change of the path or the query still sends one.
+- Search forms and links outside the search page, such as a header search, can now send Shopify's `shopify:search:update` event. Pass `onNavigate` to `formProps()` of `usePredictiveSearchForm()` in React and Vue, such as `formProps({ onNavigate: (url) => navigate(url) })`, and spread the new `getSearchLinkProps(url, { onNavigate })` on "View all results" and query suggestion links. Use `getSearchLinkProps` only for links to the search page. The search page's `CollectionProvider` or `createCollectionController` resolves the event's promise with `{ totalCount }`. Forms without `onNavigate` work as before.
+- `CollectionProvider` for React and Vue, and `createCollectionController`, now support search pages. Pass the new `SearchCollectionData` with no handle, such as `data={{ totalCount, dataSearch }}` (`totalCount: undefined` when the loader ran no search). The store then owns the `q` term: a submitted `formProps()` form with `<input name="q">` changes it, and the new `CollectionState.query` holds it. The provider sends Shopify's `shopify:search:update` event for each customer change of the term, the filters, or the sort, except to an empty term. Its promise resolves with the new `totalCount`.
+  
+  `CollectionState` now has a required `query` field: add it to code that implements the type, such as a test mock. `CollectionProviderProps.data` is now `CollectionData | SearchCollectionData`, and TypeScript rejects `totalCount` next to `handle`. Pages that pass a `search:` handle work as before and send no search events.
+
+### Patch Changes
+
+- Keep rejected cart line removals in sync when responses return canonical line IDs.
+- Fix `createCustomerAccountServerHandlers` rejecting cart handlers from `createCartServerHandlers` during `vite dev`.
+- The `hydrogen-cart-drawer` skill now teaches both ways to open the drawer from add-to-cart: `beforeSubmit` opens it immediately with the optimistic line, and `afterSubmit` with `useProductForm` opens it once the cart store settles and keeps it closed when the request fails.
+- When the Storefront API refuses a first add to cart, for example for a variant that doesn't exist, the user errors now reach the cart store's `errors` and the product form's `errors.userErrors`. The cart endpoint answers with `cart: null` and the user errors, and Hydrogen's Standard Actions handler passed that result on. Standard Actions results need a cart, so `Shopify.actions.updateCart` rejected with `TypeError: Cannot read properties of null (reading 'lines')`, and the product form showed that message. The handler now rejects with the user errors as the error's cause.
+- Clarified how to display a `formatMoney()` price or range in the Shopify.dev Money reference, its TypeScript source comments, and the bundled `hydrogen-money` skill. Documented how to get display text with `.localizedString` or `.toString()` and when to keep the result object for a custom layout. Added a warning to display the cart totals from Shopify instead of calculating them from `numericAmount`. The formatter behavior did not change.
+- When a customer changes filters or submits searches in quick succession, the collection store now retries the latest change if the router stops at an earlier URL the store requested. This keeps the latest `shopify:collection:update` or `shopify:search:update` promise pending until the results arrive. If the customer goes Back to a different page of results with the same filters, the store respects that history entry instead of replacing it.
+- The default Content Security Policy now allows `https://cdn.shopify.com/storefront/standard-events.js` in `default-src`. Hydrogen prefetches Shopify's Standard Events module with `<link rel="prefetch">`, and Firefox checks a prefetch against `default-src`. Scoping the source to that single file stops the Firefox CSP violation on each page without granting the whole Shopify CDN to directives that fall back to `default-src`. `createContentSecurityPolicy()` and `getShopifyCspDirectives()` both include the new source, and a custom `defaultSrc` still adds its sources to it.
+  
+  If you write your own policy without `getShopifyCspDirectives()`, add `https://cdn.shopify.com/storefront/standard-events.js` to `default-src` to stop the same Firefox error.
+- Cart and predictive search responses no longer copy `Set-Cookie` headers from the Storefront API. Those cookies now reach the browser the same way as every other Storefront API cookie: `requestContext.applyResponseHeaders()` adds them only to a response that isn't `GET`, `HEAD`, or a document, and only for a buyer who already has a Shopify session, for the consent request, or for a response marked as starting a session. Before, a cart write from a buyer without a Shopify session, a cart read, or a predictive search could pass a Storefront API cookie to the browser around that check. Cart reads and predictive search responses now never carry Storefront API cookies. The `cart` cookie and the customer session cookies are unchanged.
+  
+  If your code calls a cart or predictive search handler directly instead of through `handleShopifyRoutes`, call `requestContext.applyResponseHeaders()` on the response you build so buyers with a Shopify session still get their Storefront API cookies.
+- Fix `hydrogen gql check` failing on Windows with `[Network] fetch failed`. On Windows, gql.tada read an absolute schema path such as `C:\...` as a URL and tried to fetch it. Hydrogen now passes the schema paths in their namespaced form (`\\?\C:\...`), which gql.tada reads from disk, also when the project and the Hydrogen package are on different drives.
+- Adopt updated cart line data from successful quantity changes when no other cart work is pending.
+- Bump `cross-spawn` to 7.1.2 to pick up the upstream Windows command injection fixes (GHSA-ghv9-86vm-4v8m, GHSA-w3gc-668g-rf8f, GHSA-m6qr-m48x-3xhh).
+- Retry the mkcert download up to three times with a short backoff when GitHub answers with a server error or the network fails. The pinned SHA-256 check still runs on the downloaded file.
+- Update the Hydrogen setup and storefront client skills to find mock.shop catalogs with directory search.
+- Keep attributed cart additions when Standard Actions omits line identity details.
+- On write requests (not `GET` or `HEAD`; a form posted to a page without JavaScript is a write), the request context now owns the buyer's `_shopify_essential` session for every Storefront API client:
+  
+  - A `_shopify_essential` returned by one call is sent on later Storefront API calls in the same request, including for a buyer without a Shopify session.
+  - `_shopify_essential` comes from the call sent last that sets it, and the other Shopify cookies come from that same call, so one call's session is never paired with another call's cookies. Before, the first response's cookies won.
+  - `applyResponseHeaders()` returns that cookie once, and removes an older `_shopify_essential` forwarded from an earlier call's `result.headers`.
+- `createRunWithCache`, and the Storefront client's `cache`, now start one background refresh per cache key at a time in each isolate. Before, every request that hit a stale entry started its own refresh, so origin reads grew with traffic while a refresh was still in flight. The lock is kept in memory at module scope per isolate, so runners created per request share it within the same isolate while refreshes in different isolates are not deduplicated. A lock is released when its refresh finishes, fails, or is skipped, and expires after 30 seconds so a cancelled `waitUntil` cannot hold a key forever.
+- Redirect targets such as `return_to` and the cart form's referrer now fall back to the home page when they are a `blob:` URL, or a same-origin URL with a user name or password. A `blob:` URL reports the origin of the URL it wraps, so it passed the same-origin check and was returned as a full URL instead of a path.
+- The `hydrogen-setup` skill now checks `/graphiql`, the route Hydrogen serves in development, instead of `/api/graphiql`, which doesn't exist. It also explains that development mode comes from the `development` export condition. A Vite app whose SSR leaves Hydrogen external must add `@shopify/hydrogen` to `ssr.noExternal`, and a Node server without a bundler must set the condition with `--conditions=development` in its development scripts only, or with `NODE_OPTIONS` when a script starts the server in a child process. Its framework table lists Remix 3.
+- `window.Shopify.locale` now has the format that Liquid storefronts use for regional language codes: `PT_BR` is `pt-BR`, `PT_PT` is `pt-PT`, `ZH_CN` is `zh-CN` and `ZH_TW` is `zh-TW`. Before, `ShopifyScripts` wrote them in lowercase with an underscore, such as `pt_br`, which is not a valid BCP 47 tag, so `Intl` APIs threw on it. Other codes do not change: `EN` is still `en`. The `locale` type of `ShopifyGlobal` lists the new tags.
+  
+  `window.Shopify.components.config.language` does not change: it keeps the lowercase code with an underscore, such as `pt_br`, which Shopify's storefront web components read.
+- Update the storefront analytics CDN script URL to `shopifycloud/hydrogen/storefront-analytics/shopify.js`.
+- Send the `Hydrogen <version>` `User-Agent` header on `/.well-known/ucp` profile proxy requests, preventing empty `User-Agent` requests on Oxygen/workerd from being rejected with `403` at Shopify's edge.
+
 ## 2026.10.4
 
 ### Minor Changes
