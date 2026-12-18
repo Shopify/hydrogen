@@ -4,6 +4,8 @@ import {
   type StorefrontClient,
 } from "@shopify/hydrogen";
 
+import { createRetryingDiscoveryFetch } from "./discovery-fetch";
+
 export function createStorefrontApiClient(storefrontDomain: string): StorefrontClient {
   const requestContext = createShopifyRequestContext({
     request: new Request(storefrontDomain),
@@ -16,6 +18,7 @@ export function createStorefrontApiClient(storefrontDomain: string): StorefrontC
     config: {
       storeDomain: storefrontDomain,
       publicStorefrontToken: undefined,
+      fetch: createRetryingDiscoveryFetch(),
     },
   });
 }

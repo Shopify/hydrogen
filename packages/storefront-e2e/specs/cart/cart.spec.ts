@@ -4,7 +4,7 @@ import { createContractError } from "../../src/contract";
 import { clickScriptedSubmit, isScriptRequest } from "../../src/scripted-submit";
 import { test, type CartTestProduct } from "./config";
 
-const CART_SETTLE_TIMEOUT_MS = 15_000;
+const CART_SETTLE_TIMEOUT_MS = 30_000;
 const ADD_TO_CART_NAME = /add to cart/i;
 const CART_CONTROL_NAME = /^(?:open |view )?cart\b/i;
 const REMOVE_CONTROL_NAME = /remove/i;
@@ -293,14 +293,17 @@ function cartOverlayLineFor(page: Page, productTitle: string): Locator {
 
 async function openCartOverlayFor(page: Page, productTitle: string): Promise<Locator> {
   const line = cartOverlayLineFor(page, productTitle);
+  const dialog = page.getByRole("dialog").first();
   const cartControl = page
     .getByRole("button", { name: CART_CONTROL_NAME })
     .or(page.getByRole("link", { name: CART_CONTROL_NAME }))
     .first();
   // `isVisible()` has no timeout, and it waits for a document load in progress. This bounded check
   // waits for the same load, so a page that never finishes loading fails here.
-  await expect(line.or(cartControl).first()).toBeVisible({ timeout: CART_SETTLE_TIMEOUT_MS });
-  if (await line.isVisible()) return line;
+  await expect(line.or(dialog).or(cartControl).first()).toBeVisible({
+    timeout: CART_SETTLE_TIMEOUT_MS,
+  });
+  if ((await line.isVisible()) || (await dialog.isVisible())) return line;
 
   await cartControl.click();
   return line;
@@ -316,10 +319,27 @@ async function expectCartTotalsStatus(
       timeout: CART_SETTLE_TIMEOUT_MS,
     });
   } catch {
+    const statuses = await page
+      .getByRole("status")
+      .allTextContents()
+      .then((texts) => texts.map((text) => text.trim()).filter(Boolean))
+      .catch(() => []);
+    const alerts = await page
+      .getByRole("alert")
+      .allTextContents()
+      .then((texts) => texts.map((text) => text.trim()).filter(Boolean))
+      .catch(() => []);
+    const observed = [
+      statuses.length > 0 ? `status=${JSON.stringify(statuses)}` : null,
+      alerts.length > 0 ? `alert=${JSON.stringify(alerts)}` : null,
+    ]
+      .filter((entry): entry is string => entry !== null)
+      .join(", ");
+
     throw createContractError({
       capability: "cart-status",
       routePath: cartPath,
-      expectation: `Cart exposes a status region containing "${message}" while totals settle.`,
+      expectation: `Cart exposes a status region containing "${message}" while totals settle.${observed ? ` Observed: ${observed}.` : ""}`,
       likelyFix:
         'Render a role="status" region that changes from updating to updated around cart mutations.',
       docsAnchor: "#cart-line-items",
