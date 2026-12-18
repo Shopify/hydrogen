@@ -307,69 +307,6 @@ describe('type tests', () => {
     });
   });
 
-  describe('automatic rollouts opt-in', () => {
-    const config = {
-      storeDomain: 'test.myshopify.com',
-      privateStorefrontToken: 'priv-token',
-    };
-
-    it('accepts a boolean opt-in without an assignment method', () => {
-      const client = createStorefrontClient({
-        type: 'private',
-        requestContext: createShopifyRequestContext({request: {method: 'POST', headers: new Headers()}, i18n: DEFAULT_I18N, buyerIp: '127.0.0.1'}),
-        config: {...config, rollouts: true},
-      });
-      // @ts-expect-error assignment is automatic, not a public method
-      client.prepareRollouts;
-    });
-
-    it('is absent on public and private_no_buyer_context clients', () => {
-      const publicRolloutsClient = createStorefrontClient({
-        type: 'public',
-        requestContext: createTestRequestContext(),
-        config: {storeDomain: 'test.myshopify.com'},
-      });
-      const noBuyerClient = createStorefrontClient({
-        type: 'private_no_buyer_context',
-        requestContext: createTestRequestContext(),
-        config,
-      });
-      // @ts-expect-error assignment is automatic, not a public method
-      publicRolloutsClient.prepareRollouts;
-      // @ts-expect-error assignment is automatic, not a public method
-      noBuyerClient.prepareRollouts;
-    });
-  });
-
-  it('keeps the boolean rollout opt-in private-client-only', () => {
-    createStorefrontClient({
-      type: 'private',
-      requestContext: createShopifyRequestContext({request: {method: 'POST', headers: new Headers()}, i18n: DEFAULT_I18N, buyerIp: '127.0.0.1'}),
-      config: {storeDomain: 'test.myshopify.com', privateStorefrontToken: 'token', rollouts: false},
-    });
-    createStorefrontClient({
-      type: 'private',
-      requestContext: createShopifyRequestContext({request: {method: 'POST', headers: new Headers()}, i18n: DEFAULT_I18N, buyerIp: '127.0.0.1'}),
-      config: {storeDomain: 'test.myshopify.com', privateStorefrontToken: 'token',
-        // @ts-expect-error the opt-in is a boolean, not a scope object
-        rollouts: {scope: 'checkout'}},
-    });
-    createStorefrontClient({
-      type: 'public',
-      requestContext: createTestRequestContext(),
-      config: {storeDomain: 'test.myshopify.com',
-        // @ts-expect-error public clients cannot opt into checkout assignment
-        rollouts: true},
-    });
-    createStorefrontClient({
-      type: 'private_no_buyer_context',
-      requestContext: createTestRequestContext(),
-      config: {storeDomain: 'test.myshopify.com', privateStorefrontToken: 'token',
-        // @ts-expect-error assignment requires buyer context
-        rollouts: true},
-    });
-  });
-
   describe('discriminated union enforcement', () => {
     it('rejects private clients without buyerIp on requestContext', () => {
       () =>

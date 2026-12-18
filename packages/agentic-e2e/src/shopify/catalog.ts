@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { MAX_STRING } from "./standard-events.ts";
 import { publicStorefrontClient, readData, type StorefrontLocale } from "./storefront.ts";
 
 export const PRODUCTS_PER_PAGE = 50;
@@ -25,7 +26,8 @@ export type PinnedVariant = {
 export type Pin<P> = { status: "pinned"; pinned: P } | { status: "skipped"; reason: string };
 
 // Not `$country` or `$language`: the client would fill those from its locale. The pin functions
-// pass the discovered context explicitly. The same applies to `VARIANT_CHOICE_QUERY`.
+// pass the discovered context explicitly, with `inContext`. The same applies to
+// `VARIANT_CHOICE_QUERY`.
 const CATALOG_QUERY = `query AgenticE2ECatalog($first: Int!, $after: String, $storefrontCountry: CountryCode!, $storefrontLanguage: LanguageCode!) @inContext(country: $storefrontCountry, language: $storefrontLanguage) {
   products(first: $first, after: $after, sortKey: ID, query: "available_for_sale:true") {
     pageInfo { hasNextPage endCursor }
@@ -185,6 +187,11 @@ export async function pinVariantWithTwoUnits(
 
 type StorefrontClient = ReturnType<typeof publicStorefrontClient>;
 
+/** The `@inContext` variables of every catalog query and mutation: the discovered context. */
+function inContext(context: StorefrontLocale) {
+  return { storefrontCountry: context.country, storefrontLanguage: context.language };
+}
+
 async function readDefaultVariantPage(
   client: StorefrontClient,
   after: string | null,
@@ -194,8 +201,7 @@ async function readDefaultVariantPage(
   const variables = {
     first: PRODUCTS_PER_PAGE,
     after,
-    storefrontCountry: context.country,
-    storefrontLanguage: context.language,
+    ...inContext(context),
   };
   const result = await client.graphql(CATALOG_QUERY, { variables, signal });
   return readData(result, defaultVariantPageSchema).products;
@@ -210,8 +216,7 @@ async function acceptsStockCheck(
 ): Promise<boolean> {
   const variables = {
     lines: [{ merchandiseId: variantId, quantity: STOCK_CHECK_QUANTITY }],
-    storefrontCountry: context.country,
-    storefrontLanguage: context.language,
+    ...inContext(context),
   };
   const result = await client.graphql(STOCK_CHECK_MUTATION, { variables, signal });
   const { cart, userErrors } = readData(result, stockCheckSchema).cartCreate;
@@ -241,8 +246,7 @@ export async function pinNonDefaultVariant(
         first: PRODUCTS_PER_PAGE,
         after,
         variants: VARIANTS_PER_PRODUCT,
-        storefrontCountry: context.country,
-        storefrontLanguage: context.language,
+        ...inContext(context),
       };
       const result = await client.graphql(VARIANT_CHOICE_QUERY, { variables, signal });
       const { products } = readData(result, variantChoicePageSchema);
@@ -321,9 +325,12 @@ function pinnedVariant(
   };
 }
 
-/** `pinCollectionProduct` reads at most this many collections. */
+/** `pinCollectionProduct` and `pinCollectionFilter` read at most this many collections. */
 export const COLLECTIONS_SEARCHED = 20;
-/** `pinCollectionProduct` reads at most this many products of each collection. */
+/**
+ * `pinCollectionProduct` and `pinCollectionFilter` read at most this many products of each
+ * collection.
+ */
 export const PRODUCTS_PER_COLLECTION = 50;
 
 /** The pin of `browse-from-collection`: one collection and one product in it. */
@@ -375,8 +382,7 @@ export async function pinCollectionProduct(
   const variables = {
     collections: COLLECTIONS_SEARCHED,
     products: PRODUCTS_PER_COLLECTION,
-    storefrontCountry: context.country,
-    storefrontLanguage: context.language,
+    ...inContext(context),
   };
   const result = await client.graphql(COLLECTION_PRODUCT_QUERY, { variables, signal });
   const collections = readData(result, collectionProductSchema).collections.nodes;
@@ -403,6 +409,220 @@ export async function pinCollectionProduct(
     status: "skipped",
     reason: `No collection has a product that is available for sale and has a unique title among its first ${PRODUCTS_PER_COLLECTION} products (${searched}).`,
   };
+}
+
+/** The filter kinds that `pinCollectionFilter` can pin: the key of the filter's `input`. */
+const FILTER_KINDS = new Set([
+  "productType",
+  "productVendor",
+  "tag",
+  "category",
+  "variantOption",
+  "productMetafield",
+  "variantMetafield",
+]);
+/**
+ * `pinCollectionFilter` checks at most this many candidate values with a filtered product query.
+ */
+export const FILTER_CHECK_LIMIT = 5;
+
+/** A Storefront API `ProductFilter`: the parsed `input` of a filter value. */
+export type ProductFilter = Record<string, unknown>;
+
+/** The pin of `filter-collection`: one filter value of one collection. */
+export type PinnedCollectionFilter = {
+  collectionHandle: string;
+  filterLabel: string;
+  valueLabel: string;
+  /** The parsed `input` of the value. */
+  productFilter: ProductFilter;
+  /** The value's `count`: the number of the collection's products that match it. */
+  count: number;
+};
+
+// `filters` describe every product of the collection, not only the products that are read.
+const COLLECTION_FILTERS_QUERY = `query AgenticE2ECollectionFilters($collections: Int!, $products: Int!, $storefrontCountry: CountryCode!, $storefrontLanguage: LanguageCode!) @inContext(country: $storefrontCountry, language: $storefrontLanguage) {
+  collections(first: $collections) {
+    nodes {
+      handle
+      products(first: $products) {
+        nodes { id }
+        filters { label type values { label count input } }
+      }
+    }
+  }
+}`;
+
+const COLLECTION_FILTER_CHECK_QUERY = `query AgenticE2ECollectionFilterCheck($handle: String!, $first: Int!, $filters: [ProductFilter!], $storefrontCountry: CountryCode!, $storefrontLanguage: LanguageCode!) @inContext(country: $storefrontCountry, language: $storefrontLanguage) {
+  collection(handle: $handle) {
+    products(first: $first, filters: $filters) { pageInfo { hasNextPage } nodes { id } }
+  }
+}`;
+
+const collectionFiltersSchema = z.object({
+  collections: z.object({
+    nodes: z.array(
+      z.object({
+        handle: z.string(),
+        products: z.object({
+          nodes: z.array(z.object({ id: z.string() })),
+          filters: z.array(
+            z.object({
+              label: z.string(),
+              type: z.string(),
+              values: z.array(z.object({ label: z.string(), count: z.int(), input: z.string() })),
+            }),
+          ),
+        }),
+      }),
+    ),
+  }),
+});
+type CollectionFilter = z.infer<
+  typeof collectionFiltersSchema
+>["collections"]["nodes"][number]["products"]["filters"][number];
+
+const collectionFilterCheckSchema = z.object({
+  collection: z
+    .object({
+      products: z.object({
+        pageInfo: z.object({ hasNextPage: z.boolean() }),
+        nodes: z.array(z.object({ id: z.string() })),
+      }),
+    })
+    .nullable(),
+});
+
+/**
+ * Pins one filter value of one of the first {@link COLLECTIONS_SEARCHED} collections. One request
+ * reads, for each collection, its filters and its first {@link PRODUCTS_PER_COLLECTION} product
+ * IDs. An eligible value:
+ *
+ * - is in a filter of type `LIST` whose `input` kind is in {@link FILTER_KINDS}. This leaves out
+ *   availability, price, `BOOLEAN` filters, and `taxonomyMetafield` (Hydrogen sends another shape
+ *   for it, Shopify/hydrogen#4242);
+ * - has a `count` of at least 1 that is lower than the number of products read, so the filter
+ *   removes products from the collection page;
+ * - has a non-empty label that no other value of its filter has, in a filter with a non-empty
+ *   label that no other filter of the collection has (the agent finds them by their labels);
+ * - has no string longer than {@link MAX_STRING} in its `input` (the event recorder records a
+ *   longer string as `null`).
+ *
+ * The candidates are tried by `count`, smallest first, then in API order. For each, one more
+ * request reads `products(first: count + 1, filters: [input])` of the collection: the value is
+ * pinned when it returns exactly `count` products and no next page. At most
+ * {@link FILTER_CHECK_LIMIT} candidates are checked. API and response-shape errors throw.
+ */
+export async function pinCollectionFilter(
+  storefrontUrl: URL,
+  context: StorefrontLocale,
+  signal: AbortSignal,
+): Promise<Pin<PinnedCollectionFilter>> {
+  const client = publicStorefrontClient(storefrontUrl);
+  const variables = {
+    collections: COLLECTIONS_SEARCHED,
+    products: PRODUCTS_PER_COLLECTION,
+    ...inContext(context),
+  };
+  const result = await client.graphql(COLLECTION_FILTERS_QUERY, { variables, signal });
+  const collections = readData(result, collectionFiltersSchema).collections.nodes;
+  const candidates = collections
+    .flatMap((collection) =>
+      eligibleValues(collection.products.filters, collection.products.nodes.length).map(
+        (value) => ({ collectionHandle: collection.handle, ...value }),
+      ),
+    )
+    // A stable sort: API order for the same count.
+    .toSorted((first, second) => first.count - second.count);
+  if (candidates.length === 0) {
+    const searched = `${collections.length} ${collections.length === 1 ? "collection" : "collections"} searched`;
+    return {
+      status: "skipped",
+      reason: `No collection has a LIST filter value that removes some of its first ${PRODUCTS_PER_COLLECTION} products and has unique labels (${searched}).`,
+    };
+  }
+  const checked = candidates.slice(0, FILTER_CHECK_LIMIT);
+  for (const candidate of checked) {
+    const checkVariables = {
+      handle: candidate.collectionHandle,
+      first: candidate.count + 1,
+      filters: [candidate.productFilter],
+      ...inContext(context),
+    };
+    const check = await client.graphql(COLLECTION_FILTER_CHECK_QUERY, {
+      variables: checkVariables,
+      signal,
+    });
+    const products = readData(check, collectionFilterCheckSchema).collection?.products;
+    if (products?.nodes.length === candidate.count && !products.pageInfo.hasNextPage) {
+      return { status: "pinned", pinned: candidate };
+    }
+  }
+  const limit =
+    checked.length < candidates.length
+      ? `: the ${FILTER_CHECK_LIMIT}-value check limit was reached`
+      : "";
+  return {
+    status: "skipped",
+    reason: `No filter value returned exactly its count of products in a filtered product query (${checked.length} ${checked.length === 1 ? "value" : "values"} checked)${limit}.`,
+  };
+}
+
+/** The eligible values of one collection's filters, in API order. See `pinCollectionFilter`. */
+function eligibleValues(
+  filters: CollectionFilter[],
+  productsRead: number,
+): Array<Omit<PinnedCollectionFilter, "collectionHandle">> {
+  const filterLabels = filters.map((filter) => filter.label);
+  return filters.flatMap((filter) => {
+    if (filter.type !== "LIST" || !isUniqueLabel(filter.label, filterLabels)) return [];
+    const valueLabels = filter.values.map((value) => value.label);
+    return filter.values.flatMap((value) => {
+      const productFilter = parseFilterInput(value.input);
+      if (
+        productFilter === undefined ||
+        value.count < 1 ||
+        value.count >= productsRead ||
+        !isUniqueLabel(value.label, valueLabels)
+      ) {
+        return [];
+      }
+      return [
+        { filterLabel: filter.label, valueLabel: value.label, productFilter, count: value.count },
+      ];
+    });
+  });
+}
+
+function isUniqueLabel(label: string, labels: string[]): boolean {
+  return label.trim() !== "" && labels.filter((other) => other === label).length === 1;
+}
+
+/**
+ * The parsed `input`, when it is an object with one key in {@link FILTER_KINDS} and no string
+ * longer than {@link MAX_STRING}. Else `undefined`.
+ */
+function parseFilterInput(input: string): ProductFilter | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(input);
+  } catch {
+    return undefined;
+  }
+  const filter = productFilterSchema.safeParse(parsed);
+  if (!filter.success || Array.isArray(parsed)) return undefined;
+  const keys = Object.keys(filter.data);
+  const [kind] = keys;
+  if (keys.length !== 1 || kind === undefined || !FILTER_KINDS.has(kind)) return undefined;
+  return hasLongString(filter.data) ? undefined : filter.data;
+}
+
+const productFilterSchema = z.record(z.string(), z.unknown());
+
+function hasLongString(value: unknown): boolean {
+  if (typeof value === "string") return value.length > MAX_STRING;
+  if (typeof value !== "object" || value === null) return false;
+  return Object.values(value).some(hasLongString);
 }
 
 /** `/collections/<handle>` on the URL's origin. */

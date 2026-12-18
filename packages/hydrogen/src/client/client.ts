@@ -28,12 +28,6 @@ import {
 import type { ShopifyLocale } from "../core/i18n/types";
 import type { ShopifyRequestContext } from "../core/request-context";
 import { RATE_LIMITED_STATUS } from "../core/request-routing/rate-limit";
-import {
-  assignRollouts,
-  isCartAddMutation,
-  ROLLOUTS_ASSIGN_API_VERSION,
-  type RolloutsAssignSend,
-} from "../core/rollouts/assign";
 import { normalizeStoreDomain } from "../core/url";
 import type { AnyStorefrontQueryString } from "../graphql";
 import { StorefrontApiError, StorefrontTimeoutError } from "./errors";
@@ -233,25 +227,19 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
       throw new TypeError("requestContext.buyerIp is required for private Storefront API clients");
     }
     staticHeaders[STOREFRONT_BUYER_IP_HEADER] = buyerIp;
-    if (config.rollouts && requestContext.rolloutsRequest === "unknown") {
-      throw new TypeError(
-        "requestContext must come from a request with a method when the client sets rollouts",
-      );
-    }
   }
 
   async function graphql(
     doc: DocLike | string,
     ...rest: [options?: Record<string, unknown>]
   ): Promise<StorefrontGraphqlResult<DocLike>> {
-    const [result] = await execute(doc, rest[0] ?? {}, false);
+    const [result] = await execute(doc, rest[0] ?? {});
     return result;
   }
 
   async function execute(
     doc: DocLike | string,
     options: Record<string, unknown>,
-    isRolloutsAssignment: boolean,
   ): Promise<[result: StorefrontGraphqlResult<DocLike>, sent: number]> {
     const opts = options as {
       variables?: Record<string, unknown>;
@@ -301,11 +289,7 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
     // Checked before an assignment starts, so a call cancelled before it begins sends nothing.
     throwIfAborted(externalSignals);
 
-    const rolloutsAssignment = isRolloutsAssignment
-      ? undefined
-      : rollouts && requestContext.rolloutsRequest === "write" && isCartAddMutation(queryText)
-        ? requestContext.prepareRollouts(() => assignRollouts(sendRolloutsAssign))
-        : requestContext.rolloutsAssignmentInFlight();
+    const rolloutsAssignment = requestContext.rolloutsAssignmentInFlight();
 
     let requestId: string | undefined;
     let responseHeaders: Headers;
@@ -339,7 +323,7 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
     };
 
     const requestHeaders = new Headers(staticHeaders);
-    const sent = requestContext.applyStorefrontRequestHeaders(requestHeaders, isRolloutsAssignment);
+    const sent = requestContext.applyStorefrontRequestHeaders(requestHeaders);
     if (deferredQuery) requestHeaders.set("accept", deferredQuery.accept);
 
     try {
@@ -389,7 +373,7 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
       }
 
       const hydrogenCacheStatus = getHydrogenCacheStatus(responseHeaders);
-      if (hydrogenCacheStatus !== "hit" && !isRolloutsAssignment) {
+      if (hydrogenCacheStatus !== "hit") {
         requestContext.captureSubrequestHeaders(responseHeaders, sent);
       }
       if (isPrivateResponse(responseHeaders)) {
@@ -401,9 +385,7 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
       if (!response.ok) {
         const retryAfter = responseHeaders.get("retry-after") ?? undefined;
         // `applyResponseHeaders()` adds the value when the app answers this error with a `429`.
-        if (status === RATE_LIMITED_STATUS && !isRolloutsAssignment) {
-          requestContext.captureStorefrontRateLimit?.(retryAfter);
-        }
+        if (status === RATE_LIMITED_STATUS) requestContext.captureStorefrontRateLimit?.(retryAfter);
         const bodyHint = await response.text().catch(() => "");
         throw new StorefrontApiError(
           `SFAPI responded with ${status}${bodyHint ? `: ${bodyHint.slice(0, 200)}` : ""}`,
@@ -458,10 +440,6 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
     }
     return [{ data: body.data, headers: responseHeaders }, sent];
   }
-
-  const rollouts = clientType === "private" ? config.rollouts : undefined;
-  const sendRolloutsAssign: RolloutsAssignSend = (mutation, signal) =>
-    execute(mutation, { signal, [API_VERSION]: ROLLOUTS_ASSIGN_API_VERSION }, true);
 
   const client: StorefrontClient = {
     type: clientType,
