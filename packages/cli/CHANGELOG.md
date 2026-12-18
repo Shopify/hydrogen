@@ -1,5 +1,15 @@
 # @shopify/cli-hydrogen
 
+## 13.2.2
+
+### Patch Changes
+
+- Update `@shopify/oxygen-cli` to `6.0.2` to remove unused deployment telemetry requests. ([#4565](https://github.com/Shopify/hydrogen/pull/4565)) by [@jgodson](https://github.com/jgodson)
+
+- - Forward `SIGINT`, `SIGTERM`, and `SIGQUIT` to the respawned `--experimental-vm-modules` child process in `hydrogen debug cpu` and wait for it to stop cleanly before exiting the parent CLI process. ([#4551](https://github.com/Shopify/hydrogen/pull/4551)) by [@jgodson](https://github.com/jgodson)
+
+  - Pass watch cancellation through to `react-router typegen` in `hydrogen codegen --json --watch` and skip starting GraphQL generation once the watcher has been stopped.
+
 ## 13.2.1
 
 ### Patch Changes
