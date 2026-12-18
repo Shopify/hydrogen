@@ -222,7 +222,7 @@ function createStandardActionsMock({ dispatchEvents = true } = {}) {
         {
           action,
           context: "standard-action" as const,
-          lines: payload.lines,
+          lines: (options as any)?.event?.lines ?? payload.lines,
           promise: eventDeferred.promise,
           detail: (options as any)?.event?.detail,
         },
@@ -4328,6 +4328,3132 @@ describe("add-to-cart optimistic updates", () => {
       "line-existing",
     ]);
   });
+
+  it("keeps attributed additions when the standard action event omits their identity details", async () => {
+    const attributes = [{ key: "Notice", value: "Non-refundable" }];
+    const line123 = {
+      ...lineWithMerchandise("line-123?cart=123", 1, VARIANT_123),
+      attributes,
+      sellingPlanAllocation: null,
+    };
+    const line456 = {
+      ...lineWithMerchandise("line-456?cart=123", 2, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    store.hydrate(
+      makeCartState({
+        lines: [makeLine({ id: "line-existing", quantity: 1 })],
+        totalQuantity: 1,
+      }),
+    );
+
+    const externalPromise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes },
+          { merchandiseId: VARIANT_456, quantity: 2 },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_456, quantity: 2 },
+          ],
+        },
+      },
+    );
+
+    resolveUpdate(
+      0,
+      serverResult({
+        totalQuantity: 4,
+        lines: [line123, line456, makeLine({ id: "line-existing", quantity: 1 })],
+      }),
+    );
+    await externalPromise;
+
+    const lines = getCartLines(store.getState().data);
+    expect(lines.map((line) => line.id).toSorted()).toEqual(
+      ["line-123?cart=123", "line-456?cart=123", "line-existing"].toSorted(),
+    );
+    expect(lines.find((line) => line.id === "line-123?cart=123")?.attributes).toEqual(attributes);
+    expect(mockGetCart).not.toHaveBeenCalled();
+  });
+
+  it("revalidates when omitted identity details leave same-merchandise additions ambiguous", async () => {
+    const firstAttributes = [{ key: "Notice", value: "Non-refundable" }];
+    const secondAttributes = [{ key: "Gift wrap", value: "Yes" }];
+    const line123 = {
+      ...lineWithMerchandise("line-123?cart=123", 1, VARIANT_123),
+      attributes: firstAttributes,
+      sellingPlanAllocation: null,
+    };
+    const line123Again = {
+      ...lineWithMerchandise("line-123-gift?cart=123", 1, VARIANT_123),
+      attributes: secondAttributes,
+      sellingPlanAllocation: null,
+    };
+    const authoritativeCart = makeCartState({
+      totalQuantity: 2,
+      lines: [line123, line123Again],
+    });
+    mockGetCart.mockResolvedValue({ cart: authoritativeCart });
+    store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+
+    const externalPromise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: firstAttributes },
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: secondAttributes },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_123, quantity: 1 },
+          ],
+        },
+      },
+    );
+    resolveUpdate(0, serverResult({ totalQuantity: 2, lines: [line123, line123Again] }));
+    await externalPromise;
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(
+        getCartLines(store.getState().data)
+          .map((line) => line.id)
+          .toSorted(),
+      ).toEqual(["line-123?cart=123", "line-123-gift?cart=123"].toSorted()),
+    );
+    expect(getCartLines(store.getState().data).map((line) => line.attributes)).toEqual([
+      firstAttributes,
+      secondAttributes,
+    ]);
+  });
+
+  it("matches two attributed additions with distinct merchandise and omitted event identities", async () => {
+    const attributes = [{ key: "Gift", value: "Yes" }];
+    const first = {
+      ...lineWithMerchandise("first", 1, VARIANT_123),
+      attributes,
+      sellingPlanAllocation: null,
+    };
+    const second = {
+      ...lineWithMerchandise("second", 2, VARIANT_456),
+      attributes,
+      sellingPlanAllocation: null,
+    };
+    const existing = makeLine({ id: "existing", quantity: 1 });
+    store.hydrate(makeCartState({ lines: [existing], totalQuantity: 1 }));
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes },
+          { merchandiseId: VARIANT_456, quantity: 2, attributes },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_456, quantity: 2 },
+          ],
+        },
+      },
+    );
+    resolveUpdate(0, serverResult({ lines: [first, second, existing], totalQuantity: 4 }));
+    await promise;
+    expect(getCartLines(store.getState().data)).toEqual([second, first, existing]);
+    expect(mockGetCart).not.toHaveBeenCalled();
+  });
+
+  it("projects indexed errors onto attributed lines recovered by unique merchandise", async () => {
+    const attributes = [{ key: "Gift", value: "Yes" }];
+    const firstId = "gid://shopify/CartLine/first";
+    const secondId = "gid://shopify/CartLine/second";
+    const first = {
+      ...lineWithMerchandise(firstId, 1, VARIANT_123),
+      attributes,
+      sellingPlanAllocation: null,
+    };
+    const second = {
+      ...lineWithMerchandise(secondId, 2, VARIANT_456),
+      attributes,
+      sellingPlanAllocation: null,
+    };
+    store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes },
+          { merchandiseId: VARIANT_456, quantity: 2, attributes },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_456, quantity: 2 },
+          ],
+        },
+      },
+    );
+    resolveUpdate(0, {
+      ...serverResult({ lines: [first, second], totalQuantity: 3 }),
+      userErrors: [{ code: "INVALID", message: "Limited quantity", field: ["lines", "0"] }],
+    });
+    await promise;
+
+    expect(getCartLines(store.getState().data)).toEqual([second, first]);
+    expect(store.getState().errors.lines.get(firstId)?.userErrors).toEqual([
+      { code: "INVALID", message: "Limited quantity", field: ["lines", "0"] },
+    ]);
+    expect(store.getState().errors.cart.userErrors).toEqual([]);
+    expect(mockGetCart).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 2])(
+    "does not infer attributed identities from %i explicitly plain additions",
+    async (count) => {
+      const attributes = [{ key: "Gift", value: "Yes" }];
+      const first = {
+        ...lineWithMerchandise("first", 1, VARIANT_123),
+        attributes,
+        sellingPlanAllocation: null,
+      };
+      const second = {
+        ...lineWithMerchandise("second", 2, VARIANT_456),
+        attributes,
+        sellingPlanAllocation: null,
+      };
+      const lines = [first, second].slice(0, count);
+      const authoritativeCart = makeCartState({ lines, totalQuantity: count === 1 ? 1 : 3 });
+      mockGetCart.mockResolvedValue({ cart: authoritativeCart });
+      store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+      const promise = mockUpdateCart({
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: [] },
+          { merchandiseId: VARIANT_456, quantity: 2, attributes: [] },
+        ].slice(0, count),
+      });
+      resolveUpdate(0, { cart: authoritativeCart });
+      await promise;
+      await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(getCartLines(store.getState().data)).toEqual(lines));
+    },
+  );
+
+  it.each(["success", "partial rejection", "warning"])(
+    "revalidates an unclaimed attributed line beside an existing plain line after %s",
+    async (outcome) => {
+      const attributes = [{ key: "Gift", value: "Yes" }];
+      const existing = {
+        ...lineWithMerchandise("existing", 3, VARIANT_123),
+        attributes: [],
+        sellingPlanAllocation: null,
+      };
+      const attributed = {
+        ...lineWithMerchandise("attributed", 1, VARIANT_123),
+        attributes,
+        sellingPlanAllocation: null,
+      };
+      const second = {
+        ...lineWithMerchandise("second", 1, VARIANT_456),
+        attributes: [],
+        sellingPlanAllocation: null,
+      };
+      const responseLines =
+        outcome === "partial rejection" ? [existing, attributed] : [existing, attributed, second];
+      const authoritativeCart = makeCartState({
+        lines: responseLines,
+        totalQuantity: outcome === "partial rejection" ? 4 : 5,
+      });
+      mockGetCart.mockResolvedValue({ cart: authoritativeCart });
+      store.hydrate(makeCartState({ lines: [existing], totalQuantity: 3 }));
+      const promise = mockUpdateCart(
+        {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1, attributes },
+            { merchandiseId: VARIANT_456, quantity: 1 },
+          ],
+        },
+        {
+          event: {
+            lines: [
+              { merchandiseId: VARIANT_123, quantity: 1 },
+              { merchandiseId: VARIANT_456, quantity: 1 },
+            ],
+          },
+        },
+      );
+      resolveUpdate(0, {
+        cart: authoritativeCart,
+        ...(outcome === "partial rejection"
+          ? { userErrors: [{ code: "INVALID", message: "Unavailable", field: ["lines", "1"] }] }
+          : {}),
+        ...(outcome === "warning"
+          ? {
+              warnings: [
+                {
+                  code: "MERCHANDISE_NOT_ENOUGH_STOCK",
+                  message: "Limited stock",
+                  target: "attributed",
+                },
+              ],
+            }
+          : {}),
+      });
+      await promise;
+      await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(getCartLines(store.getState().data)).toEqual(responseLines));
+      if (outcome === "partial rejection") {
+        expect(store.getState().errors.cart.userErrors).toEqual([
+          { code: "INVALID", message: "Unavailable", field: ["lines", "1"] },
+        ]);
+        expect(store.getState().errors.lines.has("attributed")).toBe(false);
+      }
+      if (outcome === "warning") {
+        expect(store.getState().errors.cart.warnings).toEqual([
+          { code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Limited stock" },
+        ]);
+      }
+      expect(
+        getCartLines(store.getState().data).find((line) => line.id === "existing")?.quantity,
+      ).toBe(3);
+    },
+  );
+
+  it("keeps both an existing plain line and a new attributed line when only one omits identity", async () => {
+    const attributes = [{ key: "Gift", value: "Yes" }];
+    const existing = {
+      ...lineWithMerchandise("existing", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const updatedExisting = { ...existing, quantity: 2 };
+    const attributed = {
+      ...lineWithMerchandise("attributed", 1, VARIANT_123),
+      attributes,
+      sellingPlanAllocation: null,
+    };
+    store.hydrate(makeCartState({ lines: [existing], totalQuantity: 1 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: [] },
+          { merchandiseId: VARIANT_123, quantity: 1, attributes },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1, attributes: [] },
+            { merchandiseId: VARIANT_123, quantity: 1 },
+          ],
+        },
+      },
+    );
+    resolveUpdate(0, serverResult({ lines: [updatedExisting, attributed], totalQuantity: 3 }));
+    await promise;
+
+    expect(getCartLines(store.getState().data)).toEqual([attributed, updatedExisting]);
+    expect(mockGetCart).not.toHaveBeenCalled();
+  });
+
+  it("keeps indexed errors cart-wide when omitted identities make same-variant additions ambiguous", async () => {
+    const attributes = [{ key: "Gift", value: "Yes" }];
+    const plainId = "gid://shopify/CartLine/plain";
+    const attributedId = "gid://shopify/CartLine/attributed";
+    const secondId = "gid://shopify/CartLine/second";
+    const plain = {
+      ...lineWithMerchandise(plainId, 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const attributed = {
+      ...lineWithMerchandise(attributedId, 1, VARIANT_123),
+      attributes,
+      sellingPlanAllocation: null,
+    };
+    const second = {
+      ...lineWithMerchandise(secondId, 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const authoritativeCart = makeCartState({
+      lines: [plain, attributed, second],
+      totalQuantity: 3,
+    });
+    mockGetCart.mockResolvedValue({ cart: authoritativeCart });
+    store.hydrate(makeCartState({ lines: [plain], totalQuantity: 1 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes },
+          { merchandiseId: VARIANT_123, quantity: 1 },
+          { merchandiseId: VARIANT_456, quantity: 1 },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_456, quantity: 1 },
+          ],
+        },
+      },
+    );
+    resolveUpdate(0, {
+      cart: authoritativeCart,
+      userErrors: [{ code: "INVALID", message: "Unavailable", field: ["lines", "1"] }],
+    });
+    await promise;
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(getCartLines(store.getState().data)).toEqual([plain, attributed, second]),
+    );
+    expect(store.getState().errors.lines.has(attributedId)).toBe(false);
+    expect(store.getState().errors.lines.has(plainId)).toBe(false);
+    expect(store.getState().errors.cart.userErrors).toEqual([
+      { code: "INVALID", message: "Unavailable", field: ["lines", "1"] },
+    ]);
+  });
+
+  it("keeps an indexed error cart-wide when an omitted-identity add leaves an unclaimed new line for the same variant", async () => {
+    const attributes = [{ key: "Gift", value: "Yes" }];
+    const plainId = "gid://shopify/CartLine/plain";
+    const attributedId = "gid://shopify/CartLine/attributed";
+    const secondId = "gid://shopify/CartLine/second";
+    const plain = {
+      ...lineWithMerchandise(plainId, 3, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const attributed = {
+      ...lineWithMerchandise(attributedId, 1, VARIANT_123),
+      attributes,
+      sellingPlanAllocation: null,
+    };
+    const second = {
+      ...lineWithMerchandise(secondId, 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const authoritativeCart = makeCartState({
+      lines: [plain, attributed, second],
+      totalQuantity: 5,
+    });
+    mockGetCart.mockResolvedValue({ cart: authoritativeCart });
+    store.hydrate(makeCartState({ lines: [plain], totalQuantity: 3 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes },
+          { merchandiseId: VARIANT_456, quantity: 1 },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_456, quantity: 1 },
+          ],
+        },
+      },
+    );
+    resolveUpdate(0, {
+      cart: authoritativeCart,
+      userErrors: [{ code: "INVALID", message: "Limited stock", field: ["lines", "0"] }],
+    });
+    await promise;
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(getCartLines(store.getState().data)).toEqual([plain, attributed, second]),
+    );
+    expect(store.getState().errors.lines.has(plainId)).toBe(false);
+    expect(store.getState().errors.lines.has(attributedId)).toBe(false);
+    expect(store.getState().errors.cart.userErrors).toEqual([
+      { code: "INVALID", message: "Limited stock", field: ["lines", "0"] },
+    ]);
+  });
+
+  it("revalidates when an omitted-identity add increments an existing attributed line in a multi-line cart", async () => {
+    const attributes = [{ key: "Gift", value: "Yes" }];
+    const attributed = {
+      ...lineWithMerchandise("attributed", 1, VARIANT_123),
+      attributes,
+      sellingPlanAllocation: null,
+    };
+    const updatedAttributed = { ...attributed, quantity: 2 };
+    const other = {
+      ...lineWithMerchandise("other", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const authoritativeCart = makeCartState({
+      lines: [updatedAttributed, other],
+      totalQuantity: 3,
+    });
+    mockGetCart.mockResolvedValue({ cart: authoritativeCart });
+    store.hydrate(makeCartState({ lines: [attributed, other], totalQuantity: 2 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes }],
+      },
+      {
+        event: {
+          lines: [{ merchandiseId: VARIANT_123, quantity: 1 }],
+        },
+      },
+    );
+    resolveUpdate(0, { cart: authoritativeCart });
+    await promise;
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(getCartLines(store.getState().data)).toEqual([updatedAttributed, other]),
+    );
+  });
+
+  it.each(["gid://shopify/CartLine/1?cart=123", "gid://shopify/CartLine/renamed"])(
+    "revalidates without duplicating when an omitted-identity add increments an existing attributed line under %s",
+    async (returnedId) => {
+      const attributes = [{ key: "Gift", value: "Yes" }];
+      const existingAttributed = {
+        ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+        attributes,
+        sellingPlanAllocation: null,
+      };
+      const updatedAttributed = {
+        ...lineWithMerchandise(returnedId, 2, VARIANT_123),
+        attributes,
+        sellingPlanAllocation: null,
+      };
+      const addedPlain = {
+        ...lineWithMerchandise("gid://shopify/CartLine/2?cart=123", 1, VARIANT_456),
+        attributes: [],
+        sellingPlanAllocation: null,
+      };
+      const authoritativeCart = makeCartState({
+        lines: [updatedAttributed, addedPlain],
+        totalQuantity: 3,
+      });
+      let resolveRevalidation: ((value: { cart: CartData }) => void) | undefined;
+      mockGetCart.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveRevalidation = resolve;
+          }),
+      );
+      store.hydrate(makeCartState({ lines: [existingAttributed], totalQuantity: 1 }));
+
+      const promise = mockUpdateCart(
+        {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1, attributes },
+            { merchandiseId: VARIANT_456, quantity: 1 },
+          ],
+        },
+        {
+          event: {
+            lines: [
+              { merchandiseId: VARIANT_123, quantity: 1 },
+              { merchandiseId: VARIANT_456, quantity: 1 },
+            ],
+          },
+        },
+      );
+      resolveUpdate(0, { cart: authoritativeCart });
+      await promise;
+
+      expect(getCartLines(store.getState().data)).toEqual([addedPlain, updatedAttributed]);
+      await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+      resolveRevalidation?.({ cart: authoritativeCart });
+      await vi.waitFor(() =>
+        expect(getCartLines(store.getState().data)).toEqual([updatedAttributed, addedPlain]),
+      );
+    },
+  );
+
+  it.each(["gid://shopify/CartLine/1?cart=123", "gid://shopify/CartLine/renamed"])(
+    "replaces a single incremented attributed line in place when it returns under %s",
+    async (returnedId) => {
+      const attributes = [{ key: "Gift", value: "Yes" }];
+      const existingAttributed = {
+        ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+        attributes,
+        sellingPlanAllocation: null,
+      };
+      const updatedAttributed = {
+        ...lineWithMerchandise(returnedId, 2, VARIANT_123),
+        attributes,
+        sellingPlanAllocation: null,
+      };
+      store.hydrate(makeCartState({ lines: [existingAttributed], totalQuantity: 1 }));
+
+      const promise = mockUpdateCart(
+        {
+          lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes }],
+        },
+        {
+          event: {
+            lines: [{ merchandiseId: VARIANT_123, quantity: 1 }],
+          },
+        },
+      );
+      resolveUpdate(0, serverResult({ lines: [updatedAttributed], totalQuantity: 2 }));
+      await promise;
+
+      expect(getCartLines(store.getState().data)).toEqual([updatedAttributed]);
+      expect(mockGetCart).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["gid://shopify/CartLine/1?cart=123", "gid://shopify/CartLine/renamed"])(
+    "keeps an indexed error cart-wide when an unchanged existing attributed line returns under %s",
+    async (returnedId) => {
+      const existingAttributes = [{ key: "Gift", value: "Yes" }];
+      const rejectedAttributes = [{ key: "Gift", value: "No" }];
+      const existingAttributed = {
+        ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+        attributes: existingAttributes,
+        sellingPlanAllocation: null,
+      };
+      const returnedExisting = {
+        ...lineWithMerchandise(returnedId, 1, VARIANT_123),
+        attributes: existingAttributes,
+        sellingPlanAllocation: null,
+      };
+      const addedPlain = {
+        ...lineWithMerchandise("gid://shopify/CartLine/2?cart=123", 1, VARIANT_456),
+        attributes: [],
+        sellingPlanAllocation: null,
+      };
+      const authoritativeCart = makeCartState({
+        lines: [returnedExisting, addedPlain],
+        totalQuantity: 2,
+      });
+      mockGetCart.mockResolvedValue({ cart: authoritativeCart });
+      store.hydrate(makeCartState({ lines: [existingAttributed], totalQuantity: 1 }));
+
+      const promise = mockUpdateCart(
+        {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1, attributes: rejectedAttributes },
+            { merchandiseId: VARIANT_456, quantity: 1 },
+          ],
+        },
+        {
+          event: {
+            lines: [
+              { merchandiseId: VARIANT_123, quantity: 1 },
+              { merchandiseId: VARIANT_456, quantity: 1 },
+            ],
+          },
+        },
+      );
+      resolveUpdate(0, {
+        cart: authoritativeCart,
+        userErrors: [{ code: "INVALID", message: "Unavailable", field: ["lines", "0"] }],
+      });
+      await promise;
+
+      await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() =>
+        expect(getCartLines(store.getState().data)).toEqual([returnedExisting, addedPlain]),
+      );
+      expect(store.getState().errors.lines.has("gid://shopify/CartLine/1")).toBe(false);
+      expect(store.getState().errors.lines.has(returnedId)).toBe(false);
+      expect(store.getState().errors.cart.userErrors).toEqual([
+        { code: "INVALID", message: "Unavailable", field: ["lines", "0"] },
+      ]);
+    },
+  );
+
+  it("keeps an indexed error cart-wide when a hydrated line without attributes returns attributed under a suffixed ID", async () => {
+    const existingWithoutIdentity = lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123);
+    const returnedAttributed = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1?cart=123", 1, VARIANT_123),
+      attributes: [{ key: "Gift", value: "Yes" }],
+      sellingPlanAllocation: null,
+    };
+    const addedPlain = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2?cart=123", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const authoritativeCart = makeCartState({
+      lines: [returnedAttributed, addedPlain],
+      totalQuantity: 2,
+    });
+    mockGetCart.mockResolvedValue({ cart: authoritativeCart });
+    store.hydrate(makeCartState({ lines: [existingWithoutIdentity], totalQuantity: 1 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: [{ key: "Gift", value: "No" }] },
+          { merchandiseId: VARIANT_456, quantity: 1 },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_456, quantity: 1 },
+          ],
+        },
+      },
+    );
+    resolveUpdate(0, {
+      cart: authoritativeCart,
+      userErrors: [{ code: "INVALID", message: "Unavailable", field: ["lines", "0"] }],
+    });
+    await promise;
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(getCartLines(store.getState().data)).toEqual([returnedAttributed, addedPlain]),
+    );
+    expect(store.getState().errors.lines.has("gid://shopify/CartLine/1")).toBe(false);
+    expect(store.getState().errors.lines.has("gid://shopify/CartLine/1?cart=123")).toBe(false);
+    expect(store.getState().errors.cart.userErrors).toEqual([
+      { code: "INVALID", message: "Unavailable", field: ["lines", "0"] },
+    ]);
+  });
+
+  it.each(["gid://shopify/CartLine/1", "gid://shopify/CartLine/1?cart=123"])(
+    "does not assign a rejected omitted-identity add to a single unchanged attributed line under %s",
+    async (returnedId) => {
+      const existingAttributes = [{ key: "Gift", value: "Yes" }];
+      const rejectedAttributes = [{ key: "Gift", value: "No" }];
+      const existingAttributed = {
+        ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+        attributes: existingAttributes,
+        sellingPlanAllocation: null,
+      };
+      const returnedExisting = {
+        ...lineWithMerchandise(returnedId, 1, VARIANT_123),
+        attributes: existingAttributes,
+        sellingPlanAllocation: null,
+      };
+      const authoritativeCart = makeCartState({
+        lines: [returnedExisting],
+        totalQuantity: 1,
+      });
+      mockGetCart.mockResolvedValue({ cart: authoritativeCart });
+      store.hydrate(makeCartState({ lines: [existingAttributed], totalQuantity: 1 }));
+
+      const promise = mockUpdateCart(
+        {
+          lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes: rejectedAttributes }],
+        },
+        {
+          event: {
+            lines: [{ merchandiseId: VARIANT_123, quantity: 1 }],
+          },
+        },
+      );
+      resolveUpdate(0, {
+        cart: authoritativeCart,
+        userErrors: [{ code: "INVALID", message: "Unavailable", field: ["lines", "0"] }],
+      });
+      await promise;
+
+      if (returnedId === existingAttributed.id) {
+        await nextTick();
+        expect(mockGetCart).not.toHaveBeenCalled();
+      } else {
+        await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+      }
+      expect(getCartLines(store.getState().data)).toEqual([returnedExisting]);
+      expect(store.getState().errors.lines.has("gid://shopify/CartLine/1")).toBe(false);
+      expect(store.getState().errors.lines.has(returnedId)).toBe(false);
+      expect(store.getState().errors.cart.userErrors).toEqual([
+        { code: "INVALID", message: "Unavailable", field: ["lines", "0"] },
+      ]);
+    },
+  );
+
+  it("keeps a rejected omitted-identity error cart-wide when a suffixed existing plain line was claimed", async () => {
+    const attributes = [{ key: "Gift", value: "Yes" }];
+    const existingPlain = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const updatedPlain = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1?cart=123", 2, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    store.hydrate(makeCartState({ lines: [existingPlain], totalQuantity: 1 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: [] },
+          { merchandiseId: VARIANT_123, quantity: 1, attributes },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1, attributes: [] },
+            { merchandiseId: VARIANT_123, quantity: 1 },
+          ],
+        },
+      },
+    );
+    resolveUpdate(0, {
+      ...serverResult({ lines: [updatedPlain], totalQuantity: 2 }),
+      userErrors: [{ code: "INVALID", message: "Unavailable", field: ["lines", "1"] }],
+    });
+    await promise;
+
+    expect(getCartLines(store.getState().data)).toEqual([updatedPlain]);
+    expect(store.getState().errors.lines.has("gid://shopify/CartLine/1")).toBe(false);
+    expect(store.getState().errors.lines.has("gid://shopify/CartLine/1?cart=123")).toBe(false);
+    expect(store.getState().errors.cart.userErrors).toEqual([
+      { code: "INVALID", message: "Unavailable", field: ["lines", "1"] },
+    ]);
+    expect(mockGetCart).not.toHaveBeenCalled();
+  });
+
+  it("keeps both lines when an omitted-identity attributed add precedes an explicit plain add with a suffixed ID", async () => {
+    const attributes = [{ key: "Gift", value: "Yes" }];
+    const existingPlain = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const updatedPlain = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1?cart=123", 2, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const addedAttributed = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2?cart=123", 1, VARIANT_123),
+      attributes,
+      sellingPlanAllocation: null,
+    };
+    store.hydrate(makeCartState({ lines: [existingPlain], totalQuantity: 1 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes },
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: [] },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_123, quantity: 1, attributes: [] },
+          ],
+        },
+      },
+    );
+    resolveUpdate(0, {
+      ...serverResult({ lines: [updatedPlain, addedAttributed], totalQuantity: 3 }),
+      userErrors: [{ code: "INVALID", message: "Limited stock", field: ["lines", "0"] }],
+    });
+    await promise;
+
+    expect(getCartLines(store.getState().data)).toEqual([addedAttributed, updatedPlain]);
+    expect(store.getState().errors.lines.get(addedAttributed.id)?.userErrors).toEqual([
+      { code: "INVALID", message: "Limited stock", field: ["lines", "0"] },
+    ]);
+    expect(store.getState().errors.lines.has(updatedPlain.id)).toBe(false);
+    expect(store.getState().errors.cart.userErrors).toEqual([]);
+    expect(mockGetCart).not.toHaveBeenCalled();
+  });
+
+  it("recovers a new attributed line alongside an unchanged suffixed attributed line of the same variant", async () => {
+    const existingAttributes = [{ key: "Gift", value: "Yes" }];
+    const addedAttributes = [{ key: "Gift", value: "No" }];
+    const existingAttributed = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: existingAttributes,
+      sellingPlanAllocation: null,
+    };
+    const returnedExisting = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1?cart=123", 1, VARIANT_123),
+      attributes: existingAttributes,
+      sellingPlanAllocation: null,
+    };
+    const addedAttributed = {
+      ...lineWithMerchandise("gid://shopify/CartLine/3?cart=123", 1, VARIANT_123),
+      attributes: addedAttributes,
+      sellingPlanAllocation: null,
+    };
+    const addedPlain = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2?cart=123", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const authoritativeCart = makeCartState({
+      lines: [returnedExisting, addedAttributed, addedPlain],
+      totalQuantity: 3,
+    });
+    let resolveRevalidation: ((value: { cart: CartData }) => void) | undefined;
+    mockGetCart.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRevalidation = resolve;
+        }),
+    );
+    store.hydrate(makeCartState({ lines: [existingAttributed], totalQuantity: 1 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: addedAttributes },
+          { merchandiseId: VARIANT_456, quantity: 1 },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_456, quantity: 1 },
+          ],
+        },
+      },
+    );
+    resolveUpdate(0, { cart: authoritativeCart });
+    await promise;
+
+    expect(getCartLines(store.getState().data)).toEqual([
+      addedPlain,
+      addedAttributed,
+      existingAttributed,
+    ]);
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+    resolveRevalidation?.({ cart: authoritativeCart });
+    await vi.waitFor(() =>
+      expect(getCartLines(store.getState().data)).toEqual([
+        returnedExisting,
+        addedAttributed,
+        addedPlain,
+      ]),
+    );
+  });
+
+  it("does not assign a sparse attributed line to a rejected product beside an unchanged plain line", async () => {
+    const plain = {
+      ...lineWithMerchandise("plain", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const returnedPlain = { ...plain, id: "plain?cart=123" };
+    const gift = {
+      ...plain,
+      id: "gift?cart=123",
+      attributes: [{ key: "Gift", value: "Yes" }],
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plain], totalQuantity: 1 }));
+
+    const lines = [
+      { merchandiseId: VARIANT_123, quantity: 1 },
+      { merchandiseId: VARIANT_456, quantity: 1 },
+    ];
+    const promise = mockUpdateCart(
+      { lines: [{ ...lines[0], attributes: gift.attributes }, lines[1]] },
+      { event: { lines, detail: { products: [productDetail(VARIANT_456)] } } },
+    );
+    const error = maximumExceeded(1);
+    resolveUpdate(0, {
+      ...serverCart(2, [
+        { id: returnedPlain.id, quantity: 1 },
+        { id: gift.id, quantity: 1 },
+      ]),
+      userErrors: [error],
+    });
+    await promise;
+
+    expect(getCartLines(store.getState().data).map((line) => line.merchandise?.id)).toEqual([
+      VARIANT_123,
+    ]);
+    expect(store.getState().errors.cart.userErrors).toEqual([error]);
+    expect(store.getState().errors.lines.size).toBe(0);
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.resolve({ cart: makeCartState({ lines: [returnedPlain, gift], totalQuantity: 2 }) });
+    await vi.waitFor(() =>
+      expect(getCartLines(store.getState().data)).toEqual([returnedPlain, gift]),
+    );
+    expect(store.getState().errors.cart.userErrors).toEqual([error]);
+    expect(store.getState().errors.lines.size).toBe(0);
+  });
+
+  it.each([
+    { label: "exact ID", returnedId: "gid://shopify/CartLine/1", sparse: false },
+    { label: "suffixed ID", returnedId: "gid://shopify/CartLine/1?cart=123", sparse: false },
+    { label: "sparse suffixed ID", returnedId: "gid://shopify/CartLine/1?cart=123", sparse: true },
+  ])(
+    "applies confirmed quantity for duplicate plain adds under $label even when revalidation fails",
+    async ({ returnedId, sparse }) => {
+      const existing = {
+        ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+        attributes: [],
+        sellingPlanAllocation: null,
+      };
+      const updated = { ...existing, id: returnedId, quantity: 4 };
+      const expected = sparse
+        ? { ...updated, cost: { totalAmount: { amount: "40", currencyCode: "USD" } } }
+        : updated;
+      const refresh = createDeferred<{ cart: CartData }>();
+      mockGetCart.mockReturnValue(refresh.promise);
+      store.hydrate(makeCartState({ lines: [existing], totalQuantity: 1 }));
+
+      const promise = mockUpdateCart({
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1 },
+          { merchandiseId: VARIANT_123, quantity: 2 },
+        ],
+      });
+      expect(getCartLines(store.getState().data)).toEqual([{ ...existing, quantity: 4 }]);
+      expect(store.getState().data.totalQuantity).toBe(4);
+
+      resolveUpdate(
+        0,
+        sparse
+          ? serverCart(4, [{ id: returnedId, quantity: 4 }])
+          : serverResult({ lines: [updated], totalQuantity: 4 }),
+      );
+      await promise;
+
+      expect(getCartLines(store.getState().data)).toEqual([expected]);
+      expect(store.getState().data.totalQuantity).toBe(4);
+
+      await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+      refresh.reject(new Error("Refresh failed"));
+      await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+      expect(getCartLines(store.getState().data)).toEqual([expected]);
+      expect(store.getState().data.totalQuantity).toBe(4);
+    },
+  );
+
+  it.each(["complete", "sparse"])(
+    "applies a confirmed new line for duplicate plain adds on an empty cart (%s response)",
+    async (response) => {
+      const added = {
+        ...lineWithMerchandise("gid://shopify/CartLine/1", 3, VARIANT_123),
+        attributes: [],
+        sellingPlanAllocation: null,
+      };
+      const refresh = createDeferred<{ cart: CartData }>();
+      mockGetCart.mockReturnValue(refresh.promise);
+      store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+
+      const promise = mockUpdateCart(
+        {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_123, quantity: 2 },
+          ],
+        },
+        withProducts(productDetail(VARIANT_123)),
+      );
+      resolveUpdate(
+        0,
+        response === "complete"
+          ? serverResult({ lines: [added], totalQuantity: 3 })
+          : serverCart(3, [{ id: added.id, quantity: 3 }]),
+      );
+      await promise;
+
+      const settledLines = getCartLines(store.getState().data);
+      expect(settledLines).toHaveLength(1);
+      expect(settledLines[0].id).toBe(added.id);
+      expect(settledLines[0].quantity).toBe(3);
+      expect(settledLines[0].merchandise?.id).toBe(VARIANT_123);
+      expect(store.getState().data.totalQuantity).toBe(3);
+
+      await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+      refresh.reject(new Error("Refresh failed"));
+      await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+      expect(getCartLines(store.getState().data)[0].quantity).toBe(3);
+      expect(store.getState().data.totalQuantity).toBe(3);
+    },
+  );
+
+  it("does not assign the added variant to multiple unidentified lines in a sparse single-add response", async () => {
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+
+    const promise = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1 }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+    resolveUpdate(
+      0,
+      serverCart(2, [
+        { id: "line-a", quantity: 1 },
+        { id: "line-b", quantity: 1 },
+      ]),
+    );
+    await promise;
+
+    expect(getCartLines(store.getState().data)).toEqual([]);
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+    refresh.resolve({
+      cart: makeCartState({
+        lines: [makeLine({ id: "line-a", quantity: 1 }), makeLine({ id: "line-b", quantity: 1 })],
+        totalQuantity: 2,
+      }),
+    });
+    await vi.waitFor(() => expect(getCartLines(store.getState().data)).toHaveLength(2));
+    expect(getCartLines(store.getState().data).map((line) => line.merchandise)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("does not assign the added variant to an unidentified line beside an updated existing line on duplicate adds", async () => {
+    const existing = {
+      ...lineWithMerchandise("line-a", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const updated = { ...existing, quantity: 4 };
+    const otherTab = lineWithMerchandise("line-b", 1, VARIANT_456);
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [existing], totalQuantity: 1 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1 },
+          { merchandiseId: VARIANT_123, quantity: 2 },
+        ],
+      },
+      withProducts(productDetail(VARIANT_123)),
+    );
+    resolveUpdate(
+      0,
+      serverCart(5, [
+        { id: existing.id, quantity: 4 },
+        { id: otherTab.id, quantity: 1 },
+      ]),
+    );
+    await promise;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({
+        id: line.id,
+        quantity: line.quantity,
+        merchandiseId: line.merchandise?.id,
+      })),
+    ).toEqual([{ id: existing.id, quantity: 4, merchandiseId: VARIANT_123 }]);
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+    refresh.resolve({ cart: makeCartState({ lines: [updated, otherTab], totalQuantity: 5 }) });
+    await vi.waitFor(() =>
+      expect(getCartLines(store.getState().data)).toEqual([updated, otherTab]),
+    );
+  });
+
+  it("does not assign the added variant to multiple unidentified lines in a sparse duplicate-add response", async () => {
+    const added = lineWithMerchandise("line-a", 3, VARIANT_123);
+    const otherTab = lineWithMerchandise("line-b", 1, VARIANT_456);
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1 },
+          { merchandiseId: VARIANT_123, quantity: 2 },
+        ],
+      },
+      withProducts(productDetail(VARIANT_123)),
+    );
+    resolveUpdate(
+      0,
+      serverCart(4, [
+        { id: added.id, quantity: 3 },
+        { id: otherTab.id, quantity: 1 },
+      ]),
+    );
+    await promise;
+
+    expect(getCartLines(store.getState().data)).toEqual([]);
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+    refresh.resolve({ cart: makeCartState({ lines: [added, otherTab], totalQuantity: 4 }) });
+    await vi.waitFor(() => expect(getCartLines(store.getState().data)).toEqual([added, otherTab]));
+  });
+
+  it("does not assign the added variant to an unidentified line when duplicate adds return an error", async () => {
+    const otherTab = lineWithMerchandise("line-b", 1, VARIANT_456);
+    const error = maximumExceeded(0);
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1 },
+          { merchandiseId: VARIANT_123, quantity: 1 },
+        ],
+      },
+      withProducts(productDetail(VARIANT_123)),
+    );
+    resolveUpdate(0, {
+      ...serverCart(1, [{ id: otherTab.id, quantity: 1 }]),
+      userErrors: [error],
+    });
+    await promise;
+
+    expect(getCartLines(store.getState().data)).toEqual([]);
+    expect(store.getState().errors.cart.userErrors).toEqual([error]);
+    expect(store.getState().errors.lines.size).toBe(0);
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+    refresh.resolve({ cart: makeCartState({ lines: [otherTab], totalQuantity: 1 }) });
+    await vi.waitFor(() => expect(getCartLines(store.getState().data)).toEqual([otherTab]));
+  });
+
+  it("applies confirmed plain quantity while keeping an ambiguous indexed error cart-wide", async () => {
+    const plain = {
+      ...lineWithMerchandise("gid://shopify/CartLine/plain", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const updatedPlain = { ...plain, quantity: 2 };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plain], totalQuantity: 1 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: [{ key: "Gift", value: "Yes" }] },
+          { merchandiseId: VARIANT_123, quantity: 1 },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_123, quantity: 1 },
+          ],
+        },
+      },
+    );
+    const error = maximumExceeded(0);
+    resolveUpdate(0, {
+      ...serverResult({ lines: [updatedPlain], totalQuantity: 2 }),
+      userErrors: [error],
+    });
+    await promise;
+
+    expect(getCartLines(store.getState().data)).toEqual([updatedPlain]);
+    expect(store.getState().data.totalQuantity).toBe(2);
+    expect(store.getState().errors.lines.size).toBe(0);
+    expect(store.getState().errors.cart.userErrors).toEqual([error]);
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(getCartLines(store.getState().data)).toEqual([updatedPlain]);
+    expect(store.getState().errors.lines.size).toBe(0);
+    expect(store.getState().errors.cart.userErrors).toEqual([error]);
+  });
+
+  it("shows both attributed lines immediately on ambiguous same-variant adds even before revalidation", async () => {
+    const first = {
+      ...lineWithMerchandise("line-1", 1, VARIANT_123),
+      attributes: [{ key: "Notice", value: "Non-refundable" }],
+      sellingPlanAllocation: null,
+    };
+    const second = {
+      ...lineWithMerchandise("line-2", 1, VARIANT_123),
+      attributes: [{ key: "Gift", value: "Yes" }],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+
+    const promise = mockUpdateCart(
+      {
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: first.attributes },
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: second.attributes },
+        ],
+      },
+      {
+        event: {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 1 },
+            { merchandiseId: VARIANT_123, quantity: 1 },
+          ],
+        },
+      },
+    );
+    resolveUpdate(0, serverResult({ lines: [first, second], totalQuantity: 2 }));
+    await promise;
+
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => line.id)
+        .toSorted(),
+    ).toEqual(["line-1", "line-2"]);
+    expect(store.getState().data.totalQuantity).toBe(2);
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => line.id)
+        .toSorted(),
+    ).toEqual(["line-1", "line-2"]);
+  });
+
+  it("does not double-count a pending attributed add when an overlapping duplicate plain add settles first", async () => {
+    const giftAttributes = [{ key: "Gift", value: "Yes" }];
+    const plain = {
+      ...lineWithMerchandise("plain", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const updatedPlain = { ...plain, quantity: 4 };
+    const gift = {
+      ...lineWithMerchandise("gift", 1, VARIANT_123),
+      attributes: giftAttributes,
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plain], totalQuantity: 1 }));
+
+    const first = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_123, quantity: 2 },
+      ],
+    });
+    const second = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes: giftAttributes }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+
+    resolveUpdate(0, serverResult({ lines: [updatedPlain, gift], totalQuantity: 5 }));
+    await first;
+
+    const midLines = getCartLines(store.getState().data);
+    expect(midLines.find((line) => line.id === "plain")?.quantity).toBe(4);
+    expect(midLines.filter((line) => line.id !== "plain").map((line) => line.quantity)).toEqual([
+      1,
+    ]);
+
+    resolveUpdate(1, serverResult({ lines: [updatedPlain, gift], totalQuantity: 5 }));
+    await second;
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.resolve({ cart: makeCartState({ lines: [updatedPlain, gift], totalQuantity: 5 }) });
+    await vi.waitFor(() =>
+      expect(getCartLines(store.getState().data)).toEqual([updatedPlain, gift]),
+    );
+  });
+
+  it("does not double-count a pending attributed add when an overlapping multi-variant batch settles first", async () => {
+    const giftAttributes = [{ key: "Gift", value: "Yes" }];
+    const variant789 = "gid://shopify/ProductVariant/789";
+    const existing = {
+      ...lineWithMerchandise("existing", 1, variant789),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const attributedA = {
+      ...lineWithMerchandise("gift-a", 2, VARIANT_123),
+      attributes: giftAttributes,
+      sellingPlanAllocation: null,
+    };
+    const plainB = {
+      ...lineWithMerchandise("plain-b", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [existing], totalQuantity: 1 }));
+
+    const batch = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_456, quantity: 1 },
+      ],
+    });
+    const single = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes: giftAttributes }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+
+    resolveUpdate(0, serverResult({ lines: [existing, attributedA, plainB], totalQuantity: 4 }));
+    await batch;
+
+    const midState = store.getState();
+    expect(midState.data.totalQuantity).toBe(3);
+    expect(
+      getCartLines(midState.data)
+        .map((line) => ({
+          merchandiseId: line.merchandise?.id,
+          quantity: line.quantity,
+        }))
+        .toSorted((left, right) =>
+          (left.merchandiseId ?? "").localeCompare(right.merchandiseId ?? ""),
+        ),
+    ).toEqual([
+      { merchandiseId: VARIANT_123, quantity: 1 },
+      { merchandiseId: VARIANT_456, quantity: 1 },
+      { merchandiseId: variant789, quantity: 1 },
+    ]);
+
+    resolveUpdate(1, serverResult({ lines: [existing, attributedA, plainB], totalQuantity: 4 }));
+    await single;
+
+    expect(store.getState().data.totalQuantity).toBe(4);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ id: line.id, quantity: line.quantity }))
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: "existing", quantity: 1 },
+      { id: "gift-a", quantity: 2 },
+      { id: "plain-b", quantity: 1 },
+    ]);
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.resolve({
+      cart: makeCartState({ lines: [existing, attributedA, plainB], totalQuantity: 4 }),
+    });
+    await vi.waitFor(() =>
+      expect(getCartLines(store.getState().data)).toEqual([existing, attributedA, plainB]),
+    );
+  });
+
+  it("recovers an attributed line when the second overlapping omitted-identity add settles", async () => {
+    const giftAttributes = [{ key: "Gift", value: "Yes" }];
+    const attributedA = {
+      ...lineWithMerchandise("gift-a", 2, VARIANT_123),
+      attributes: giftAttributes,
+      sellingPlanAllocation: null,
+    };
+    const plainB = {
+      ...lineWithMerchandise("plain-b", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+
+    const batch = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_456, quantity: 1 },
+      ],
+    });
+    const single = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1 }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+
+    resolveUpdate(0, serverResult({ lines: [attributedA, plainB], totalQuantity: 3 }));
+    await batch;
+
+    expect(store.getState().data.totalQuantity).toBe(2);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({
+          merchandiseId: line.merchandise?.id,
+          quantity: line.quantity,
+        }))
+        .toSorted((left, right) =>
+          (left.merchandiseId ?? "").localeCompare(right.merchandiseId ?? ""),
+        ),
+    ).toEqual([
+      { merchandiseId: VARIANT_123, quantity: 1 },
+      { merchandiseId: VARIANT_456, quantity: 1 },
+    ]);
+
+    resolveUpdate(1, serverResult({ lines: [attributedA, plainB], totalQuantity: 3 }));
+    await single;
+
+    expect(store.getState().data.totalQuantity).toBe(3);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ id: line.id, quantity: line.quantity }))
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: "gift-a", quantity: 2 },
+      { id: "plain-b", quantity: 1 },
+    ]);
+  });
+
+  it("does not double-count an older pending attributed add when a newer omitted-identity batch settles first", async () => {
+    const giftAttributes = [{ key: "Gift", value: "Yes" }];
+    const attributedA = {
+      ...lineWithMerchandise("gift-a", 2, VARIANT_123),
+      attributes: giftAttributes,
+      sellingPlanAllocation: null,
+    };
+    const plainB = {
+      ...lineWithMerchandise("plain-b", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+
+    const first = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes: giftAttributes }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+    const second = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_456, quantity: 1 },
+      ],
+    });
+
+    resolveUpdate(1, serverResult({ lines: [attributedA, plainB], totalQuantity: 3 }));
+    await second;
+
+    expect(store.getState().data.totalQuantity).toBe(2);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({
+          merchandiseId: line.merchandise?.id,
+          quantity: line.quantity,
+        }))
+        .toSorted((left, right) =>
+          (left.merchandiseId ?? "").localeCompare(right.merchandiseId ?? ""),
+        ),
+    ).toEqual([
+      { merchandiseId: VARIANT_123, quantity: 1 },
+      { merchandiseId: VARIANT_456, quantity: 1 },
+    ]);
+
+    resolveUpdate(0, serverResult({ lines: [attributedA, plainB], totalQuantity: 3 }));
+    await first;
+
+    expect(store.getState().data.totalQuantity).toBe(3);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ id: line.id, quantity: line.quantity }))
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: "gift-a", quantity: 2 },
+      { id: "plain-b", quantity: 1 },
+    ]);
+  });
+
+  it("does not double-count a pending attributed add when a single-line omitted add settles first with both writes", async () => {
+    const giftAttributes = [{ key: "Gift", value: "Yes" }];
+    const attributedA = {
+      ...lineWithMerchandise("gift-a", 2, VARIANT_123),
+      attributes: giftAttributes,
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+
+    const first = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 1 }],
+    });
+    const second = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes: giftAttributes }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+
+    resolveUpdate(0, serverResult({ lines: [attributedA], totalQuantity: 2 }));
+    await first;
+
+    expect(store.getState().data.totalQuantity).toBe(1);
+    expect(getCartLines(store.getState().data).map((line) => line.quantity)).toEqual([1]);
+
+    resolveUpdate(1, serverResult({ lines: [attributedA], totalQuantity: 2 }));
+    await second;
+
+    expect(store.getState().data.totalQuantity).toBe(2);
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: "gift-a", quantity: 2 }]);
+  });
+
+  it("does not double-count a pending same-variant add when a batch settles a sparse suffixed line with both writes", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const plainB = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const suffixedA = `${plainA.id}?cart=c1`;
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA, plainB], totalQuantity: 2 }));
+
+    const batch = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_456, quantity: 1 },
+      ],
+    });
+    const single = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 1 }],
+    });
+
+    resolveUpdate(
+      0,
+      serverCart(5, [
+        { id: suffixedA, quantity: 3 },
+        { ...plainB, quantity: 2 },
+      ]),
+    );
+    await batch;
+
+    expect(store.getState().data.totalQuantity).toBe(4);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ id: line.id, quantity: line.quantity }))
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: plainA.id, quantity: 2 },
+      { id: plainB.id, quantity: 2 },
+    ]);
+
+    resolveUpdate(
+      1,
+      serverCart(5, [
+        { id: suffixedA, quantity: 3 },
+        { ...plainB, quantity: 2 },
+      ]),
+    );
+    await single;
+
+    expect(store.getState().data.totalQuantity).toBe(5);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ id: line.id, quantity: line.quantity }))
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: suffixedA, quantity: 3 },
+      { id: plainB.id, quantity: 2 },
+    ]);
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.resolve({
+      cart: makeCartState({
+        lines: [
+          { ...plainA, id: suffixedA, quantity: 3 },
+          { ...plainB, quantity: 2 },
+        ],
+        totalQuantity: 5,
+      }),
+    });
+    await vi.waitFor(() =>
+      expect(getCartLines(store.getState().data)).toEqual([
+        { ...plainA, id: suffixedA, quantity: 3 },
+        { ...plainB, quantity: 2 },
+      ]),
+    );
+  });
+
+  it("does not double-count a pending explicit add when a batch settles a combined quantity for the same line", async () => {
+    const giftAttributes = [{ key: "Gift", value: "Yes" }];
+    const plainB = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const attributedA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 2, VARIANT_123),
+      attributes: giftAttributes,
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainB], totalQuantity: 1 }));
+
+    const batch = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1, attributes: giftAttributes },
+        { merchandiseId: VARIANT_456, quantity: 1, attributes: [] },
+      ],
+    });
+    const single = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes: giftAttributes }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+
+    resolveUpdate(
+      0,
+      serverResult({ lines: [attributedA, { ...plainB, quantity: 2 }], totalQuantity: 4 }),
+    );
+    await batch;
+
+    expect(store.getState().data.totalQuantity).toBe(3);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ merchandiseId: line.merchandise?.id, quantity: line.quantity }))
+        .toSorted((left, right) =>
+          (left.merchandiseId ?? "").localeCompare(right.merchandiseId ?? ""),
+        ),
+    ).toEqual([
+      { merchandiseId: VARIANT_123, quantity: 1 },
+      { merchandiseId: VARIANT_456, quantity: 2 },
+    ]);
+
+    resolveUpdate(
+      1,
+      serverResult({ lines: [attributedA, { ...plainB, quantity: 2 }], totalQuantity: 4 }),
+    );
+    await single;
+
+    expect(store.getState().data.totalQuantity).toBe(4);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ id: line.id, quantity: line.quantity }))
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: attributedA.id, quantity: 2 },
+      { id: plainB.id, quantity: 2 },
+    ]);
+  });
+
+  it("keeps a confirmed sparse suffixed plain quantity when a pending add targets a different attributed line of the same variant", async () => {
+    const giftAttributes = [{ key: "Gift", value: "Yes" }];
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const suffixedPlainA = `${plainA.id}?cart=c1`;
+    const attributedA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2", 1, VARIANT_123),
+      attributes: giftAttributes,
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const plainAdd = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 1 }],
+    });
+    const attributedAdd = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes: giftAttributes }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+
+    resolveUpdate(0, serverCart(2, [{ id: suffixedPlainA, quantity: 2 }]));
+    await plainAdd;
+
+    expect(store.getState().data.totalQuantity).toBe(3);
+    expect(
+      getCartLines(store.getState().data).map((line) => ({
+        id: line.id,
+        quantity: line.quantity,
+      })),
+    ).toEqual([expect.objectContaining({ quantity: 1 }), { id: suffixedPlainA, quantity: 2 }]);
+
+    resolveUpdate(
+      1,
+      serverResult({
+        lines: [{ ...plainA, id: suffixedPlainA, quantity: 2 }, attributedA],
+        totalQuantity: 3,
+      }),
+    );
+    await attributedAdd;
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(store.getState().data.totalQuantity).toBe(3);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ id: line.id, quantity: line.quantity }))
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: suffixedPlainA, quantity: 2 },
+      { id: attributedA.id, quantity: 1 },
+    ]);
+  });
+
+  it("keeps a confirmed sparse duplicate-add plain quantity when a pending add targets a different attributed line", async () => {
+    const giftAttributes = [{ key: "Gift", value: "Yes" }];
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const attributedA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2", 1, VARIANT_123),
+      attributes: giftAttributes,
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const duplicateAdd = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_123, quantity: 2 },
+      ],
+    });
+    const attributedAdd = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes: giftAttributes }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+
+    resolveUpdate(0, serverCart(4, [{ id: plainA.id, quantity: 4 }]));
+    await duplicateAdd;
+
+    expect(store.getState().data.totalQuantity).toBe(5);
+    expect(
+      getCartLines(store.getState().data).map((line) => ({
+        id: line.id,
+        quantity: line.quantity,
+      })),
+    ).toEqual([expect.objectContaining({ quantity: 1 }), { id: plainA.id, quantity: 4 }]);
+
+    resolveUpdate(
+      1,
+      serverResult({
+        lines: [{ ...plainA, quantity: 4 }, attributedA],
+        totalQuantity: 5,
+      }),
+    );
+    await attributedAdd;
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(store.getState().data.totalQuantity).toBe(5);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ id: line.id, quantity: line.quantity }))
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: plainA.id, quantity: 4 },
+      { id: attributedA.id, quantity: 1 },
+    ]);
+  });
+
+  it("keeps a confirmed duplicate-add quantity when the fragment selects attributes without sellingPlanAllocation", async () => {
+    const giftAttributes = [{ key: "Gift", value: "Yes" }];
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+    };
+    const attributedA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2", 1, VARIANT_123),
+      attributes: giftAttributes,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const duplicateAdd = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_123, quantity: 2 },
+      ],
+    });
+    const attributedAdd = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes: giftAttributes }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+
+    resolveUpdate(
+      0,
+      serverResult({
+        lines: [{ ...plainA, quantity: 4 }],
+        totalQuantity: 4,
+      }),
+    );
+    await duplicateAdd;
+
+    expect(store.getState().data.totalQuantity).toBe(5);
+    expect(
+      getCartLines(store.getState().data).map((line) => ({
+        id: line.id,
+        quantity: line.quantity,
+      })),
+    ).toEqual([expect.objectContaining({ quantity: 1 }), { id: plainA.id, quantity: 4 }]);
+
+    resolveUpdate(
+      1,
+      serverResult({
+        lines: [{ ...plainA, quantity: 4 }, attributedA],
+        totalQuantity: 5,
+      }),
+    );
+    await attributedAdd;
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(store.getState().data.totalQuantity).toBe(5);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ id: line.id, quantity: line.quantity }))
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: plainA.id, quantity: 4 },
+      { id: attributedA.id, quantity: 1 },
+    ]);
+  });
+
+  it("keeps a confirmed duplicate-add quantity when the fragment selects sellingPlanAllocation without attributes", async () => {
+    const sellingPlanId = "gid://shopify/SellingPlan/1";
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      sellingPlanAllocation: null,
+    };
+    const planA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2", 1, VARIANT_123),
+      sellingPlanAllocation: { sellingPlan: { id: sellingPlanId } },
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const duplicateAdd = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_123, quantity: 2 },
+      ],
+    });
+    const planAdd = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1, sellingPlanId }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+
+    resolveUpdate(
+      0,
+      serverResult({
+        lines: [{ ...plainA, quantity: 4 }],
+        totalQuantity: 4,
+      }),
+    );
+    await duplicateAdd;
+
+    expect(store.getState().data.totalQuantity).toBe(5);
+    expect(
+      getCartLines(store.getState().data).map((line) => ({
+        id: line.id,
+        quantity: line.quantity,
+      })),
+    ).toEqual([expect.objectContaining({ quantity: 1 }), { id: plainA.id, quantity: 4 }]);
+
+    resolveUpdate(
+      1,
+      serverResult({
+        lines: [{ ...plainA, quantity: 4 }, planA],
+        totalQuantity: 5,
+      }),
+    );
+    await planAdd;
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(store.getState().data.totalQuantity).toBe(5);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ id: line.id, quantity: line.quantity }))
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: plainA.id, quantity: 4 },
+      { id: planA.id, quantity: 1 },
+    ]);
+  });
+
+  it("keeps a confirmed distinct attributed line when a pending explicit add targets different attributes of the same variant", async () => {
+    const redAttributes = [{ key: "Color", value: "Red" }];
+    const giftAttributes = [{ key: "Gift", value: "Yes" }];
+    const redA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: redAttributes,
+      sellingPlanAllocation: null,
+    };
+    const giftA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2", 1, VARIANT_123),
+      attributes: giftAttributes,
+      sellingPlanAllocation: null,
+    };
+    const plainB = {
+      ...lineWithMerchandise("gid://shopify/CartLine/3", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [], totalQuantity: 0 }));
+
+    const batch = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_456, quantity: 1 },
+      ],
+    });
+    const pendingGift = mockUpdateCart(
+      { lines: [{ merchandiseId: VARIANT_123, quantity: 1, attributes: giftAttributes }] },
+      withProducts(productDetail(VARIANT_123)),
+    );
+
+    resolveUpdate(0, serverResult({ lines: [redA, plainB], totalQuantity: 2 }));
+    await batch;
+
+    expect(store.getState().data.totalQuantity).toBe(3);
+    expect(
+      getCartLines(store.getState().data).map((line) => ({
+        attributes: line.attributes,
+        quantity: line.quantity,
+      })),
+    ).toEqual([
+      { attributes: giftAttributes, quantity: 1 },
+      { attributes: [], quantity: 1 },
+      { attributes: redAttributes, quantity: 1 },
+    ]);
+
+    resolveUpdate(1, serverResult({ lines: [redA, giftA, plainB], totalQuantity: 3 }));
+    await pendingGift;
+
+    expect(store.getState().data.totalQuantity).toBe(3);
+    expect(
+      getCartLines(store.getState().data)
+        .map((line) => ({ id: line.id, quantity: line.quantity }))
+        .toSorted((left, right) => left.id.localeCompare(right.id)),
+    ).toEqual([
+      { id: redA.id, quantity: 1 },
+      { id: giftA.id, quantity: 1 },
+      { id: plainB.id, quantity: 1 },
+    ]);
+  });
+
+  it("keeps a newer line quantity when an older overlapping duplicate plain add settles late", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const lineB = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA, lineB], totalQuantity: 2 }));
+
+    const olderAdd = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_123, quantity: 2 },
+      ],
+    });
+    const newerBatchUpdate = mockUpdateCart({
+      lines: [
+        { id: plainA.id, quantity: 2 },
+        { id: lineB.id, quantity: 3 },
+      ],
+    });
+
+    resolveUpdate(
+      1,
+      serverCart(5, [
+        { id: `${plainA.id}?cart=c2`, quantity: 2 },
+        { id: `${lineB.id}?cart=c2`, quantity: 3 },
+      ]),
+    );
+    await newerBatchUpdate;
+
+    resolveUpdate(
+      0,
+      serverCart(5, [
+        { id: `${plainA.id}?cart=c1`, quantity: 4 },
+        { id: `${lineB.id}?cart=c1`, quantity: 1 },
+      ]),
+    );
+    await olderAdd;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([
+      { id: plainA.id, quantity: 2 },
+      { id: lineB.id, quantity: 3 },
+    ]);
+    expect(store.getState().data.totalQuantity).toBe(5);
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([
+      { id: plainA.id, quantity: 2 },
+      { id: lineB.id, quantity: 3 },
+    ]);
+    expect(store.getState().data.totalQuantity).toBe(5);
+  });
+
+  it("keeps a newer line quantity when an older overlapping single add matches a suffixed line late", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const lineB = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA, lineB], totalQuantity: 2 }));
+
+    const olderAdd = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 3 }],
+    });
+    const newerBatchUpdate = mockUpdateCart({
+      lines: [
+        { id: plainA.id, quantity: 2 },
+        { id: lineB.id, quantity: 3 },
+      ],
+    });
+
+    resolveUpdate(
+      1,
+      serverCart(5, [
+        { id: `${plainA.id}?cart=c2`, quantity: 2 },
+        { id: `${lineB.id}?cart=c2`, quantity: 3 },
+      ]),
+    );
+    await newerBatchUpdate;
+
+    resolveUpdate(
+      0,
+      serverCart(5, [
+        { id: `${plainA.id}?cart=c1`, quantity: 4 },
+        { id: `${lineB.id}?cart=c1`, quantity: 1 },
+      ]),
+    );
+    await olderAdd;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([
+      { id: plainA.id, quantity: 2 },
+      { id: lineB.id, quantity: 3 },
+    ]);
+    expect(store.getState().data.totalQuantity).toBe(5);
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([
+      { id: plainA.id, quantity: 2 },
+      { id: lineB.id, quantity: 3 },
+    ]);
+    expect(store.getState().data.totalQuantity).toBe(5);
+  });
+
+  it("keeps a newer line quantity while still adding an untouched line from an older batch", async () => {
+    const variantC = "gid://shopify/ProductVariant/789";
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const lineB = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const newLineC = {
+      ...lineWithMerchandise("gid://shopify/CartLine/3", 1, variantC),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA, lineB], totalQuantity: 2 }));
+
+    const olderAdd = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 3 },
+        { merchandiseId: variantC, quantity: 1 },
+      ],
+    });
+    const newerBatchUpdate = mockUpdateCart({
+      lines: [
+        { id: plainA.id, quantity: 2 },
+        { id: lineB.id, quantity: 3 },
+      ],
+    });
+
+    resolveUpdate(
+      1,
+      serverCart(5, [
+        { id: `${plainA.id}?cart=c2`, quantity: 2 },
+        { id: `${lineB.id}?cart=c2`, quantity: 3 },
+      ]),
+    );
+    await newerBatchUpdate;
+
+    resolveUpdate(
+      0,
+      serverResult({
+        lines: [
+          { ...plainA, id: `${plainA.id}?cart=c1`, quantity: 4 },
+          { ...lineB, id: `${lineB.id}?cart=c1`, quantity: 1 },
+          newLineC,
+        ],
+        totalQuantity: 6,
+      }),
+    );
+    await olderAdd;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([
+      { id: newLineC.id, quantity: 1 },
+      { id: plainA.id, quantity: 2 },
+      { id: lineB.id, quantity: 3 },
+    ]);
+    expect(store.getState().data.totalQuantity).toBe(6);
+  });
+
+  it("preserves a pending quantity update when an earlier add settles first with a suffixed ID", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const olderAdd = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 3 }],
+    });
+    const newerUpdate = mockUpdateCart({
+      lines: [{ id: plainA.id, quantity: 2 }],
+    });
+
+    resolveUpdate(0, serverCart(4, [{ id: `${plainA.id}?cart=c1`, quantity: 4 }]));
+    await olderAdd;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: plainA.id, quantity: 2 }]);
+    expect(store.getState().data.totalQuantity).toBe(2);
+
+    resolveUpdate(1, serverCart(2, [{ id: `${plainA.id}?cart=c2`, quantity: 2 }]));
+    await newerUpdate;
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not let a rejected quantity change supersede a later-settling successful add", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const olderAdd = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 1 }],
+    });
+    const newerRejectedUpdate = mockUpdateCart({
+      lines: [{ id: plainA.id, quantity: 99 }],
+    });
+
+    resolveUpdate(1, {
+      ...serverCart(1, [{ id: plainA.id, quantity: 1 }]),
+      userErrors: [
+        {
+          code: "INVALID",
+          field: ["lines", "0", "quantity"],
+          message: "Exceeds available stock",
+        },
+      ],
+    });
+    await newerRejectedUpdate;
+
+    resolveUpdate(0, serverCart(2, [{ id: plainA.id, quantity: 2 }]));
+    await olderAdd;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: plainA.id, quantity: 2 }]);
+    expect(store.getState().data.totalQuantity).toBe(2);
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: plainA.id, quantity: 2 }]);
+    expect(store.getState().data.totalQuantity).toBe(2);
+  });
+
+  it("projects indexed add errors onto the retained line ID when a pending quantity update owns it", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const olderAdd = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 3 }],
+    });
+    const newerUpdate = mockUpdateCart({
+      lines: [{ id: plainA.id, quantity: 2 }],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(1, [{ id: `${plainA.id}?cart=c1`, quantity: 1 }]),
+      userErrors: [
+        {
+          code: "INVALID",
+          field: ["lines", "0", "quantity"],
+          message: "Maximum quantity reached",
+        },
+      ],
+    });
+    await olderAdd;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: plainA.id, quantity: 2 }]);
+    expect(store.getState().errors.lines.get(plainA.id)?.userErrors).toEqual([
+      expect.objectContaining({ message: "Maximum quantity reached" }),
+    ]);
+    expect(store.getState().errors.lines.get(`${plainA.id}?cart=c1`)).toBeUndefined();
+
+    resolveUpdate(1, serverCart(2, [{ id: `${plainA.id}?cart=c2`, quantity: 2 }]));
+    await newerUpdate;
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+  });
+
+  it("routes add warnings onto the retained line ID when a pending quantity update owns it", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const olderAdd = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 3 }],
+    });
+    const newerUpdate = mockUpdateCart({
+      lines: [{ id: plainA.id, quantity: 2 }],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(2, [{ id: `${plainA.id}?cart=c1`, quantity: 2 }]),
+      warnings: [
+        {
+          code: "MERCHANDISE_NOT_ENOUGH_STOCK",
+          target: `${plainA.id}?cart=c1`,
+          message: "Only 2 available",
+        },
+      ],
+    });
+    await olderAdd;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: plainA.id, quantity: 2 }]);
+    expect(store.getState().errors.lines.get(plainA.id)?.warnings).toEqual([
+      { code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Only 2 available" },
+    ]);
+    expect(store.getState().errors.lines.get(`${plainA.id}?cart=c1`)).toBeUndefined();
+    expect(store.getState().errors.cart.warnings).toEqual([]);
+
+    resolveUpdate(1, serverCart(2, [{ id: `${plainA.id}?cart=c2`, quantity: 2 }]));
+    await newerUpdate;
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(store.getState().errors.lines.get(plainA.id)?.warnings).toEqual([
+      { code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Only 2 available" },
+    ]);
+
+    const followUp = mockUpdateCart({
+      lines: [{ id: plainA.id, quantity: 1 }],
+    });
+    expect(store.getState().errors.lines.get(plainA.id)).toBeUndefined();
+    resolveUpdate(2, serverCart(1, [{ id: plainA.id, quantity: 1 }]));
+    await followUp;
+  });
+
+  it("routes duplicate-add warnings onto the retained line ID when the server suffixes the line ID", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const duplicateAdd = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_123, quantity: 2 },
+      ],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(1, [{ id: `${plainA.id}?cart=c1`, quantity: 1 }]),
+      warnings: [
+        {
+          code: "MERCHANDISE_NOT_ENOUGH_STOCK",
+          target: `${plainA.id}?cart=c1`,
+          message: "Only 1 available",
+        },
+      ],
+    });
+    await duplicateAdd;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: plainA.id, quantity: 1 }]);
+    expect(store.getState().errors.lines.get(plainA.id)?.warnings).toEqual([
+      { code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Only 1 available" },
+    ]);
+    expect(store.getState().errors.lines.get(`${plainA.id}?cart=c1`)).toBeUndefined();
+
+    const followUp = mockUpdateCart({
+      lines: [{ id: plainA.id, quantity: 1 }],
+    });
+    expect(store.getState().errors.lines.get(plainA.id)).toBeUndefined();
+    resolveUpdate(1, serverCart(1, [{ id: plainA.id, quantity: 1 }]));
+    await followUp;
+  });
+
+  it("keeps duplicate-add stock warnings attached when revalidation adopts the suffixed server line ID", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const suffixedId = `${plainA.id}?cart=c1`;
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const duplicateAdd = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_123, quantity: 2 },
+      ],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(1, [{ id: suffixedId, quantity: 1 }]),
+      warnings: [
+        {
+          code: "MERCHANDISE_NOT_ENOUGH_STOCK",
+          target: suffixedId,
+          message: "Only 1 available",
+        },
+      ],
+    });
+    await duplicateAdd;
+
+    expect(store.getState().errors.lines.get(plainA.id)?.warnings).toEqual([
+      { code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Only 1 available" },
+    ]);
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.resolve({
+      cart: makeCartState({
+        lines: [{ ...plainA, id: suffixedId }],
+        totalQuantity: 1,
+      }),
+    });
+    await vi.waitFor(() =>
+      expect(
+        getCartLines(store.getState().data).map((line) => ({
+          id: line.id,
+          quantity: line.quantity,
+        })),
+      ).toEqual([{ id: suffixedId, quantity: 1 }]),
+    );
+
+    expect(store.getState().errors.lines.get(suffixedId)?.warnings).toEqual([
+      { code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Only 1 available" },
+    ]);
+    expect(store.getState().errors.lines.get(plainA.id)).toBeUndefined();
+    expect(store.getState().errors.cart.warnings).toEqual([]);
+
+    const followUp = mockUpdateCart({
+      lines: [{ id: suffixedId, quantity: 1 }],
+    });
+    expect(store.getState().errors.lines.get(suffixedId)).toBeUndefined();
+    resolveUpdate(1, serverCart(1, [{ id: suffixedId, quantity: 1 }]));
+    await followUp;
+  });
+
+  it("keeps and clears add warnings and indexed errors when revalidation adopts a new cart suffix", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const addSuffixedId = `${plainA.id}?cart=c1`;
+    const refreshedId = `${plainA.id}?cart=c2`;
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const olderAdd = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 3 }],
+    });
+    const newerUpdate = mockUpdateCart({
+      lines: [{ id: plainA.id, quantity: 2 }],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(1, [{ id: addSuffixedId, quantity: 1 }]),
+      userErrors: [
+        {
+          code: "INVALID",
+          field: ["lines", "0", "quantity"],
+          message: "Maximum quantity reached",
+        },
+      ],
+      warnings: [
+        {
+          code: "MERCHANDISE_NOT_ENOUGH_STOCK",
+          target: addSuffixedId,
+          message: "Only 2 available",
+        },
+      ],
+    });
+    await olderAdd;
+
+    expect(store.getState().errors.lines.get(plainA.id)).toEqual({
+      userErrors: [expect.objectContaining({ message: "Maximum quantity reached" })],
+      warnings: [{ code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Only 2 available" }],
+    });
+
+    resolveUpdate(1, serverCart(2, [{ id: refreshedId, quantity: 2 }]));
+    await newerUpdate;
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+    refresh.resolve({
+      cart: makeCartState({
+        lines: [{ ...plainA, id: refreshedId, quantity: 2 }],
+        totalQuantity: 2,
+      }),
+    });
+    await vi.waitFor(() =>
+      expect(
+        getCartLines(store.getState().data).map((line) => ({
+          id: line.id,
+          quantity: line.quantity,
+        })),
+      ).toEqual([{ id: refreshedId, quantity: 2 }]),
+    );
+
+    expect(store.getState().errors.lines.get(refreshedId)).toEqual({
+      userErrors: [expect.objectContaining({ message: "Maximum quantity reached" })],
+      warnings: [{ code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Only 2 available" }],
+    });
+    expect(store.getState().errors.lines.get(plainA.id)).toBeUndefined();
+    expect(store.getState().errors.lines.get(addSuffixedId)).toBeUndefined();
+
+    const followUp = mockUpdateCart({
+      lines: [{ id: refreshedId, quantity: 1 }],
+    });
+    expect(store.getState().errors.lines.get(refreshedId)).toBeUndefined();
+    resolveUpdate(2, serverCart(1, [{ id: refreshedId, quantity: 1 }]));
+    await followUp;
+  });
+
+  it("keeps and clears add warnings and indexed errors when revalidation adopts a renamed server line ID", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const renamedId = "gid://shopify/CartLine/renamed";
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const olderAdd = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 3 }],
+    });
+    const newerUpdate = mockUpdateCart({
+      lines: [{ id: plainA.id, quantity: 2 }],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(1, [{ ...plainA, id: renamedId, quantity: 1 }]),
+      userErrors: [
+        {
+          code: "INVALID",
+          field: ["lines", "0", "quantity"],
+          message: "Maximum quantity reached",
+        },
+      ],
+      warnings: [
+        {
+          code: "MERCHANDISE_NOT_ENOUGH_STOCK",
+          target: renamedId,
+          message: "Only 2 available",
+        },
+      ],
+    });
+    await olderAdd;
+
+    expect(store.getState().errors.lines.get(plainA.id)).toEqual({
+      userErrors: [expect.objectContaining({ message: "Maximum quantity reached" })],
+      warnings: [{ code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Only 2 available" }],
+    });
+
+    resolveUpdate(1, serverCart(2, [{ ...plainA, id: renamedId, quantity: 2 }]));
+    await newerUpdate;
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+
+    refresh.resolve({
+      cart: makeCartState({
+        lines: [{ ...plainA, id: renamedId, quantity: 2 }],
+        totalQuantity: 2,
+      }),
+    });
+    await vi.waitFor(() =>
+      expect(
+        getCartLines(store.getState().data).map((line) => ({
+          id: line.id,
+          quantity: line.quantity,
+        })),
+      ).toEqual([{ id: renamedId, quantity: 2 }]),
+    );
+
+    expect(store.getState().errors.lines.get(renamedId)).toEqual({
+      userErrors: [expect.objectContaining({ message: "Maximum quantity reached" })],
+      warnings: [{ code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Only 2 available" }],
+    });
+    expect(store.getState().errors.lines.get(plainA.id)).toBeUndefined();
+
+    const followUp = mockUpdateCart({
+      lines: [{ id: renamedId, quantity: 1 }],
+    });
+    expect(store.getState().errors.lines.get(renamedId)).toBeUndefined();
+    resolveUpdate(2, serverCart(1, [{ ...plainA, id: renamedId, quantity: 1 }]));
+    await followUp;
+  });
+
+  it("routes late superseded add warnings onto the retained line ID", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const olderAdd = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 3 }],
+    });
+    const newerUpdate = mockUpdateCart({
+      lines: [{ id: plainA.id, quantity: 2 }],
+    });
+
+    resolveUpdate(1, serverCart(2, [{ id: plainA.id, quantity: 2 }]));
+    await newerUpdate;
+
+    resolveUpdate(0, {
+      ...serverCart(2, [{ id: `${plainA.id}?cart=c1`, quantity: 2 }]),
+      warnings: [
+        {
+          code: "MERCHANDISE_NOT_ENOUGH_STOCK",
+          target: `${plainA.id}?cart=c1`,
+          message: "Only 2 available",
+        },
+      ],
+    });
+    await olderAdd;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: plainA.id, quantity: 2 }]);
+    expect(store.getState().errors.lines.get(plainA.id)?.warnings).toEqual([
+      { code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Only 2 available" },
+    ]);
+    expect(store.getState().errors.lines.get(`${plainA.id}?cart=c1`)).toBeUndefined();
+  });
+
+  it("keeps add warnings on the adopted suffixed line ID when no pending update retains the old ID", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const add = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 3 }],
+    });
+
+    resolveUpdate(0, {
+      ...serverCart(2, [{ id: `${plainA.id}?cart=c1`, quantity: 2 }]),
+      warnings: [
+        {
+          code: "MERCHANDISE_NOT_ENOUGH_STOCK",
+          target: `${plainA.id}?cart=c1`,
+          message: "Only 2 available",
+        },
+      ],
+    });
+    await add;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: `${plainA.id}?cart=c1`, quantity: 2 }]);
+    expect(store.getState().errors.lines.get(`${plainA.id}?cart=c1`)?.warnings).toEqual([
+      { code: "MERCHANDISE_NOT_ENOUGH_STOCK", message: "Only 2 available" },
+    ]);
+    expect(store.getState().errors.lines.get(plainA.id)).toBeUndefined();
+  });
+
+  it("does not let an overlapping single-line update with a suffixed ID supersede a delayed add", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const olderAdd = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 1 }],
+    });
+    const newerUpdate = mockUpdateCart({
+      lines: [{ id: plainA.id, quantity: 2 }],
+    });
+
+    resolveUpdate(1, serverCart(2, [{ id: `${plainA.id}?cart=c2`, quantity: 2 }]));
+    await newerUpdate;
+
+    resolveUpdate(0, serverCart(2, [{ id: `${plainA.id}?cart=c1`, quantity: 2 }]));
+    await olderAdd;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: `${plainA.id}?cart=c1`, quantity: 2 }]);
+    expect(store.getState().data.totalQuantity).toBe(2);
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: `${plainA.id}?cart=c1`, quantity: 2 }]);
+    expect(store.getState().data.totalQuantity).toBe(2);
+  });
+
+  it("applies confirmed duplicate plain add quantities while an unrelated cart note save is in flight", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const updatedPlainA = { ...plainA, quantity: 4 };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA], totalQuantity: 1 }));
+
+    const noteSave = mockUpdateCart({ note: "Leave at door" });
+    const duplicateAdd = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_123, quantity: 2 },
+      ],
+    });
+
+    resolveUpdate(1, serverResult({ lines: [updatedPlainA], totalQuantity: 4 }));
+    await duplicateAdd;
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: plainA.id, quantity: 4 }]);
+    expect(store.getState().data.totalQuantity).toBe(4);
+    expect(store.getState().data.note).toBe("Leave at door");
+
+    resolveUpdate(
+      0,
+      serverResult({ note: "Leave at door", lines: [updatedPlainA], totalQuantity: 4 }),
+    );
+    await noteSave;
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([{ id: plainA.id, quantity: 4 }]);
+    expect(store.getState().data.totalQuantity).toBe(4);
+    expect(store.getState().data.note).toBe("Leave at door");
+  });
+
+  it("applies confirmed duplicate plain add quantities while updating a different line's quantity", async () => {
+    const plainA = {
+      ...lineWithMerchandise("gid://shopify/CartLine/1", 1, VARIANT_123),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const lineB = {
+      ...lineWithMerchandise("gid://shopify/CartLine/2", 1, VARIANT_456),
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const updatedPlainA = { ...plainA, quantity: 4 };
+    const updatedLineB = { ...lineB, quantity: 3 };
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [plainA, lineB], totalQuantity: 2 }));
+
+    const updateB = mockUpdateCart({
+      lines: [{ id: lineB.id, quantity: 3 }],
+    });
+    const duplicateAdd = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_123, quantity: 2 },
+      ],
+    });
+
+    resolveUpdate(1, serverResult({ lines: [updatedPlainA, lineB], totalQuantity: 5 }));
+    await duplicateAdd;
+
+    resolveUpdate(0, serverResult({ lines: [updatedPlainA, updatedLineB], totalQuantity: 7 }));
+    await updateB;
+
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.reject(new Error("Refresh failed"));
+    await vi.waitFor(() => expect(store.getState().errors.network).not.toBeNull());
+
+    expect(
+      getCartLines(store.getState().data).map((line) => ({ id: line.id, quantity: line.quantity })),
+    ).toEqual([
+      { id: plainA.id, quantity: 4 },
+      { id: lineB.id, quantity: 3 },
+    ]);
+    expect(store.getState().data.totalQuantity).toBe(7);
+  });
+
+  it("revalidates a sparse batch rather than duplicating a renamed attributed line", async () => {
+    const gift = {
+      ...lineWithMerchandise("gift", 1, VARIANT_123),
+      attributes: [{ key: "Gift", value: "Yes" }],
+      sellingPlanAllocation: null,
+    };
+    const other = lineWithMerchandise("other", 1, VARIANT_456);
+    const refreshed = [
+      { ...gift, id: "renamed", quantity: 2 },
+      { ...other, quantity: 2 },
+    ];
+    const refresh = createDeferred<{ cart: CartData }>();
+    mockGetCart.mockReturnValue(refresh.promise);
+    store.hydrate(makeCartState({ lines: [gift, other], totalQuantity: 2 }));
+
+    const promise = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1 },
+        { merchandiseId: VARIANT_456, quantity: 1 },
+      ],
+    });
+    resolveUpdate(
+      0,
+      serverCart(4, [
+        { id: "renamed", quantity: 2 },
+        { id: "other", quantity: 2 },
+      ]),
+    );
+    await promise;
+
+    expect(getCartLines(store.getState().data).map((line) => line.id)).toEqual(["gift", "other"]);
+    await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+    refresh.resolve({ cart: makeCartState({ lines: refreshed, totalQuantity: 4 }) });
+    await vi.waitFor(() => expect(getCartLines(store.getState().data)).toEqual(refreshed));
+  });
+
+  it("keeps a rejected add cart-wide when a sparse response only changes the existing gift line's ID suffix", async () => {
+    const gift = {
+      ...lineWithMerchandise("gift", 1, VARIANT_123),
+      attributes: [{ key: "Gift", value: "Yes" }],
+      sellingPlanAllocation: null,
+    };
+    const returned = { ...gift, id: "gift?cart=123" };
+    mockGetCart.mockResolvedValue({ cart: makeCartState({ lines: [returned], totalQuantity: 1 }) });
+    store.hydrate(makeCartState({ lines: [gift], totalQuantity: 1 }));
+    const promise = mockUpdateCart({ lines: [{ merchandiseId: VARIANT_123, quantity: 1 }] });
+    const error = maximumExceeded(0);
+    resolveUpdate(0, {
+      ...serverCart(1, [{ id: returned.id, quantity: 1 }]),
+      userErrors: [error],
+    });
+    await promise;
+
+    expect(store.getState().errors.cart.userErrors).toEqual([error]);
+    expect(store.getState().errors.lines.size).toBe(0);
+    await vi.waitFor(() => expect(getCartLines(store.getState().data)).toEqual([returned]));
+  });
+
+  it.each(["complete", "sparse"])(
+    "keeps an error cart-wide when a %s response increments an unclaimed attributed line beside a plain line",
+    async (response) => {
+      const attributes = [{ key: "Gift", value: "Yes" }];
+      const plainId = "gid://shopify/CartLine/plain";
+      const attributedId = "gid://shopify/CartLine/attributed";
+      const secondId = "gid://shopify/CartLine/second";
+      const plain = {
+        ...lineWithMerchandise(plainId, 3, VARIANT_123),
+        attributes: [],
+        sellingPlanAllocation: null,
+      };
+      const attributed = {
+        ...lineWithMerchandise(attributedId, 1, VARIANT_123),
+        attributes,
+        sellingPlanAllocation: null,
+      };
+      const updatedAttributed = { ...attributed, quantity: 2 };
+      const second = {
+        ...lineWithMerchandise(secondId, 1, VARIANT_456),
+        attributes: [],
+        sellingPlanAllocation: null,
+      };
+      const authoritativeCart = makeCartState({
+        lines: [plain, updatedAttributed, second],
+        totalQuantity: 6,
+      });
+      mockGetCart.mockResolvedValue({ cart: authoritativeCart });
+      store.hydrate(makeCartState({ lines: [plain, attributed], totalQuantity: 4 }));
+
+      const promise = mockUpdateCart(
+        {
+          lines: [
+            { merchandiseId: VARIANT_123, quantity: 5, attributes },
+            { merchandiseId: VARIANT_456, quantity: 1 },
+          ],
+        },
+        {
+          event: {
+            lines: [
+              { merchandiseId: VARIANT_123, quantity: 5 },
+              { merchandiseId: VARIANT_456, quantity: 1 },
+            ],
+          },
+        },
+      );
+      resolveUpdate(0, {
+        cart:
+          response === "complete"
+            ? authoritativeCart
+            : makeCartState({
+                lines: [plain, makeLine({ id: attributedId, quantity: 2 }), second],
+                totalQuantity: 6,
+              }),
+        userErrors: [{ code: "INVALID", message: "Limited stock", field: ["lines", "0"] }],
+      });
+      await promise;
+
+      await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() =>
+        expect(getCartLines(store.getState().data)).toEqual([plain, updatedAttributed, second]),
+      );
+      expect(store.getState().errors.lines.has(plainId)).toBe(false);
+      expect(store.getState().errors.lines.has(attributedId)).toBe(false);
+      expect(store.getState().errors.cart.userErrors).toEqual([
+        { code: "INVALID", message: "Limited stock", field: ["lines", "0"] },
+      ]);
+    },
+  );
+
+  it("keeps empty attributes equivalent to omitted attributes for optimistic additions", async () => {
+    const existing = lineWithMerchandise("existing", 3, VARIANT_123);
+    const other = lineWithMerchandise("other", 1, VARIANT_456);
+    store.hydrate(makeCartState({ lines: [existing, other], totalQuantity: 4 }));
+    const promise = mockUpdateCart({
+      lines: [{ merchandiseId: VARIANT_123, quantity: 2, attributes: [] }],
+    });
+    expect(getCartLines(store.getState().data)[0].quantity).toBe(5);
+    expect(store.getState().data.totalQuantity).toBe(6);
+    expect(store.getState().pending.lines).toContain("existing");
+    resolveUpdate(
+      0,
+      serverResult({ lines: [{ ...existing, quantity: 5 }, other], totalQuantity: 6 }),
+    );
+    await promise;
+    expect(getCartLines(store.getState().data)[0].quantity).toBe(5);
+    expect(mockGetCart).not.toHaveBeenCalled();
+  });
+
+  it("does not revalidate a rejected addition when the response has no new lines", async () => {
+    const lines = [
+      lineWithMerchandise("existing", 1, VARIANT_456),
+      makeLine({ id: "other", quantity: 1 }),
+    ];
+    store.hydrate(makeCartState({ lines, totalQuantity: 2 }));
+    const promise = mockUpdateCart({
+      lines: [
+        { merchandiseId: VARIANT_123, quantity: 1, attributes: [{ key: "Gift", value: "Yes" }] },
+      ],
+    });
+    resolveUpdate(0, {
+      ...serverResult({ lines, totalQuantity: 2 }),
+      userErrors: [{ code: "INVALID", message: "Unavailable", field: ["lines", "0"] }],
+    });
+    await promise;
+    await nextTick();
+    expect(getCartLines(store.getState().data)).toEqual(lines);
+    expect(store.getState().data.totalQuantity).toBe(2);
+    expect(mockGetCart).not.toHaveBeenCalled();
+  });
+
+  it.each(["existing", "new"])(
+    "still infers a single response line without merchandise under an %s ID",
+    async (responseId) => {
+      const existing = responseId === "existing" ? [makeLine({ id: "existing", quantity: 3 })] : [];
+      store.hydrate(makeCartState({ lines: existing, totalQuantity: existing.length ? 3 : 0 }));
+      const promise = mockUpdateCart({
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 2, attributes: [{ key: "Gift", value: "Yes" }] },
+        ],
+      });
+      const returned = makeLine({ id: responseId, quantity: existing.length ? 5 : 2 });
+      resolveUpdate(0, serverResult({ lines: [returned], totalQuantity: returned.quantity }));
+      await promise;
+      expect(getCartLines(store.getState().data)).toEqual([returned]);
+      expect(mockGetCart).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not assign a rejected addition to a single response line with different merchandise", async () => {
+    const existing = lineWithMerchandise("existing", 3, VARIANT_456);
+    store.hydrate(makeCartState({ lines: [existing], totalQuantity: 3 }));
+    const promise = mockUpdateCart({ lines: [{ merchandiseId: VARIANT_123, quantity: 1 }] });
+    resolveUpdate(0, {
+      ...serverResult({ lines: [existing], totalQuantity: 3 }),
+      userErrors: [{ code: "INVALID", message: "Unavailable", field: ["lines", "0"] }],
+    });
+    await promise;
+    expect(getCartLines(store.getState().data)).toEqual([existing]);
+    expect(store.getState().errors.lines.has("existing")).toBe(false);
+    expect(store.getState().errors.cart.userErrors).toEqual([
+      { code: "INVALID", message: "Unavailable", field: ["lines", "0"] },
+    ]);
+    expect(mockGetCart).not.toHaveBeenCalled();
+  });
+
+  it.each(["gid://shopify/CartLine/1", "gid://shopify/CartLine/1?cart=123"])(
+    "does not assign a rejected attributed addition to a single existing plain line of the same merchandise under %s",
+    async (returnedId) => {
+      const existing = {
+        ...lineWithMerchandise("gid://shopify/CartLine/1", 3, VARIANT_123),
+        attributes: [],
+        sellingPlanAllocation: null,
+      };
+      const returnedExisting = {
+        ...lineWithMerchandise(returnedId, 3, VARIANT_123),
+        attributes: [],
+        sellingPlanAllocation: null,
+      };
+      const authoritativeCart = makeCartState({ lines: [returnedExisting], totalQuantity: 3 });
+      mockGetCart.mockResolvedValue({ cart: authoritativeCart });
+      store.hydrate(makeCartState({ lines: [existing], totalQuantity: 3 }));
+      const promise = mockUpdateCart({
+        lines: [
+          { merchandiseId: VARIANT_123, quantity: 1, attributes: [{ key: "Gift", value: "Yes" }] },
+        ],
+      });
+      resolveUpdate(0, {
+        cart: authoritativeCart,
+        userErrors: [{ code: "INVALID", message: "Unavailable", field: ["lines", "0"] }],
+      });
+      await promise;
+      if (returnedId === existing.id) {
+        await nextTick();
+        expect(mockGetCart).not.toHaveBeenCalled();
+      } else {
+        await vi.waitFor(() => expect(mockGetCart).toHaveBeenCalledTimes(1));
+      }
+      expect(getCartLines(store.getState().data)).toEqual([returnedExisting]);
+      expect(store.getState().errors.lines.has("gid://shopify/CartLine/1")).toBe(false);
+      expect(store.getState().errors.lines.has(returnedId)).toBe(false);
+      expect(store.getState().errors.cart.userErrors).toEqual([
+        { code: "INVALID", message: "Unavailable", field: ["lines", "0"] },
+      ]);
+    },
+  );
 
   it("matching merchandiseId: optimistically increments quantity and marks pending", async () => {
     store.hydrate(
