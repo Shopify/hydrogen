@@ -1,10 +1,20 @@
 import type { Page } from "playwright-core";
 
+import {
+  needsInterview,
+  runDebrief,
+  shouldDebrief,
+  type Debrief,
+  type DebriefInput,
+  type FrictionNote,
+  type Interview,
+} from "./agent/debrief.ts";
 import type { ModelConfig } from "./agent/model-config.ts";
 import type { ObjectiveInput } from "./agent/objective.ts";
 import {
   attachStagehand,
   type AgentOutcome,
+  type AgentStep,
   type StagehandAgent,
 } from "./agent/stagehand-agent.ts";
 import { errorMessage, untilAborted } from "./async.ts";
@@ -13,6 +23,7 @@ import {
   type CheckoutNavigation,
 } from "./browser/checkout-navigation.ts";
 import { createBrowserSession } from "./browser/session.ts";
+import { recordScreenshots, type TestCapture } from "./report/capture.ts";
 import type { Pin } from "./shopify/catalog.ts";
 import { observeStandardEvents, type RecordedStandardEvent } from "./shopify/standard-events.ts";
 import type { StorefrontContext } from "./shopify/storefront.ts";
@@ -26,17 +37,29 @@ import {
 const NAVIGATION_DEADLINE_MS = 30_000;
 const READY_TIMEOUT_MS = 15_000;
 
+/**
+ * The fields of a result whose agent run returned: the agent outcome, the friction notes of the
+ * debrief, and, when the debrief also asked why the agent did not finish, its `interview`.
+ * `friction` is absent when the debrief was not measured (it failed, an interrupt came, or the run
+ * ended before the verdict), and `[]` when it found nothing. The debrief never changes the status.
+ */
+export type AgentFields = {
+  agent: AgentOutcome;
+  friction?: FrictionNote[];
+  interview?: Interview;
+};
+type NoAgentFields = { agent?: never; friction?: never; interview?: never };
+
 type Indeterminate<P> = {
   status: "indeterminate";
   reason: string;
   context?: StorefrontContext;
   pinned?: P;
-  agent?: AgentOutcome;
-};
+} & (AgentFields | NoAgentFields);
 
 type AgentRunResult =
-  | { status: "pass" | "fail"; reason: string; agent: AgentOutcome }
-  | { status: "indeterminate"; reason: string; agent?: AgentOutcome };
+  | ({ status: "pass" | "fail"; reason: string } & AgentFields)
+  | ({ status: "indeterminate"; reason: string } & (AgentFields | NoAgentFields));
 
 type StorefrontPin<P> =
   | { status: "pinned"; context: StorefrontContext; pinned: P }
@@ -48,13 +71,12 @@ export type Log = (line: string) => void;
 
 /** The result of one test that pins `P`. The JSON result line adds the test name as its first key. */
 export type RunResult<P> =
-  | {
+  | ({
       status: "pass" | "fail";
       reason: string;
       context: StorefrontContext;
       pinned: P;
-      agent: AgentOutcome;
-    }
+    } & AgentFields)
   | { status: "skipped"; reason: string; context: StorefrontContext }
   | Indeterminate<P>;
 
@@ -89,7 +111,12 @@ export type TestDefinition<P> = {
   verify: (input: VerifyInput, pinned: P) => Promise<Verdict>;
 };
 
-/** Runs the test `test` with its `definition`: the pin, then the agent run and the verdict. */
+/**
+ * Runs the test `test` with its `definition`: the pin, then the agent run, the verdict, and, with
+ * `debrief`, the debrief. With `capture` (the journey report only), it also fills `capture` with
+ * each step, its screenshot, and the final page. With `stepLog`, it adds each redacted agent step
+ * to it as the step ends, without a screenshot.
+ */
 export async function runTest<P>(
   url: URL,
   test: string,
@@ -99,6 +126,9 @@ export async function runTest<P>(
   interrupt: AbortSignal,
   progress: Log,
   warn: Log,
+  debrief: boolean,
+  capture?: TestCapture,
+  stepLog?: AgentStep[],
 ): Promise<RunResult<P>> {
   const storefront = await pinFromStorefront(
     url,
@@ -110,11 +140,26 @@ export async function runTest<P>(
   );
   if (storefront.status !== "pinned") return storefront;
   const { context, pinned } = storefront;
-  const run = await runAgent(url, definition, context, pinned, model, interrupt, progress, warn);
+  const run = await runAgent(
+    url,
+    definition,
+    context,
+    pinned,
+    model,
+    interrupt,
+    progress,
+    warn,
+    debrief,
+    capture,
+    stepLog,
+  );
+  // Two identical branches for type narrowing: pass and fail keep `agent` required.
   if (run.status === "indeterminate") {
-    return { status: run.status, reason: run.reason, context, pinned, ...agentField(run.agent) };
+    const { status, reason, ...agentFields } = run;
+    return { status, reason, context, pinned, ...agentFields };
   }
-  return { status: run.status, reason: run.reason, context, pinned, agent: run.agent };
+  const { status, reason, ...agentFields } = run;
+  return { status, reason, context, pinned, ...agentFields };
 }
 
 /**
@@ -153,8 +198,10 @@ async function pinFromStorefront<P>(
  * `stopWhen` stops the agent run. Then it confirms the Stagehand detach:
  * after that the agent cannot act, but a tool call already in progress at the stop can finish
  * before it. Then the test's `verify` decides the verdict from the recorded data, and, when that
- * data cannot decide alone, from whether the agent confirmed completion. Always detaches Stagehand
- * and closes the browser before it returns.
+ * data cannot decide alone, from whether the agent confirmed completion. With `debrief`, the
+ * debrief then adds `friction` (and `interview`); an interrupt drops them. With `capture`, it
+ * also records each step with a screenshot after it, and a screenshot of the final page. Always
+ * detaches Stagehand and closes the browser before it returns.
  */
 async function runAgent<P>(
   storefrontUrl: URL,
@@ -165,41 +212,55 @@ async function runAgent<P>(
   interrupt: AbortSignal,
   progress: Log,
   warn: Log,
+  debrief: boolean,
+  capture: TestCapture | undefined,
+  stepLog: AgentStep[] | undefined,
 ): Promise<AgentRunResult> {
   const url = definition.startUrl(storefrontUrl, pinned);
   progress(`Opening ${url.href}`);
   const starting = createBrowserSession(undefined, { signal: interrupt });
   let attaching: Promise<StagehandAgent> | undefined;
   let agentOutcome: AgentOutcome | undefined;
+  // Only with the report: the step screenshots.
+  let recorder: ReturnType<typeof recordScreenshots> | undefined;
   try {
     const session = await starting;
     const log = await untilAborted(observeStandardEvents(session.page), interrupt);
     const checkout = observeCheckoutNavigation(session.page);
+    // The stop rule of the test stops the agent. This is separate from the interrupt. The recorder
+    // drops a step screenshot that ends after the stop.
+    const stop = new AbortController();
+    // Before the first navigation, so that the recorder sees every popup.
+    if (capture !== undefined) recorder = recordScreenshots(session.page, capture, stop.signal);
     attaching = attachStagehand(session.cdpUrl);
     const agent = await untilAborted(attaching, interrupt);
     await openPage(session.page, url, interrupt);
     progress("Running the agent task.");
     // Only events received from now on count.
     const agentStart = log.events.length;
-    // The stop rule of the test stops the agent. This is separate from the interrupt.
-    const stop = new AbortController();
     const decided = (): boolean => definition.stopWhen(log.events, agentStart, checkout.first);
     log.onceWhen(decided, () => stop.abort());
     checkout.onRecorded(() => {
       if (!stop.signal.aborted && decided()) stop.abort();
     });
+    // The debrief also gets the task text.
+    const task = definition.task({ pinned, context });
     // An early end (step limit, deadline, error) still goes to the verdict. An interrupt throws.
-    agentOutcome = await agent.run({
+    const {
+      outcome,
+      steps,
+      failed = false,
+    } = await agent.run({
       page: session.page,
-      task: definition.task({ pinned, context }),
+      task,
       model,
       interrupt,
       stop: stop.signal,
       stopReason: definition.stopReason,
+      onStep: onEachStep(stepLog, recorder),
     });
-    progress(
-      agentOutcome.completed ? "The agent completed." : `The agent ended: ${agentOutcome.reason}`,
-    );
+    agentOutcome = outcome;
+    progress(outcome.completed ? "The agent completed." : `The agent ended: ${outcome.reason}`);
     // Rejects when the release is not confirmed: the result is then indeterminate.
     await agent.detach();
     // An interrupt during the detach ends the run here: no wait.
@@ -209,7 +270,7 @@ async function runAgent<P>(
         {
           events: log.events,
           agentStart,
-          agentCompleted: agentOutcome.completed,
+          agentCompleted: outcome.completed,
           // The 5-second limits start here, after the confirmed detach.
           waitForOutcomes: async (done) => log.waitFor(done, EVENT_OUTCOME_WAIT_MS, interrupt),
           waitForCheckout: async () =>
@@ -221,10 +282,22 @@ async function runAgent<P>(
       ),
       interrupt,
     );
-    if (verdict.status === "indeterminate") {
-      return { ...indeterminate(verdict.reason, progress), agent: agentOutcome };
-    }
-    return { ...verdict, agent: agentOutcome };
+    // Only the status and the reason of the verdict reach the result.
+    const result =
+      verdict.status === "indeterminate"
+        ? { ...indeterminate(verdict.reason, progress), agent: outcome }
+        : { status: verdict.status, reason: verdict.reason, agent: outcome };
+    // The report's screenshots, while the page is open. The debrief never gets them.
+    await recorder?.finish(interrupt);
+    if (!debrief) return result;
+    // The verdict is final here. The test's own stop reason tells whether the command stopped the
+    // agent, and an agent failure asks no interview. The debrief never turns the verdict into an
+    // error.
+    const askInterview = needsInterview(verdict.status, outcome, definition.stopReason, failed);
+    const input = { model, task, outcome, verdict, steps, askInterview };
+    const answer = await debriefOf(input, interrupt, progress, warn).catch(() => undefined);
+    if (answer === undefined || interrupt.aborted) return result;
+    return { ...result, ...answer };
   } catch (error) {
     return { ...indeterminate(errorMessage(error), progress), ...agentField(agentOutcome) };
   } finally {
@@ -245,7 +318,37 @@ async function runAgent<P>(
       .catch((error: unknown) => {
         warn(`Cleanup failed: ${errorMessage(error)}`);
       });
+    // After a failed detach or an interrupt, the steps still get the screenshots that ended.
+    await recorder?.settle();
   }
+}
+
+/** The `onStep` callback of the agent run: the step log and the report recorder, when present. */
+function onEachStep(
+  stepLog: AgentStep[] | undefined,
+  recorder: ReturnType<typeof recordScreenshots> | undefined,
+): ((step: AgentStep) => void) | undefined {
+  if (stepLog === undefined) return recorder?.onStep;
+  return (step) => {
+    stepLog.push(step);
+    recorder?.onStep(step);
+  };
+}
+
+/**
+ * The debrief of `input`, from text only: it takes no screenshot. `{ friction: [] }` with nothing
+ * to ask. A debrief failure goes to `warn`: the debrief runs in every run, also without `--json`.
+ */
+async function debriefOf(
+  input: DebriefInput,
+  interrupt: AbortSignal,
+  progress: Log,
+  warn: Log,
+): Promise<Debrief | undefined> {
+  if (!shouldDebrief(input.steps, input.askInterview)) return { friction: [] };
+  if (interrupt.aborted) return undefined;
+  progress("Running the debrief.");
+  return runDebrief({ ...input, interrupt, log: warn });
 }
 
 /** Navigates in code, then waits until the page can be observed. Throws when it cannot. */
@@ -288,11 +391,14 @@ function isPageObservable(): boolean {
 }
 
 /** Writes the progress line of an `indeterminate` result, and returns the result. */
-export function indeterminate(reason: string, progress: Log): Indeterminate<never> {
+export function indeterminate(
+  reason: string,
+  progress: Log,
+): { status: "indeterminate"; reason: string } {
   progress(`Indeterminate: ${reason}`);
   return { status: "indeterminate", reason };
 }
 
-function agentField(agent: AgentOutcome | undefined): { agent?: AgentOutcome } {
+function agentField(agent: AgentOutcome | undefined): { agent: AgentOutcome } | NoAgentFields {
   return agent === undefined ? {} : { agent };
 }

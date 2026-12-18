@@ -6,7 +6,9 @@ import { vi, type Mock } from "vitest";
 import {
   attachStagehand,
   type AgentOutcome,
+  type AgentRun,
   type AgentRunInput,
+  type AgentStep,
 } from "../agent/stagehand-agent.ts";
 import { createBrowserSession } from "../browser/session.ts";
 import { observeStandardEvents, StandardEventLog } from "../shopify/standard-events.ts";
@@ -42,6 +44,20 @@ type FakeFrame = { url: () => string };
 const mainFrame: FakeFrame = { url: () => "" };
 /** The `framenavigated` listeners of the current fake page. */
 let frameListeners: Array<(frame: FakeFrame) => void> = [];
+/** The steps that the scripts of the current agent run reported with {@link finishStep}. */
+let reportedSteps: AgentStep[] = [];
+
+/** The bytes of the `n`th screenshot of a fake page, from 1. */
+export function screenshotBytes(n: number): Buffer {
+  return Buffer.from(`screenshot ${n}`);
+}
+
+/** One agent step, for the journey report. */
+export const REPORT_STEP: AgentStep = {
+  step: 1,
+  text: "The first click did not work, so I will try again.",
+  actions: ["act: click the Add to cart button"],
+};
 
 /** What one agent run does in the page, in order. It can wait, and it can reject. */
 export type Script = (input: AgentRunInput) => void | Promise<void>;
@@ -54,6 +70,7 @@ export function resetFakeAgentRun(): void {
   waits.length = 0;
   current = new StandardEventLog();
   frameListeners = [];
+  reportedSteps = [];
   mainFrame.url = () => "";
 }
 
@@ -71,20 +88,28 @@ export function newLog(): StandardEventLog {
 /**
  * Fake browser session and agent. Each agent run plays the next script of `scripts`; the
  * command's stop then ends the run with the stop reason of the run input, like the real agent
- * module. Else the run returns `outcome`. `onWait` runs when the verdict starts to wait.
+ * module. Else the run returns `outcome`. Each run returns `steps` as its steps, or, without
+ * `steps`, the steps that its scripts reported. Each screenshot returns new bytes (see
+ * {@link screenshotBytes}). `onWait` runs when the verdict starts to wait.
  */
 export function fakeAgentRun({
   page: pageOverrides = {},
   outcome = { completed: true, summary: "Added." },
   scripts = [],
+  steps,
+  agentFailed,
   onWait,
 }: {
   page?: Record<string, ((...args: never[]) => unknown) | undefined>;
   outcome?: AgentOutcome;
   scripts?: Script[];
+  steps?: AgentStep[];
+  /** The run's agent failure marker (`failed` of the run). */
+  agentFailed?: true;
   onWait?: () => void;
 } = {}) {
   let runs = 0;
+  let screenshots = 0;
   const track =
     <T>(name: string, value: T) =>
     async () => {
@@ -95,6 +120,12 @@ export function fakeAgentRun({
   const page: Record<string, Mock> = {
     goto: vi.fn(track("goto", { status: () => 200 })),
     waitForFunction: vi.fn(track("ready", undefined)),
+    // The screenshots of the journey report only: the debrief sends text only.
+    screenshot: vi.fn(async () => {
+      calls.push("screenshot");
+      screenshots += 1;
+      return screenshotBytes(screenshots);
+    }),
     // Only `framenavigated`: the checkout navigation recorder listens to it.
     on: vi.fn((event: string, listener: (frame: FakeFrame) => void) => {
       if (event === "framenavigated") frameListeners.push(listener);
@@ -122,14 +153,19 @@ export function fakeAgentRun({
     return log;
   });
   const agent = {
-    run: vi.fn<(input: AgentRunInput) => Promise<AgentOutcome>>(async (input) => {
+    run: vi.fn<(input: AgentRunInput) => Promise<AgentRun>>(async (input) => {
       calls.push("run");
       input.stop.addEventListener("abort", () => calls.push("stop"), { once: true });
       const script = scripts[runs];
       runs += 1;
       if (script === undefined) throw new Error(`No script for agent run ${runs}.`);
+      reportedSteps = [];
       await script(input);
-      return input.stop.aborted ? { completed: false, reason: input.stopReason } : outcome;
+      return {
+        outcome: input.stop.aborted ? { completed: false, reason: input.stopReason } : outcome,
+        steps: steps ?? reportedSteps,
+        ...(agentFailed === undefined || input.stop.aborted ? {} : { failed: agentFailed }),
+      };
     }),
     detach: vi.fn(track("detach", undefined)),
   };
@@ -142,6 +178,22 @@ export function fakeAgentRun({
     return agent;
   });
   return { session, agent };
+}
+
+/**
+ * Finishes {@link REPORT_STEP}: calls the run's `onStep`, as the real agent does after each step.
+ * The run returns the step when the test gives no `steps`.
+ */
+export const finishStep: Script = (input) => {
+  reportedSteps.push(REPORT_STEP);
+  input.onStep?.(REPORT_STEP);
+};
+
+/** Plays each script in order, in one agent run. */
+export function inOrder(...scripts: Script[]): Script {
+  return async (input) => {
+    for (const script of scripts) await script(input);
+  };
 }
 
 /** Records nothing. */
