@@ -7,15 +7,14 @@ import {
   parseCollectionParams,
   serializeCollectionParams,
 } from "@shopify/hydrogen";
-import { CollectionView } from "@shopify/hydrogen/vue";
 
 import type { ProductCardData } from "~/components/ProductCard.vue";
-import { useCollection, useCollectionForm } from "~/storefront/collection";
+import { useCollection, useCollectionActions, useCollectionForm } from "~/storefront/collection";
+import { isPlainClick } from "~/utils/is-plain-click";
 
 const props = defineProps<{
   title: string;
   description: string | null;
-  collection: { id: string; handle: string };
   products: ProductCardData[];
   availableFilters: AvailableFilter[];
   collectionPath: string;
@@ -33,6 +32,7 @@ const SORT_OPTIONS = [
 ];
 
 const state = useCollection();
+const { toggleFilter, reset } = useCollectionActions();
 const { formProps } = useCollectionForm();
 const fProps = formProps();
 
@@ -90,12 +90,16 @@ for (const bound of ["min", "max"] as const) {
   );
 }
 
-function restoreHistoryPrice() {
+// Discards an unsubmitted price, and shows the price bounds of `filters`.
+function resetPriceDraft(filters: ProductFilter[]) {
   cancelPriceSubmit();
-  const { filters } = parseCollectionParams(new URLSearchParams(window.location.search));
   const price = filters.find((filter) => filter.price)?.price;
   priceDraft.min = String(price?.min ?? "");
   priceDraft.max = String(price?.max ?? "");
+}
+
+function restoreHistoryPrice() {
+  resetPriceDraft(parseCollectionParams(new URLSearchParams(window.location.search)).filters);
 }
 
 let removeNavigationGuard: (() => void) | undefined;
@@ -118,6 +122,20 @@ onBeforeUnmount(() => {
   removeNavigationGuard?.();
   window.removeEventListener("popstate", restoreHistoryPrice);
 });
+
+function removeFilter(event: MouseEvent, filter: ProductFilter) {
+  if (!isPlainClick(event)) return;
+  event.preventDefault();
+  toggleFilter(filter, { history: "push" });
+  resetPriceDraft(state.value.filters);
+}
+
+function clearAll(event: MouseEvent) {
+  if (!isPlainClick(event)) return;
+  event.preventDefault();
+  reset({ history: "push" });
+  resetPriceDraft(state.value.filters);
+}
 
 function onPriceInput(event: Event, bound: "min" | "max") {
   const input = event.target as HTMLInputElement;
@@ -150,7 +168,7 @@ function isMutuallyExclusive(filter: AvailableFilter): boolean {
     filter.type === "BOOLEAN" ||
     filter.values.some((v) => {
       const entries = filterInputToParamEntries(v.input);
-      return entries.length === 1 && entries[0].name === "filter.v.availability";
+      return entries.length === 1 && entries[0]?.name === "filter.v.availability";
     })
   );
 }
@@ -200,7 +218,7 @@ function visibleFilters(filters: AvailableFilter[]) {
 </script>
 
 <template>
-  <main class="mx-auto max-w-[1480px] px-6 py-16 md:py-20">
+  <main id="main-content" tabindex="-1" class="mx-auto max-w-[1480px] px-6 py-16 md:py-20">
     <!-- Header -->
     <header class="max-w-2xl">
       <h1 class="text-6xl font-black tracking-tight md:text-8xl">{{ title }}</h1>
@@ -293,14 +311,16 @@ function visibleFilters(filters: AvailableFilter[]) {
         <!-- Toolbar -->
         <div class="flex items-center justify-between border-b border-black/10 pb-4">
           <div class="flex items-center gap-4">
-            <NuxtLink
+            <!-- A plain link: a click resets the store, and the href serves clicks without
+                 JavaScript or with a modifier key. NuxtLink would navigate before the handler. -->
+            <a
               v-if="hasActiveFilters"
-              :to="collectionPath"
-              @click="restoreHistoryPrice"
+              :href="collectionPath"
+              @click="clearAll"
               class="text-sm text-black/60 underline hover:text-black"
             >
               Clear all
-            </NuxtLink>
+            </a>
             <span role="status" aria-live="polite" aria-atomic="true" class="text-sm text-black/40">
               {{ isLoading ? "Updating..." : "" }}
             </span>
@@ -325,45 +345,43 @@ function visibleFilters(filters: AvailableFilter[]) {
 
         <!-- Active filter chips -->
         <div v-if="hasActiveFilters" class="mt-4 flex flex-wrap gap-2">
-          <NuxtLink
+          <a
             v-for="filter in state.filters"
             :key="JSON.stringify(filter)"
-            :to="filterRemovalHref(filter)"
-            @click="restoreHistoryPrice"
+            :href="filterRemovalHref(filter)"
+            @click="removeFilter($event, filter)"
             class="inline-flex items-center gap-1.5 rounded-full bg-black/5 px-3 py-1 text-sm hover:bg-black/10"
           >
             {{ describeFilter(filter) }}
             <span aria-hidden="true">&times;</span>
-          </NuxtLink>
+          </a>
         </div>
 
-        <CollectionView :collection="collection" :products-count="products.length" class="block">
-          <!-- Product grid -->
-          <section
-            class="mt-8 grid grid-cols-2 gap-x-6 gap-y-12 transition-opacity duration-200 md:grid-cols-3"
-            :class="isLoading ? 'opacity-50' : 'opacity-100'"
-          >
-            <ProductCard
-              v-for="product in products"
-              :key="product.handle"
-              :product="product"
-              context="collection"
-            />
-          </section>
+        <!-- Product grid -->
+        <section
+          class="mt-8 grid grid-cols-2 gap-x-6 gap-y-12 transition-opacity duration-200 md:grid-cols-3"
+          :class="isLoading ? 'opacity-50' : 'opacity-100'"
+        >
+          <ProductCard
+            v-for="product in products"
+            :key="product.handle"
+            :product="product"
+            context="collection"
+          />
+        </section>
 
-          <!-- Empty state -->
-          <div v-if="products.length === 0 && !isLoading" class="mt-16 text-center">
-            <p class="text-lg text-black/60">No products found matching your filters.</p>
-            <NuxtLink
-              v-if="hasActiveFilters"
-              :to="collectionPath"
-              @click="restoreHistoryPrice"
-              class="mt-4 inline-block text-sm font-semibold underline"
-            >
-              Clear all filters
-            </NuxtLink>
-          </div>
-        </CollectionView>
+        <!-- Empty state -->
+        <div v-if="products.length === 0 && !isLoading" class="mt-16 text-center">
+          <p class="text-lg text-black/60">No products found matching your filters.</p>
+          <a
+            v-if="hasActiveFilters"
+            :href="collectionPath"
+            @click="clearAll"
+            class="mt-4 inline-block text-sm font-semibold underline"
+          >
+            Clear all filters
+          </a>
+        </div>
       </div>
     </form>
   </main>

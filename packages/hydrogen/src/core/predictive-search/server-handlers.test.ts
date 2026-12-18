@@ -134,6 +134,10 @@ describe("createPredictiveSearchServerHandlers", () => {
         "cache-control": "public, s-maxage=600",
         "cdn-cache-control": "public, s-maxage=600",
       });
+      headers.append(
+        "set-cookie",
+        "_shopify_essential=refreshed-session; Path=/; HttpOnly; Secure",
+      );
       mockFetch.mockResolvedValueOnce(mockGqlResponse({ predictiveSearch: MOCK_ITEMS }, headers));
       const request = createPredictiveSearchRequest();
       const handlers = createPredictiveSearchServerHandlers();
@@ -152,6 +156,29 @@ describe("createPredictiveSearchServerHandlers", () => {
       expect(new Headers(result.headers).get("server-timing")).toBeNull();
       expect(new Headers(result.headers).get("cache-control")).toBe("public, s-maxage=600");
       expect(new Headers(result.headers).get("cdn-cache-control")).toBe("public, s-maxage=600");
+      expect(new Headers(result.headers).getSetCookie()).toEqual([]);
+    });
+  });
+
+  describe("response headers", () => {
+    it("keeps Shopify cookies off the response so it stays cacheable", async () => {
+      const headers = new Headers({ "cache-control": "public, s-maxage=600" });
+      headers.append(
+        "set-cookie",
+        "_shopify_essential=refreshed-session; Path=/; HttpOnly; Secure",
+      );
+      mockFetch.mockResolvedValueOnce(mockGqlResponse({ predictiveSearch: MOCK_ITEMS }, headers));
+
+      const result = await handlePredictiveSearchRequest(
+        new Request("https://my-app.com/api/predictive-search?q=snow", {
+          headers: { cookie: "_shopify_essential=existing-session" },
+        }),
+      );
+
+      assert(result, "expected a response");
+      expect(result.status).toBe(200);
+      expect(result.headers.getSetCookie()).toEqual([]);
+      expect(result.headers.get("cache-control")).toBe("public, s-maxage=600");
     });
   });
 

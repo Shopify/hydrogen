@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { CartLine } from '@shopify/hydrogen';
 
-	import { cartState } from '$lib/cart';
+	import { cartState } from '#lib/cart.ts';
 
 	const errors = cartState((s) => s.errors);
 	const lines = cartState((s) => s.data.lines.nodes);

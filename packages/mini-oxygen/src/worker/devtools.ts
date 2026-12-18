@@ -59,6 +59,12 @@ export function createInspectorProxy(
    * Whether the connected debugger is running in the browser (e.g. DevTools).
    */
   let isDevToolsInBrowser = false;
+  /**
+   * Whether the attached debugger requested `Runtime.disable`. MiniOxygen keeps
+   * the underlying workerd Runtime domain enabled for terminal logging and
+   * emulates disabled semantics toward the debugger client.
+   */
+  let isDebuggerRuntimeDisabled = false;
 
   const sourceMapPath = newInspectorConnection.sourceMapPath;
   const sourceMapPathname = '/__index.js.map';
@@ -222,6 +228,7 @@ export function createInspectorProxy(
     } else {
       debuggerWs?.removeEventListener('message', sendMessageToInspector);
       debuggerWs = ws;
+      isDebuggerRuntimeDisabled = false;
 
       const inspectorWs = inspector.ws;
       const pendingDebuggerMessages: MessageEvent[] = [];
@@ -258,6 +265,7 @@ export function createInspectorProxy(
         debuggerWs?.removeEventListener('message', bufferDebuggerMessage);
         inspectorWs.removeEventListener('open', startForwardingToInspector);
         debuggerWs = undefined;
+        isDebuggerRuntimeDisabled = false;
       });
 
       // Flush any buffered messages
@@ -307,10 +315,36 @@ export function createInspectorProxy(
   }
 
   function sendMessageToInspector(event: MessageEvent) {
+    const message = parseCdpMessage(event.data);
+    if (message?.method === 'Runtime.disable') {
+      isDebuggerRuntimeDisabled = true;
+      if (typeof message.id === 'number') {
+        debuggerWs?.send(JSON.stringify({id: message.id, result: {}}));
+      }
+      return;
+    }
+
+    if (message?.method === 'Runtime.enable') {
+      isDebuggerRuntimeDisabled = false;
+    }
+
     inspector.ws.send(event.data);
   }
 
   function sendMessageToDebugger(event: MessageEvent) {
+    const message = parseCdpMessage(event.data);
+    if (typeof message?.id === 'number' && message.id < 0) {
+      return;
+    }
+
+    if (
+      isDebuggerRuntimeDisabled &&
+      typeof message?.method === 'string' &&
+      message.method.startsWith('Runtime.')
+    ) {
+      return;
+    }
+
     if (isDevToolsInBrowser) {
       event = enhanceDevToolsEvent(event, sourceMapURL);
     }
@@ -380,6 +414,20 @@ function isAllowedInspectorWebSocketOrigin(
   if (!originHeader) return !userAgentHeader;
 
   return isAllowedInspectorOrigin(originHeader);
+}
+
+function parseCdpMessage(
+  data: unknown,
+): {id?: number; method?: string} | undefined {
+  if (typeof data !== 'string') return undefined;
+
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (typeof parsed !== 'object' || parsed === null) return undefined;
+    return parsed as {id?: number; method?: string};
+  } catch {
+    return undefined;
+  }
 }
 
 function enhanceDevToolsEvent(event: MessageEvent, sourceMapUrl: string) {

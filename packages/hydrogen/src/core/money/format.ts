@@ -378,7 +378,9 @@ class FormattedMoneyRangeValue implements FormattedMoneyRange {
 /**
  * Formats a price or a price range for display. Pass a `MoneyV2` price, or an array of `MoneyV2` prices in one currency for a range, with the active market's locale.
  *
- * The returned object converts to the formatted string in template literals and string concatenation. For custom price layouts, read the parts of the formatted price. A range shows the lowest and highest prices. When every price in the range matches, the output shows one price.
+ * Use the result's `localizedString` or call its `toString()` method when you need text. React rejects the result object as a child. Pass the formatted text instead. For a custom layout of a single price, use structured fields such as `parts` or `currencySymbol`.
+ *
+ * A range shows the lowest and highest prices. When every price in the range matches, the output shows one price.
  *
  * The function throws an error when an amount isn't numeric, when a range is empty, or when the prices in a range use different currencies.
  *
@@ -395,7 +397,7 @@ export function formatMoney(
 /**
  * @param money A price, or an array of prices in one currency for a range.
  * @param options Locale and display settings.
- * @returns The formatted price or range, which converts to a string in template literals.
+ * @returns A price or range object. Read `localizedString` or call `toString()` for the formatted text.
  */
 export function formatMoney(
   money: MoneyV2 | readonly MoneyV2[],

@@ -95,41 +95,55 @@ describe('start()', () => {
       watch: true,
     });
 
-    let receivedData;
-    await sendRequest(miniOxygen.port, '/html').then((response: any) => {
-      receivedData = response.data;
-    });
-    expect(receivedData).toContain('// MiniOxygen Auto Reload');
+    let eventStream: EventSource | undefined;
 
-    const eventStream = new EventSource(
-      `http://localhost:${miniOxygen.port}/__minioxygen_events`,
-    );
-    const eventsCaught: MessageEvent[] = [];
+    try {
+      let receivedData;
+      await sendRequest(miniOxygen.port, '/html').then((response: any) => {
+        receivedData = response.data;
+      });
+      expect(receivedData).toContain('// MiniOxygen Auto Reload');
 
-    // Wait for the EventSource to connect and receive the first message
-    await new Promise<void>((resolve) => {
+      eventStream = new EventSource(
+        `http://localhost:${miniOxygen.port}/__minioxygen_events`,
+      );
+      const eventsCaught: MessageEvent[] = [];
+      let resolveConnected: (() => void) | undefined;
+      let resolveReload: (() => void) | undefined;
+      const connected = new Promise<void>((resolve) => {
+        resolveConnected = resolve;
+      });
+      const reloaded = new Promise<void>((resolve) => {
+        resolveReload = resolve;
+      });
+
       eventStream.addEventListener('message', (event: MessageEvent) => {
         eventsCaught.push(event);
         if (event.data === 'connected') {
-          resolve();
+          resolveConnected?.();
+        } else if (event.data === 'reload') {
+          resolveReload?.();
         }
       });
-    });
 
-    // Now that we're connected, update the worker
-    await fixture.updateWorker();
+      // Wait for the EventSource to connect and receive the first message
+      await waitWithTimeout(connected, 10_000, 'connected');
 
-    // Wait for the reload event
-    await new Promise((resolve, _reject) => {
-      setTimeout(() => resolve(null), 1000); // Increased from 500ms to 1000ms for CI
-    });
+      // Now that we're connected, update the worker and wait for the reload event
+      await fixture.updateWorker();
+      await waitWithTimeout(reloaded, 10_000, 'reload');
 
-    expect(eventsCaught.length).toBe(2);
-    expect(eventsCaught[0].data).toBe('connected');
-    expect(eventsCaught[1].data).toBe('reload');
+      // Keep listening past one file-watcher debounce interval (200ms) so duplicate
+      // reload events from the same file change are still caught.
+      await new Promise((resolve) => setTimeout(resolve, 300));
 
-    eventStream.close();
-    await miniOxygen.close();
+      expect(eventsCaught.length).toBe(2);
+      expect(eventsCaught[0].data).toBe('connected');
+      expect(eventsCaught[1].data).toBe('reload');
+    } finally {
+      eventStream?.close();
+      await miniOxygen.close();
+    }
   });
 
   it('adds the nonce found in response headers to the auto-reload scripts', async () => {
@@ -294,6 +308,28 @@ describe('start()', () => {
     await miniOxygen.close();
   });
 
+  it('forwards Sec-Fetch-Mode to the worker', async () => {
+    const miniOxygen = await startServer({
+      ...defaultOptions,
+      log: mockLogger,
+      script:
+        'export default { fetch: (req) =>' +
+        ' Response.json({ secFetchMode: req.headers.get("sec-fetch-mode") })' +
+        '}',
+    });
+
+    try {
+      for (const mode of ['navigate', 'cors', 'no-cors']) {
+        const response = (await sendRequest(miniOxygen.port, '/', {
+          'Sec-Fetch-Mode': mode,
+        })) as {data: string};
+        expect(JSON.parse(response.data)).toEqual({secFetchMode: mode});
+      }
+    } finally {
+      await miniOxygen.close();
+    }
+  });
+
   it('can call dispatchFetch from onRequest', async () => {
     const miniOxygen = await startServer({
       ...defaultOptions,
@@ -404,9 +440,13 @@ export default {
   };
 }
 
-async function sendRequest(port: number, path: string) {
+async function sendRequest(
+  port: number,
+  path: string,
+  headers?: http.OutgoingHttpHeaders,
+) {
   return new Promise((resolve, _reject) => {
-    http.get(`http://localhost:${port}${path}`, (response) => {
+    http.get(`http://localhost:${port}${path}`, {headers}, (response) => {
       let data = '';
       response
         .on('data', (chunk) => {
@@ -419,6 +459,29 @@ async function sendRequest(port: number, path: string) {
           });
         });
     });
+  });
+}
+
+function waitWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Timed out after ${timeoutMs}ms waiting for ${label} event`));
+    }, timeoutMs);
+
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
   });
 }
 

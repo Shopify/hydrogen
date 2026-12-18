@@ -4,9 +4,8 @@ import {
   createShopifyRouteTemplates,
   defineShopifyRouteTemplates,
   getStandardRoute,
-  matchStandardRouteUrl,
-  resolveStandardRouteUrl,
-} from "./standard-routes/index";
+} from "./index";
+import { matchStandardRouteUrl, resolveStandardRouteUrl } from "./standard-routes/index";
 import {
   applyI18nPathPrefix,
   normalizePathPrefix,
@@ -111,6 +110,20 @@ describe("standard routes", () => {
       "/legal/refund-policy",
     );
     expect(getStandardRoute(routeTemplates, "search", {})).toBe("/find");
+  });
+
+  it("fills configured templates with encoded handles", () => {
+    const routeTemplates = defineShopifyRouteTemplates({
+      collection: "/c/:collectionHandle",
+      product: "/shop/:productHandle/details",
+    });
+
+    expect(getStandardRoute(routeTemplates, "collection", { collectionHandle: "été&co's" })).toBe(
+      "/c/%C3%A9t%C3%A9%26co's",
+    );
+    expect(getStandardRoute(routeTemplates, "product", { productHandle: "a/b?c#d" })).toBe(
+      "/shop/a%2Fb%3Fc%23d/details",
+    );
   });
 
   it("resolves standard route URLs to configured route templates", () => {

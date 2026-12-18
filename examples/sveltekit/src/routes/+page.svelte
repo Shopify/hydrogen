@@ -1,5 +1,5 @@
 <script lang="ts">
-	import ProductCard from '$lib/components/ProductCard.svelte';
+	import ProductCard from '#lib/components/ProductCard.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();

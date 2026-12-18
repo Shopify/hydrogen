@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { cartState, createCartForm } from '$lib/cart';
+	import { cartState, createCartForm } from '#lib/cart.ts';
 
 	const note = cartState((s) => s.data.note ?? '');
 	const pendingNote = cartState((s) => s.pending.note);

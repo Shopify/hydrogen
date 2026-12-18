@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { cartState } from '$lib/cart';
-	import { formatMoney } from '$lib/money';
+	import { cartState } from '#lib/cart.ts';
+	import { formatMoney } from '#lib/money.ts';
 	import ShopPayButton from './ShopPayButton.svelte';
 
 	const totalQuantity = cartState((s) => s.data.totalQuantity);

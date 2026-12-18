@@ -1,18 +1,18 @@
 <script lang="ts">
 	import '../app.css';
 	import { afterNavigate, goto } from '$app/navigation';
-	import { routeTemplates } from '$lib/route-templates';
+	import { routeTemplates } from '#lib/route-templates.ts';
 	import { onMount, tick } from 'svelte';
 	import { defaultI18n } from '@shared/config';
 	import {
 		initializeShopifyScripts,
 		renderShopifyScriptTags,
 	} from '@shopify/hydrogen';
-	import CartDrawer from '$lib/components/CartDrawer.svelte';
-	import Header from '$lib/components/Header.svelte';
-	import Footer from '$lib/components/Footer.svelte';
-	import { AnalyticsEvent, addAnalyticsConsoleDestination, getAnalytics } from '$lib/analytics';
-	import { connectCartStore } from '$lib/cart';
+	import CartDrawer from '#lib/components/CartDrawer.svelte';
+	import Header from '#lib/components/Header.svelte';
+	import Footer from '#lib/components/Footer.svelte';
+	import { AnalyticsEvent, addAnalyticsConsoleDestination, getAnalytics } from '#lib/analytics.ts';
+	import { connectCartStore } from '#lib/cart.ts';
 
 	let { children, data } = $props();
 
@@ -23,9 +23,13 @@
 		}).join('\n')
 	);
 
+	// `goto` rejects a URL that matches none of this app's routes. Load that URL as a full page, as
+	// Hydrogen does when it gets no `navigate` callback.
+	const navigate = (url: string) => goto(url).catch(() => window.location.assign(url));
+
 	onMount(() => {
 		connectCartStore();
-		initializeShopifyScripts({ navigate: goto, routes: routeTemplates });
+		initializeShopifyScripts({ navigate, routes: routeTemplates });
 		const cleanupAnalyticsConsoleDestination = addAnalyticsConsoleDestination();
 		return () => {
 			cleanupAnalyticsConsoleDestination?.();

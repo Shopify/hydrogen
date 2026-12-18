@@ -1,8 +1,4 @@
-import { env as privateEnv } from "$env/dynamic/private";
-import { env as publicEnv } from "$env/dynamic/public";
-import { createCustomerSessionManager, customerSessionHandlers } from "$lib/customer-account";
-import { routeTemplates } from "$lib/route-templates";
-import { getRuntimeEnv } from "@shared/private-env";
+import { MOCK_SHOP, PRIVATE_STOREFRONT_API_TOKEN, PUBLIC_STORE_DOMAIN } from "$app/env/private";
 import { createRequestSessionManager } from "@shared/request-session";
 import { createRequestStorefront } from "@shared/request-storefront";
 import {
@@ -14,8 +10,11 @@ import {
   handleShopifyRedirects,
   handleShopifyRoutes,
 } from "@shopify/hydrogen";
-import type { Handle } from "@sveltejs/kit";
+import type { Handle } from "@sveltejs/kit/hooks";
 import { LRUCache } from "lru-cache";
+
+import { createCustomerSessionManager, customerSessionHandlers } from "#lib/customer-account.ts";
+import { routeTemplates } from "#lib/route-templates.ts";
 
 export const cartHandlers = createCartServerHandlers();
 const storefrontCache = createStorefrontCacheAdapter(
@@ -24,9 +23,8 @@ const storefrontCache = createStorefrontCacheAdapter(
 
 export const handle: Handle = async ({ event, resolve }) => {
   const { requestContext, storefrontClient, storefront } = createRequestStorefront({
-    // `$env/dynamic/private` leaves out `PUBLIC_` keys, and the dev server does not copy `.env`
-    // into `process.env`. Pass both, so that a `PUBLIC_STORE_DOMAIN` in `.env` works in `pnpm dev`.
-    env: getRuntimeEnv({ ...publicEnv, ...privateEnv }),
+    // `src/env.ts` declares these variables. SvelteKit reads them from the environment and `.env`.
+    env: { MOCK_SHOP, PRIVATE_STOREFRONT_API_TOKEN, PUBLIC_STORE_DOMAIN },
     request: event.request,
     cache: storefrontCache,
   });

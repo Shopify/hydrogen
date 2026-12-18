@@ -38,6 +38,17 @@ class MemoryWebCache implements Pick<Cache, "match" | "put" | "delete"> {
   }
 }
 
+class SharedWebCache extends MemoryWebCache {
+  async put(request: Request, response: Response) {
+    const directives = (response.headers.get("cache-control") ?? "")
+      .split(",")
+      .map((directive) => directive.trim().toLowerCase());
+    if (directives.includes("private")) return;
+
+    await super.put(request, response);
+  }
+}
+
 class SlowSetKeyValueCache extends MemoryKeyValueCache {
   readonly setDeferred = Promise.withResolvers<void>();
 
@@ -196,6 +207,36 @@ describe("createRunWithCache", () => {
       strategy,
       value: { ok: true },
     });
+  });
+
+  it("never serves a private result to another caller from a Web Cache that refuses private responses", async () => {
+    const cache = new SharedWebCache();
+    const waitUntil = vi.fn();
+    const runWithCache = createRunWithCache({ cache, waitUntil });
+    const run = vi.fn(async (caller: string) => ({ data: { caller }, shouldCache: true }));
+    const privateStrategy = CacheStrategy({ mode: "private", maxAge: 60 });
+    const publicStrategy = CacheStrategy({ mode: "public", maxAge: 60 });
+
+    await expect(
+      runWithCache({ key: "account", strategy: privateStrategy }, () => run("first")),
+    ).resolves.toEqual({ data: { caller: "first" }, cacheStatus: "miss" });
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+
+    await expect(
+      runWithCache({ key: "account", strategy: privateStrategy }, () => run("second")),
+    ).resolves.toEqual({ data: { caller: "second" }, cacheStatus: "miss" });
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(cache.store.size).toBe(0);
+
+    await runWithCache({ key: "catalog", strategy: publicStrategy }, () => run("first"));
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+
+    await expect(
+      runWithCache({ key: "catalog", strategy: publicStrategy }, () => run("second")),
+    ).resolves.toEqual({ data: { caller: "first" }, cacheStatus: "hit" });
+    expect(cache.store.size).toBe(1);
   });
 
   it("ignores malformed envelopes without a strategy", async () => {

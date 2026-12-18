@@ -155,6 +155,12 @@ export interface PrivateClientOptions<
   fetch?: Fetch;
   /** Your private Storefront API access token. Keep the token out of browser code. `createStorefrontClient` throws an error when the token is missing. */
   privateStorefrontToken: string;
+  /**
+   * Assigns the buyer to checkout rollouts automatically before this client sends a `cartCreate` or `cartLinesAdd` mutation on a write request. Assignment runs once per request, in the buyer's locale, and fails open within one second. Later Storefront API calls share the assigned session; return it with `requestContext.applyResponseHeaders()`.
+   *
+   * `GET` and `HEAD` requests, including page loads, other mutations, and proxy-only cart writes do not start assignment. A form posted to a page without JavaScript is a write request, so its cart add starts assignment. Requires a request context with a request method. Only checkout rollouts are supported.
+   */
+  rollouts?: boolean;
 }
 
 /**

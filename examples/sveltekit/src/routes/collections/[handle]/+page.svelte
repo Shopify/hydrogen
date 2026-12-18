@@ -1,6 +1,6 @@
 <script lang="ts">
-	import CollectionBrowser from '$lib/components/CollectionBrowser.svelte';
-	import { getAnalytics, AnalyticsEvent } from '$lib/analytics';
+	import CollectionBrowser from '#lib/components/CollectionBrowser.svelte';
+	import { getAnalytics, AnalyticsEvent } from '#lib/analytics.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -23,14 +23,12 @@
 	<title>{data.collection.title} — Mock.shop</title>
 </svelte:head>
 
-{#key data.collection.handle}
-	<CollectionBrowser
-		title={data.collection.title}
-		description={data.collection.description}
-		id={data.collection.id}
-		handle={data.collection.handle}
-		dataSearch={data.dataSearch}
-		products={data.collection.products.nodes}
-		availableFilters={data.collection.products.filters}
-	/>
-{/key}
+<CollectionBrowser
+	title={data.collection.title}
+	description={data.collection.description}
+	id={data.collection.id}
+	handle={data.collection.handle}
+	dataSearch={data.dataSearch}
+	products={data.collection.products.nodes}
+	availableFilters={data.collection.products.filters}
+/>

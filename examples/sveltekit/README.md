@@ -3,7 +3,7 @@
 > Development example for exercising Hydrogen APIs in SvelteKit. This is not a starter template.
 > See [`../README.md`](../README.md) for context.
 
-Port of the canonical `examples/core` design to [SvelteKit 2](https://svelte.dev/docs/kit) with [Svelte 5](https://svelte.dev/docs/svelte) (runes mode).
+Port of the canonical `examples/core` design to [SvelteKit 3](https://svelte.dev/docs/kit) with [Svelte 5](https://svelte.dev/docs/svelte) (runes mode).
 
 ## What this demonstrates
 
@@ -77,4 +77,4 @@ These are calls/patterns that would benefit from a `@shopify/hydrogen` helper as
 
 ## Open questions
 
-- **Framework bindings**: this example intentionally uses core primitives directly. If Svelte bindings are added later, compare them against `src/lib/cart.ts`, `src/lib/collection.ts`, and `src/lib/components/ProductPurchasePanel.svelte`.
+- **Framework bindings**: this example intentionally uses core primitives directly. If Svelte bindings are added later, compare them against `src/lib/cart.ts`, `src/lib/components/CollectionBrowser.svelte`, and `src/lib/components/ProductPurchasePanel.svelte`.

@@ -15,6 +15,7 @@ import sourceMapSupport from 'source-map-support';
 import {createServer, MiniOxygenServerOptions} from './server.js';
 import {isO2Verbose} from '../common/debug.js';
 import {OXYGEN_COMPAT_PARAMS} from '../common/compat.js';
+import {getMiniflareDispatchHeaders} from '../common/headers.js';
 
 export type MiniOxygenOptions = {
   sourceMap?: boolean;
@@ -43,6 +44,8 @@ export class MiniOxygen {
   private currentWorkerConfig: any = {};
   private fileWatcher?: fs.FSWatcher;
   private watchedFile?: string;
+  private debounceTimer?: NodeJS.Timeout;
+  private disposed = false;
 
   constructor(
     {sourceMap, globalFetch, ...options}: MiniOxygenOptions,
@@ -130,8 +133,10 @@ export class MiniOxygen {
   async dispatchFetch(request: Request): Promise<Response> {
     // Miniflare's dispatchFetch accepts (input: RequestInfo, init?: RequestInit)
     // We need to pass redirect: 'manual' as part of the init parameter
+    const headers = getMiniflareDispatchHeaders(request);
     const response = await this.miniflare.dispatchFetch(request, {
       redirect: 'manual',
+      headers,
     });
     return response;
   }
@@ -162,8 +167,13 @@ export class MiniOxygen {
       worker.script = fs.readFileSync(scriptPath, 'utf-8');
       // Update the watched file if it changes
       if (this.watchedFile !== scriptPath) {
+        if (this.debounceTimer) {
+          clearTimeout(this.debounceTimer);
+          this.debounceTimer = undefined;
+        }
         if (this.fileWatcher) {
           this.fileWatcher.close();
+          this.fileWatcher = undefined;
         }
         this.watchedFile = scriptPath;
         if (otherOptions.watch) {
@@ -258,20 +268,21 @@ export class MiniOxygen {
   private setupFileWatcher() {
     if (!this.watchedFile) return;
 
-    // Use a debounce timer to avoid multiple rapid reloads
-    let debounceTimer: NodeJS.Timeout | null = null;
-
     this.fileWatcher = watch(this.watchedFile, async (eventType) => {
+      if (this.disposed) return;
       if (eventType === 'change') {
-        if (debounceTimer) clearTimeout(debounceTimer);
+        if (this.debounceTimer) clearTimeout(this.debounceTimer);
 
-        debounceTimer = setTimeout(async () => {
+        this.debounceTimer = setTimeout(async () => {
+          this.debounceTimer = undefined;
+          if (this.disposed) return;
+
           try {
             // Retry reading the file a few times in case of race conditions
             let retries = 3;
             let newScript: string | null = null;
 
-            while (retries > 0 && !newScript) {
+            while (retries > 0 && !newScript && !this.disposed) {
               if (fs.existsSync(this.watchedFile!)) {
                 try {
                   newScript = fs.readFileSync(this.watchedFile!, 'utf-8');
@@ -292,6 +303,8 @@ export class MiniOxygen {
               }
             }
 
+            if (this.disposed) return;
+
             if (!newScript) {
               console.error(
                 'Worker file not found or could not be read:',
@@ -303,7 +316,9 @@ export class MiniOxygen {
             // Call reload with the new script instead of setOptions
             await this.reload({script: newScript});
           } catch (err) {
-            console.error('Error reloading worker:', err);
+            if (!this.disposed) {
+              console.error('Error reloading worker:', err);
+            }
           }
         }, 200); // Increased from 100ms to 200ms for CI environments
       }
@@ -311,8 +326,14 @@ export class MiniOxygen {
   }
 
   async dispose() {
+    this.disposed = true;
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = undefined;
+    }
     if (this.fileWatcher) {
       this.fileWatcher.close();
+      this.fileWatcher = undefined;
     }
     return this.miniflare.dispose();
   }

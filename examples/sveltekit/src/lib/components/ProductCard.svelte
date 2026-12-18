@@ -13,7 +13,7 @@
 <script lang="ts">
 	import { getProductViewAttributes } from '@shopify/hydrogen';
 
-	import { formatMoney } from '$lib/money';
+	import { formatMoney } from '#lib/money.ts';
 
 	let {
 		product,

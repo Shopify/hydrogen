@@ -48,77 +48,114 @@ export interface ErrorProperties {
   stack?: string;
 }
 
+export interface AdditionalInspectorWorker {
+  name: string;
+  sourceMapPath?: string;
+}
+
 /**
- * Creates a connection to the workerd inspector.
+ * Creates a debugger connection and local proxy for the workerd inspector.
+ * Only used when debugging (`debug: true`) is explicitly enabled.
  *
  * The messages are sent via WebSockets following the Chrome DevTools Protocol:
  * @see https://chromedevtools.github.io/devtools-protocol/
  *
- * The inspector connection has two purposes:
- * 1. Attach debuggers to the workerd instance.
- * 2. Ingest logs (e.g. user's `console.log` calls) from workerd into
- *    the main Node.js process, so that we can display them in the terminal.
+ * When enabled, this connection both attaches debuggers to workerd and
+ * forwards worker console logs and exceptions to Node's terminal, including
+ * log-only connections for any other user workers in the runtime.
  *
  * @param options - Options for the inspector.
  * @returns A connector for reconnecting to and closing the inspector.
  */
 export function createInspectorConnector(options: {
   privateInspectorPort: number;
-  publicInspectorPort?: number;
+  publicInspectorPort: number;
   sourceMapPath: string;
   workerName: string;
+  additionalWorkers?: AdditionalInspectorWorker[];
 }) {
-  let inspectorUrl: string | undefined;
   let inspectorConnection: InspectorConnection | undefined;
+  let additionalConnections: InspectorConnection[] = [];
   let inspectorProxy: InspectorProxy | undefined;
+  let currentSourceMapPath = options.sourceMapPath;
+  let currentAdditionalWorkers = options.additionalWorkers ?? [];
+
+  const closeConnections = () => {
+    inspectorConnection?.close();
+    inspectorConnection = undefined;
+
+    for (const connection of additionalConnections) {
+      connection.close();
+    }
+    additionalConnections = [];
+  };
 
   return {
     async close() {
-      inspectorConnection?.close();
+      closeConnections();
       await inspectorProxy?.close();
-      inspectorConnection = undefined;
       inspectorProxy = undefined;
     },
 
-    async reconnect(onBeforeConnect?: () => void | Promise<void>) {
-      inspectorConnection?.close();
+    async reconnect(
+      onBeforeConnect?: () => void | Promise<void>,
+      nextSourceMapPath?: string,
+      nextAdditionalWorkers?: AdditionalInspectorWorker[],
+    ) {
+      if (nextSourceMapPath !== undefined) {
+        currentSourceMapPath = nextSourceMapPath;
+      }
+      if (nextAdditionalWorkers !== undefined) {
+        currentAdditionalWorkers = nextAdditionalWorkers;
+      }
 
-      inspectorUrl ??= await findInspectorUrl(
-        options.privateInspectorPort,
-        options.workerName,
-      );
+      closeConnections();
 
       await onBeforeConnect?.();
 
+      const targets = await fetchInspectorTargets(options.privateInspectorPort);
+      const inspectorUrl = findWorkerInspectorUrl(targets, options.workerName);
+
       inspectorConnection = connectToInspector({
         inspectorUrl,
-        sourceMapPath: options.sourceMapPath,
+        sourceMapPath: currentSourceMapPath,
       });
 
       addInspectorConsoleLogger(inspectorConnection);
 
-      if (options.publicInspectorPort) {
-        if (inspectorProxy) {
-          inspectorProxy.updateInspectorConnection(inspectorConnection);
-        } else {
-          inspectorProxy = createInspectorProxy(
-            options.publicInspectorPort,
-            inspectorConnection,
-          );
-          await inspectorProxy.ready;
-        }
+      for (const worker of currentAdditionalWorkers) {
+        const workerInspectorUrl = targets.find(
+          ({id}) => id === `core:user:${worker.name}`,
+        )?.webSocketDebuggerUrl;
+        if (!workerInspectorUrl) continue;
+
+        const additionalConnection = connectToInspector({
+          inspectorUrl: workerInspectorUrl,
+          sourceMapPath: worker.sourceMapPath,
+        });
+        addInspectorConsoleLogger(additionalConnection);
+        additionalConnections.push(additionalConnection);
+      }
+
+      if (inspectorProxy) {
+        inspectorProxy.updateInspectorConnection(inspectorConnection);
+      } else {
+        inspectorProxy = createInspectorProxy(
+          options.publicInspectorPort,
+          inspectorConnection,
+        );
+        await inspectorProxy.ready;
       }
     },
   };
 }
 
 /**
- * Since a workerd instance can have multiple workers, we need to find the
- * inspector URL for the main worker that runs user code, since that's the
- * worker we want to debug. We use the port number to query all the existing
- * workers and find the one that matches the user worker name.
+ * Fetches all inspector targets exposed by the running workerd instance.
+ * Since a workerd instance can have multiple workers, we query `/json` to
+ * resolve each worker's `core:user:<name>` WebSocket URL.
  */
-async function findInspectorUrl(inspectorPort: number, workerName: string) {
+async function fetchInspectorTargets(inspectorPort: number) {
   try {
     // Fetch the inspector JSON response from the DevTools Inspector protocol
     // https://chromedevtools.github.io/devtools-protocol/#endpoints
@@ -127,15 +164,11 @@ async function findInspectorUrl(inspectorPort: number, workerName: string) {
       await fetch(jsonUrl)
     ).json()) as InspectorWebSocketTarget[];
 
-    const url = body?.find(
-      ({id}) => id === `core:user:${workerName}`,
-    )?.webSocketDebuggerUrl;
-
-    if (!url) {
+    if (!Array.isArray(body)) {
       throw new Error('Unable to find inspector URL');
     }
 
-    return url;
+    return body;
   } catch (error: any) {
     const message =
       'Unable to connect to Worker inspector. Please report this issue.';
@@ -150,6 +183,23 @@ async function findInspectorUrl(inspectorPort: number, workerName: string) {
   }
 }
 
+function findWorkerInspectorUrl(
+  targets: InspectorWebSocketTarget[],
+  workerName: string,
+) {
+  const url = targets.find(
+    ({id}) => id === `core:user:${workerName}`,
+  )?.webSocketDebuggerUrl;
+
+  if (!url) {
+    throw new Error(
+      'Unable to connect to Worker inspector. Please report this issue.\nUnable to find inspector URL',
+    );
+  }
+
+  return url;
+}
+
 export type InspectorConnection = ReturnType<typeof connectToInspector>;
 
 interface InspectorOptions {
@@ -158,7 +208,7 @@ interface InspectorOptions {
    */
   inspectorUrl: string;
   /**
-   * Sourcemap path, so that stacktraces can be interpretted
+   * Sourcemap path, so that stacktraces can be interpreted in DevTools.
    */
   sourceMapPath?: string | undefined;
 }
@@ -166,7 +216,7 @@ interface InspectorOptions {
 function connectToInspector({inspectorUrl, sourceMapPath}: InspectorOptions) {
   /**
    * A simple decrementing id to attach to messages sent to DevTools.
-   * Use negative ids to void collisions with DevTools messages.
+   * Use negative ids to avoid collisions with DevTools messages.
    */
   const messageCounterRef = {value: -1};
   const getMessageId = () => messageCounterRef.value--;
@@ -176,13 +226,20 @@ function connectToInspector({inspectorUrl, sourceMapPath}: InspectorOptions) {
   /**
    * A handle to the interval we run to keep the websocket alive
    */
-  let keepAliveInterval: NodeJS.Timeout;
+  let keepAliveInterval: NodeJS.Timeout | undefined;
 
   /**
    * Test if the websocket is closed
    */
   const isClosed = () =>
     ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING;
+
+  const clearPendingMessages = () => {
+    for (const resolve of pendingMessages.values()) {
+      resolve(undefined);
+    }
+    pendingMessages.clear();
+  };
 
   /**
    * Send a message to the remote websocket
@@ -191,15 +248,12 @@ function connectToInspector({inspectorUrl, sourceMapPath}: InspectorOptions) {
     method: string,
     params?: Request,
   ) => {
-    if (!isClosed()) {
+    if (ws.readyState === WebSocket.OPEN) {
       const id = getMessageId();
+      const promise = new Promise<Response>((resolve) => {
+        pendingMessages.set(id, resolve as (result: unknown) => void);
+      });
 
-      let promiseResolve: ((result: Response) => void) | undefined = undefined;
-      const promise = new Promise<Response>(
-        (resolve) => (promiseResolve = resolve),
-      );
-
-      pendingMessages.set(id, promiseResolve as any);
       ws.send(JSON.stringify({id, method, params}));
       return promise;
     }
@@ -237,7 +291,7 @@ function connectToInspector({inspectorUrl, sourceMapPath}: InspectorOptions) {
     initialProperties: ErrorProperties,
     ro?: Protocol.Runtime.RemoteObject,
   ) {
-    let errorProperties = {...initialProperties};
+    const errorProperties = {...initialProperties};
 
     // The two requests here are based on intercepted messages sent by
     // the DevTools frontend to view the stack.
@@ -260,15 +314,19 @@ function connectToInspector({inspectorUrl, sourceMapPath}: InspectorOptions) {
       ]);
 
       const message = getPropertyValue('message', getPropertiesResponse);
-      if (message?.value) {
+      if (typeof message?.value === 'string') {
         errorProperties.message = message.value;
+      } else if (message?.value !== undefined) {
+        errorProperties.message = String(message.value);
       }
 
       const stack = getPropertyValue('stack', getPropertiesResponse);
-      if (stack?.value) {
+      if (typeof stack?.value === 'string') {
         errorProperties.stack = sourceMapConsumer
           ? formatStack(sourceMapConsumer, stack.value)
           : stack.value;
+      } else if (stack?.value !== undefined) {
+        errorProperties.stack = String(stack.value);
       }
 
       // If this error has a `cause` property, display it
@@ -279,9 +337,9 @@ function connectToInspector({inspectorUrl, sourceMapPath}: InspectorOptions) {
         if (
           cause.subtype === 'error' &&
           sourceMapConsumer &&
-          cause.description !== undefined
+          typeof cause.description === 'string'
         ) {
-          errorProperties.stack = formatStack(
+          errorProperties.cause = formatStack(
             sourceMapConsumer,
             cause.description,
           );
@@ -320,7 +378,9 @@ function connectToInspector({inspectorUrl, sourceMapPath}: InspectorOptions) {
             } else {
               try {
                 errorProperties.stack = JSON.stringify(stack);
-              } catch {}
+              } catch {
+                errorProperties.stack = String(stack);
+              }
             }
           }
         }
@@ -336,7 +396,7 @@ function connectToInspector({inspectorUrl, sourceMapPath}: InspectorOptions) {
     return error;
   }
 
-  // Parse the source-map lazily when required, then store it, so we can we
+  // Parse the source-map lazily when required, then store it, so we can
   // reuse the consumer for different errors without having to parse the map
   // each time. Consumers must be destroyed when no longer needed, so create
   // an abort controller aborted to signal destruction.
@@ -363,12 +423,18 @@ function connectToInspector({inspectorUrl, sourceMapPath}: InspectorOptions) {
           return;
         }
 
-        sourceMapAbortController.signal.addEventListener('abort', () => {
-          sourceMapConsumerPromise = Promise.resolve(undefined);
-          sourceMapConsumer.destroy();
-        });
+        sourceMapAbortController.signal.addEventListener(
+          'abort',
+          () => {
+            sourceMapConsumerPromise = Promise.resolve(undefined);
+            sourceMapConsumer.destroy();
+          },
+          {once: true},
+        );
         return sourceMapConsumer;
-      } catch {}
+      } catch {
+        return undefined;
+      }
     })());
   };
 
@@ -385,6 +451,7 @@ function connectToInspector({inspectorUrl, sourceMapPath}: InspectorOptions) {
 
   ws.once('close', () => {
     clearInterval(keepAliveInterval);
+    clearPendingMessages();
     sourceMapAbortController.abort();
   });
 
@@ -398,6 +465,7 @@ function connectToInspector({inspectorUrl, sourceMapPath}: InspectorOptions) {
     isClosed,
     close: () => {
       clearInterval(keepAliveInterval);
+      clearPendingMessages();
 
       if (!isClosed()) {
         try {

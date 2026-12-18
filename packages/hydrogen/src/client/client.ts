@@ -28,6 +28,12 @@ import {
 import type { ShopifyLocale } from "../core/i18n/types";
 import type { ShopifyRequestContext } from "../core/request-context";
 import { RATE_LIMITED_STATUS } from "../core/request-routing/rate-limit";
+import {
+  assignRollouts,
+  isCartAddMutation,
+  ROLLOUTS_ASSIGN_API_VERSION,
+  type RolloutsAssignSend,
+} from "../core/rollouts/assign";
 import { normalizeStoreDomain } from "../core/url";
 import type { AnyStorefrontQueryString } from "../graphql";
 import { StorefrontApiError, StorefrontTimeoutError } from "./errors";
@@ -119,9 +125,10 @@ export function withStorefrontApiVersion<TOptions extends object>(
  *
  * Pass a request context from `createShopifyRequestContext`. The client forwards the incoming
  * request's cookies and `Sec-GPC` header to the Storefront API, and fills `$country`
- * and `$language` variables from the context's locale. The client reads the request headers once,
- * when you create the client. Create a client for each incoming request, and create a client at
- * module scope only with a static request context.
+ * and `$language` variables from the context's locale. The client reads the request headers from
+ * the context on each call, so a call sends the Shopify session that the context holds at that
+ * moment. Create a client for each incoming request, and create a client at module scope only with
+ * a static request context.
  *
  * Keep private clients in server code, where the token can't reach browsers. The function throws an
  * error when you create either private client type in a browser. The function throws a `TypeError`
@@ -219,22 +226,34 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
   }
 
   const locale = requestContext.locale;
-  const requestHeaders = new Headers(staticHeaders);
-  requestContext.applyStorefrontRequestHeaders(requestHeaders);
 
   if (clientType === "private") {
     const { buyerIp } = requestContext;
     if (!buyerIp) {
       throw new TypeError("requestContext.buyerIp is required for private Storefront API clients");
     }
-    requestHeaders.set(STOREFRONT_BUYER_IP_HEADER, buyerIp);
+    staticHeaders[STOREFRONT_BUYER_IP_HEADER] = buyerIp;
+    if (config.rollouts && requestContext.rolloutsRequest === "unknown") {
+      throw new TypeError(
+        "requestContext must come from a request with a method when the client sets rollouts",
+      );
+    }
   }
 
   async function graphql(
     doc: DocLike | string,
     ...rest: [options?: Record<string, unknown>]
   ): Promise<StorefrontGraphqlResult<DocLike>> {
-    const opts = (rest[0] ?? {}) as {
+    const [result] = await execute(doc, rest[0] ?? {}, false);
+    return result;
+  }
+
+  async function execute(
+    doc: DocLike | string,
+    options: Record<string, unknown>,
+    isRolloutsAssignment: boolean,
+  ): Promise<[result: StorefrontGraphqlResult<DocLike>, sent: number]> {
+    const opts = options as {
       variables?: Record<string, unknown>;
       signal?: AbortSignal;
       cache?: CachingStrategy;
@@ -279,13 +298,14 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
       (signal): signal is AbortSignal => Boolean(signal),
     );
 
-    const earlyAbortSignal = externalSignals.find((signal) => signal.aborted);
-    if (earlyAbortSignal) {
-      throw (
-        earlyAbortSignal.reason ??
-        new DOMException("signal is aborted without reason", "AbortError")
-      );
-    }
+    // Checked before an assignment starts, so a call cancelled before it begins sends nothing.
+    throwIfAborted(externalSignals);
+
+    const rolloutsAssignment = isRolloutsAssignment
+      ? undefined
+      : rollouts && requestContext.rolloutsRequest === "write" && isCartAddMutation(queryText)
+        ? requestContext.prepareRollouts(() => assignRollouts(sendRolloutsAssign))
+        : requestContext.rolloutsAssignmentInFlight();
 
     let requestId: string | undefined;
     let responseHeaders: Headers;
@@ -293,9 +313,16 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
     let status: number;
     let timeoutSignal: AbortSignal | undefined;
 
+    // Started before the wait for an assignment, so the wait counts against the call's timeout.
     if (timeoutInMs > 0) {
       timeoutSignal = AbortSignal.timeout(timeoutInMs);
       externalSignals.push(timeoutSignal);
+    }
+
+    if (rolloutsAssignment) {
+      await settledOrAborted(rolloutsAssignment, externalSignals);
+      if (timeoutSignal?.aborted) throw new StorefrontTimeoutError(timeoutInMs);
+      throwIfAborted(externalSignals);
     }
 
     const toRequestError = (error: unknown): Error => {
@@ -311,13 +338,14 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
       return new StorefrontApiError("SFAPI request failed", { cause: error });
     };
 
-    const headers = new Headers(requestHeaders);
-    if (deferredQuery) headers.set("accept", deferredQuery.accept);
+    const requestHeaders = new Headers(staticHeaders);
+    const sent = requestContext.applyStorefrontRequestHeaders(requestHeaders, isRolloutsAssignment);
+    if (deferredQuery) requestHeaders.set("accept", deferredQuery.accept);
 
     try {
       const init: PlainRequestInit = {
         method: "POST",
-        headers,
+        headers: requestHeaders,
         body: JSON.stringify({ query: queryText, variables }),
         // Never follow redirects: runtimes forward custom Shopify credential headers across
         // origins, so a 3xx fails closed through the redirect check below.
@@ -361,8 +389,8 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
       }
 
       const hydrogenCacheStatus = getHydrogenCacheStatus(responseHeaders);
-      if (hydrogenCacheStatus !== "hit") {
-        requestContext.captureSubrequestHeaders(responseHeaders);
+      if (hydrogenCacheStatus !== "hit" && !isRolloutsAssignment) {
+        requestContext.captureSubrequestHeaders(responseHeaders, sent);
       }
       if (isPrivateResponse(responseHeaders)) {
         requestContext.markResponseAsPersonalized(
@@ -373,7 +401,9 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
       if (!response.ok) {
         const retryAfter = responseHeaders.get("retry-after") ?? undefined;
         // `applyResponseHeaders()` adds the value when the app answers this error with a `429`.
-        if (status === RATE_LIMITED_STATUS) requestContext.captureStorefrontRateLimit?.(retryAfter);
+        if (status === RATE_LIMITED_STATUS && !isRolloutsAssignment) {
+          requestContext.captureStorefrontRateLimit?.(retryAfter);
+        }
         const bodyHint = await response.text().catch(() => "");
         throw new StorefrontApiError(
           `SFAPI responded with ${status}${bodyHint ? `: ${bodyHint.slice(0, 200)}` : ""}`,
@@ -387,9 +417,12 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
           toRequestError,
           errorOptions: { status, requestId, queryText, variables },
         });
-        return result.errors
-          ? { data: result.data, errors: result.errors, headers: responseHeaders }
-          : { data: result.data, headers: responseHeaders };
+        return [
+          result.errors
+            ? { data: result.data, errors: result.errors, headers: responseHeaders }
+            : { data: result.data, headers: responseHeaders },
+          sent,
+        ];
       }
 
       responseText = await response.text();
@@ -421,17 +454,14 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
     // Branch to populate the two arms of the StorefrontGraphqlResult union: callers
     // narrowing on `errors` get a non-null `data` only when no errors are present.
     if (body.errors) {
-      return {
-        data: body.data ?? null,
-        errors: body.errors,
-        headers: responseHeaders,
-      };
+      return [{ data: body.data ?? null, errors: body.errors, headers: responseHeaders }, sent];
     }
-    return {
-      data: body.data,
-      headers: responseHeaders,
-    };
+    return [{ data: body.data, headers: responseHeaders }, sent];
   }
+
+  const rollouts = clientType === "private" ? config.rollouts : undefined;
+  const sendRolloutsAssign: RolloutsAssignSend = (mutation, signal) =>
+    execute(mutation, { signal, [API_VERSION]: ROLLOUTS_ASSIGN_API_VERSION }, true);
 
   const client: StorefrontClient = {
     type: clientType,
@@ -447,6 +477,23 @@ export function createStorefrontClient(args: CreateStorefrontClientArgs): Storef
   if (config.cache) CACHE_ENABLED_GRAPHQL_CLIENTS.add(client.graphql);
 
   return client;
+}
+
+function throwIfAborted(signals: AbortSignal[]): void {
+  const aborted = signals.find((signal) => signal.aborted);
+  if (aborted) {
+    throw aborted.reason ?? new DOMException("signal is aborted without reason", "AbortError");
+  }
+}
+
+function settledOrAborted(promise: Promise<void>, signals: AbortSignal[]): Promise<void> {
+  if (signals.length === 0) return promise;
+  const signal = AbortSignal.any(signals);
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    signal.addEventListener("abort", () => resolve(), { once: true });
+    promise.then(resolve, resolve);
+  });
 }
 
 function getLocationOrigin(location: string | null, baseUrl: string): string | undefined {

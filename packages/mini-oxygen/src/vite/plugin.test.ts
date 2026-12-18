@@ -17,8 +17,8 @@ vi.mock('../worker/index.js', async (importOriginal) => {
     ...actual,
     createMiniOxygen: vi.fn(() => ({
       ready: Promise.resolve({workerUrl: new URL('http://localhost:3000')}),
-      dispatchFetch: vi.fn(),
-      dispose: vi.fn(),
+      dispatchFetch: vi.fn(async () => new Response('ok')),
+      dispose: vi.fn(async () => {}),
     })),
   };
 });
@@ -27,7 +27,7 @@ vi.mock('../common/find-port.js', () => ({
   findPort: vi.fn(async () => 9100),
 }));
 
-import {build, createBuilder, type Plugin} from 'vite';
+import {build, createBuilder, resolveConfig, type Plugin} from 'vite';
 import {createMiniOxygen} from '../worker/index.js';
 import {getOxygenCompatibilityDate} from '../common/compat.js';
 import {oxygen, type OxygenPluginOptions} from './plugin.js';
@@ -122,14 +122,39 @@ function runConfigEnvironmentHook(plugin: Plugin, name: string) {
   return (plugin.configEnvironment as any)(name);
 }
 
+async function runDevEnvironmentFetch(plugin: Plugin, root: string) {
+  const envConfig = runConfigEnvironmentHook(plugin, 'ssr');
+  const resolvedConfig = await resolveConfig(
+    {root, configFile: false, logLevel: 'silent', plugins: [plugin]},
+    'serve',
+  );
+  const environment = envConfig.dev.createEnvironment('ssr', resolvedConfig);
+  const viteDevServer = {
+    config: resolvedConfig,
+    httpServer: null,
+    environments: {ssr: environment},
+    ws: {send: vi.fn()},
+    ssrFixStacktrace: vi.fn(),
+  };
+
+  await environment.listen(viteDevServer as any);
+  try {
+    await environment.dispatchFetch(new Request('http://localhost:5173/'));
+  } finally {
+    await environment.close();
+  }
+}
+
 async function runConfigurePreviewServerHook(
   plugin: Plugin,
   {
     root,
     clientOutDir = join(root, 'dist/client'),
+    ssrOutDir,
   }: {
     root: string;
     clientOutDir?: string;
+    ssrOutDir?: string;
   },
 ) {
   const hook =
@@ -149,7 +174,10 @@ async function runConfigurePreviewServerHook(
       mode: 'development',
       envDir: root,
       build: {outDir: clientOutDir},
-      environments: {client: {build: {outDir: clientOutDir}}},
+      environments: {
+        client: {build: {outDir: clientOutDir}},
+        ...(ssrOutDir ? {ssr: {build: {outDir: ssrOutDir}}} : {}),
+      },
     },
     httpServer: {once: vi.fn()},
     middlewares: {use: vi.fn()},
@@ -327,6 +355,122 @@ describe('oxygen Vite plugin', () => {
     expectOxygenJsonInServerOutputOnly(root);
   });
 
+  it('rejects impossible calendar dates passed via compatibilityDate option', () => {
+    expect(() => getOxygenPlugin({compatibilityDate: '2026-02-31'})).toThrow(
+      /Invalid compatibility date/,
+    );
+    expect(() => getOxygenPlugin({compatibilityDate: ''})).toThrow(
+      /Invalid compatibility date/,
+    );
+  });
+
+  it('uses explicit compatibilityDate plugin option before the runtime date', () => {
+    const plugin = getOxygenPlugin({compatibilityDate: '2026-04-01'});
+    const root = createRoot();
+
+    const emitFile = runSsrBuildHooks(plugin, root);
+
+    expect(emitFile).toHaveBeenCalledWith({
+      type: 'asset',
+      fileName: 'oxygen.json',
+      source: JSON.stringify(
+        {version: 1, compatibility_date: '2026-04-01'},
+        null,
+        2,
+      ),
+    });
+  });
+
+  it('prefers registered compatibilityDate over plugin option in oxygen.json', () => {
+    const plugin = getOxygenPlugin({compatibilityDate: '2026-04-01'});
+    const root = createRoot();
+
+    runConfigHook(plugin, {}, {isSsrBuild: true});
+    plugin.api?.registerPluginOptions({compatibilityDate: '2025-04-01'});
+    const emitFile = runGenerateBundle(plugin, {consumer: 'server', root});
+
+    expect(emitFile).toHaveBeenCalledWith({
+      type: 'asset',
+      fileName: 'oxygen.json',
+      source: JSON.stringify(
+        {version: 1, compatibility_date: '2025-04-01'},
+        null,
+        2,
+      ),
+    });
+  });
+
+  it('forwards plugin compatibilityDate to vite preview and lets registered options override it', async () => {
+    const root = createRoot();
+    const clientOutDir = join(root, 'dist/client');
+    const workerFile = join(root, 'dist/server/index.js');
+
+    mkdirSync(clientOutDir, {recursive: true});
+    mkdirSync(join(root, 'dist/server'), {recursive: true});
+    writeFileSync(workerFile, 'export default {fetch() {}};');
+
+    const plugin = getOxygenPlugin({compatibilityDate: '2026-04-01'});
+    await runConfigurePreviewServerHook(plugin, {root, clientOutDir});
+
+    expect(createMiniOxygen).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        workers: [
+          expect.objectContaining({
+            compatibilityDate: '2026-04-01',
+          }),
+        ],
+      }),
+    );
+
+    plugin.api?.registerPluginOptions({compatibilityDate: '2025-04-01'});
+    await runConfigurePreviewServerHook(plugin, {root, clientOutDir});
+
+    expect(createMiniOxygen).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        workers: [
+          expect.objectContaining({
+            compatibilityDate: '2025-04-01',
+          }),
+        ],
+      }),
+    );
+  });
+
+  it('forwards plugin compatibilityDate to vite dev and lets registered options override it', async () => {
+    const root = createRoot();
+
+    const plugin = getOxygenPlugin({compatibilityDate: '2026-04-01'});
+    await runDevEnvironmentFetch(plugin, root);
+
+    expect(createMiniOxygen).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        workers: expect.arrayContaining([
+          expect.objectContaining({
+            name: 'vite-env',
+            compatibilityDate: '2026-04-01',
+          }),
+        ]),
+      }),
+    );
+
+    const overriddenPlugin = getOxygenPlugin({compatibilityDate: '2026-04-01'});
+    overriddenPlugin.api?.registerPluginOptions({
+      compatibilityDate: '2025-04-01',
+    });
+    await runDevEnvironmentFetch(overriddenPlugin, root);
+
+    expect(createMiniOxygen).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        workers: expect.arrayContaining([
+          expect.objectContaining({
+            name: 'vite-env',
+            compatibilityDate: '2025-04-01',
+          }),
+        ]),
+      }),
+    );
+  });
+
   it('uses explicit compatibility dates before the runtime date', () => {
     const plugin = getOxygenPlugin();
     const root = createRoot();
@@ -421,6 +565,63 @@ describe('oxygen Vite plugin', () => {
         workers: [
           expect.objectContaining({
             modulesRoot: join(root, 'dist/server'),
+            modules: [expect.objectContaining({path: workerFile})],
+          }),
+        ],
+      }),
+    );
+  });
+
+  it('uses environments.ssr.build.outDir for preview when distinct from client output', async () => {
+    const plugin = getOxygenPlugin();
+    const root = createRoot();
+    const clientOutDir = join(root, 'dist/client');
+    const ssrOutDir = join(root, 'dist/worker');
+    const workerFile = join(ssrOutDir, 'index.js');
+
+    mkdirSync(clientOutDir, {recursive: true});
+    mkdirSync(ssrOutDir, {recursive: true});
+    writeFileSync(workerFile, 'export default {fetch() {}};');
+
+    await runConfigurePreviewServerHook(plugin, {root, clientOutDir, ssrOutDir});
+
+    expect(createMiniOxygen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workers: [
+          expect.objectContaining({
+            modulesRoot: ssrOutDir,
+            modules: [expect.objectContaining({path: workerFile})],
+          }),
+        ],
+      }),
+    );
+  });
+
+  it('ignores environments.ssr.build.outDir when it inherits the client output directory', async () => {
+    const plugin = getOxygenPlugin();
+    const root = createRoot();
+    const clientOutDir = join(root, 'dist/client');
+    const serverOutDir = join(root, 'dist/server');
+    const clientEntry = join(clientOutDir, 'index.js');
+    const workerFile = join(serverOutDir, 'index.js');
+
+    mkdirSync(clientOutDir, {recursive: true});
+    mkdirSync(serverOutDir, {recursive: true});
+    writeFileSync(clientEntry, 'console.log("browser bundle");');
+    writeFileSync(workerFile, 'export default {fetch() {}};');
+
+    await runConfigurePreviewServerHook(plugin, {
+      root,
+      clientOutDir,
+      ssrOutDir: `${clientOutDir}/`,
+    });
+
+    expect(createMiniOxygen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assets: expect.objectContaining({directory: clientOutDir}),
+        workers: [
+          expect.objectContaining({
+            modulesRoot: serverOutDir,
             modules: [expect.objectContaining({path: workerFile})],
           }),
         ],

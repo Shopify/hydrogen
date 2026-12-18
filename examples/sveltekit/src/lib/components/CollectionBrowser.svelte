@@ -3,8 +3,9 @@
 	import { page } from '$app/state';
 	import type { AvailableFilter, ProductFilter } from '@shopify/hydrogen';
 	import { onDestroy, untrack } from 'svelte';
+	import { readable } from 'svelte/store';
 	import {
-		getCollectionViewAttributes,
+		createCollectionController,
 		getFilterRemovalUrl,
 		getSortByValue,
 		isFilterInputActive,
@@ -12,11 +13,6 @@
 		serializeCollectionParams
 	} from '@shopify/hydrogen';
 
-	import {
-		collectionState,
-		createCollectionForm,
-		createCollectionStoreController
-	} from '$lib/collection';
 	import ProductCard, { type ProductCardData } from './ProductCard.svelte';
 
 	let {
@@ -48,16 +44,44 @@
 		{ label: 'Date, new to old', value: getSortByValue('CREATED', true) }
 	];
 
-	let urlSearchOverride = $state<string | null>(null);
-	const urlSearch = $derived(urlSearchOverride ?? page.url.search);
 	const collectionPath = $derived(page.url.pathname);
-	const controller = createCollectionStoreController({
-		data: untrack(() => ({ handle, dataSearch })),
-		urlSearch: untrack(() => urlSearch),
-		onChange: handleBrowseChange
+	// The search string of the last navigation that the controller asked for.
+	let browseTarget: string | null = null;
+
+	// The controller sends the collection view event on the first `update()` and for each new
+	// handle, and an update event for each filter or sort change.
+	const controller = untrack(() =>
+		createCollectionController({
+			data: { id, handle, productsCount: products.length, dataSearch },
+			urlSearch: page.url.search,
+			navigate: (search, strategy) => {
+				const target = normalizeCollectionSearch(search);
+				browseTarget = target;
+				void goto(`${collectionPath}${search}`, {
+					replace: strategy === 'replace',
+					reset: false
+				}).finally(() => {
+					// A newer change may own the target now.
+					if (browseTarget === target) browseTarget = null;
+				});
+			}
+		})
+	);
+	const browseState = readable(controller.store.getState(), (set) =>
+		controller.store.subscribe(set)
+	);
+
+	// Runs on the client after mount, and again for each new URL or loader data.
+	$effect(() => {
+		const input = {
+			urlSearch: page.url.search,
+			data: { id, handle, productsCount: products.length, dataSearch }
+		};
+		// Untracked, so the reads in `navigate` don't rerun the effect.
+		untrack(() => controller.update(input));
 	});
-	const browseState = collectionState(controller);
-	const { formProps } = createCollectionForm(controller);
+	onDestroy(() => controller.destroy());
+
 	const currentSortValue = $derived(
 		$browseState.sortKey ? getSortByValue($browseState.sortKey, $browseState.reverse) : getSortByValue('COLLECTION_DEFAULT', false)
 	);
@@ -66,12 +90,26 @@
 	const currentParams = $derived(serializeCollectionParams($browseState));
 	const priceMin = $derived($browseState.filters.find((filter) => filter.price)?.price?.min ?? '');
 	const priceMax = $derived($browseState.filters.find((filter) => filter.price)?.price?.max ?? '');
-	let hasInitialisedController = false;
 	let priceTimer: ReturnType<typeof setTimeout> | undefined;
+	let form = $state<HTMLFormElement>();
 
 	function cancelPriceSubmit() {
 		clearTimeout(priceTimer);
 		priceTimer = undefined;
+	}
+
+	// Discards an unsubmitted price, and shows the price bounds of the store.
+	function resetPriceDraft() {
+		cancelPriceSubmit();
+		const price = controller.store.getState().filters.find((filter) => filter.price)?.price;
+		const bounds = [
+			['filter.v.price.gte', price?.min],
+			['filter.v.price.lte', price?.max]
+		] as const;
+		for (const [name, value] of bounds) {
+			const input = form?.elements.namedItem(name);
+			if (input instanceof HTMLInputElement) input.value = String(value ?? '');
+		}
 	}
 
 	beforeNavigate(({ type, to }) => {
@@ -79,7 +117,7 @@
 		const isBrowseNavigation =
 			type === 'goto' &&
 			to?.url.pathname === collectionPath &&
-			normalizeCollectionSearch(to.url.search) === urlSearchOverride;
+			normalizeCollectionSearch(to.url.search) === browseTarget;
 		if (!isBrowseNavigation) cancelPriceSubmit();
 	});
 	onDestroy(cancelPriceSubmit);
@@ -91,45 +129,10 @@
 		cancelPriceSubmit();
 	});
 
-	$effect(() => {
-		const data = { handle, dataSearch };
-		if (!hasInitialisedController) {
-			hasInitialisedController = true;
-			return;
-		}
-		controller.reset({
-			data,
-			urlSearch: untrack(() => urlSearch),
-			onChange: handleBrowseChange
-		});
-	});
-
-	$effect(() => {
-		const normalizedUrlSearch = normalizeCollectionSearch(urlSearch);
-		const normalizedDataSearch = normalizeCollectionSearch(dataSearch);
-		const params = new URLSearchParams(normalizedUrlSearch);
-
-		if (!controller.store.matchesParams(params)) {
-			controller.store.syncFromParams(params);
-		}
-
-		if (normalizedDataSearch === normalizedUrlSearch) {
-			controller.store.settle();
-		}
-	});
-
-	async function handleBrowseChange(search: string) {
-		const normalizedSearch = normalizeCollectionSearch(search);
-		urlSearchOverride = normalizedSearch;
-		try {
-			await goto(`${collectionPath}${search}`, {
-				replaceState: normalizeCollectionSearch(urlSearch).length > 0,
-				noScroll: true,
-				keepFocus: true
-			});
-		} finally {
-			urlSearchOverride = null;
-		}
+	function onSubmit(event: SubmitEvent) {
+		cancelPriceSubmit();
+		event.preventDefault();
+		controller.store.handleFormSubmit(event);
 	}
 
 	function onSortChange(event: Event) {
@@ -211,6 +214,27 @@
 		return 'Filter';
 	}
 
+	// A plain left click runs the store action. Other clicks, and no JavaScript, follow the link.
+	function isPlainClick(event: MouseEvent): boolean {
+		return (
+			event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+		);
+	}
+
+	function removeFilter(event: MouseEvent, filter: ProductFilter) {
+		if (!isPlainClick(event)) return;
+		event.preventDefault();
+		controller.store.toggleFilter(filter, { history: 'push' });
+		resetPriceDraft();
+	}
+
+	function clearAll(event: MouseEvent) {
+		if (!isPlainClick(event)) return;
+		event.preventDefault();
+		controller.store.reset({ history: 'push' });
+		resetPriceDraft();
+	}
+
 	function filterRemovalHref(filter: ProductFilter): string {
 		const removal = getFilterRemovalUrl(currentParams, filter);
 		return removal === '?' ? collectionPath : `${collectionPath}${removal}`;
@@ -238,135 +262,139 @@
 		</p>
 	</header>
 
-	<form
-		{...formProps({ beforeSubmit: cancelPriceSubmit })}
-		method="get"
-		action={collectionPath}
-		class="mt-12 flex gap-12"
-	>
-		{#if availableFilters.length > 0}
-			<aside class="hidden w-60 shrink-0 md:block">
-				<h2 class="text-sm font-semibold tracking-wider text-black/50 uppercase">Filters</h2>
-				<div class="mt-6 space-y-8">
-					{#each visibleFilters(availableFilters) as filter (filter.id)}
-						<fieldset
-							aria-busy={isLoading}
-							class={isLoading ? 'opacity-60' : undefined}
-						>
-							<legend class="text-sm font-semibold">{filter.label}</legend>
-							{#if filter.type === 'PRICE_RANGE'}
-								<div class="mt-3 flex items-center gap-2">
-									<input
-										type="number"
-										name="filter.v.price.gte"
-										min="0"
-										step="any"
-										placeholder="Min"
-										aria-label="Minimum price"
-										value={activePriceValue('min')}
-										class="min-w-0 rounded border border-black/15 px-3 py-1.5 text-sm"
-										oninput={onPriceInput}
-									/>
-									<span class="text-sm text-black/40">to</span>
-									<input
-										type="number"
-										name="filter.v.price.lte"
-										min="0"
-										step="any"
-										placeholder="Max"
-										aria-label="Maximum price"
-										value={activePriceValue('max')}
-										class="min-w-0 rounded border border-black/15 px-3 py-1.5 text-sm"
-										oninput={onPriceInput}
-									/>
-								</div>
-							{:else if visibleValues(filter).length > 0}
-								<div class="mt-3 space-y-2">
-									{#each visibleValues(filter) as value (value.id)}
-										{@const entry = filterInputToParamEntries(value.input)[0]}
-										{#if entry}
-											<label class="flex cursor-pointer items-center gap-2 text-sm">
-												<input
-													type="checkbox"
-													name={entry.name}
-													value={entry.value}
-													checked={isFilterInputActive($browseState.filters, value.input)}
-													class="h-4 w-4 rounded border-black/20"
-													onchange={(event) => onFilterChange(event, filter)}
-												/>
-												<span class={isFilterInputActive($browseState.filters, value.input) ? 'font-medium' : ''}>
-													{value.label}
-												</span>
-												<span class="ml-auto text-xs text-black/40">({value.count})</span>
-											</label>
-										{/if}
-									{/each}
-								</div>
-							{/if}
-						</fieldset>
-					{/each}
-				</div>
-				<noscript>
-					<button
-						type="submit"
-						class="mt-8 w-full rounded bg-black px-4 py-2 text-sm font-semibold text-white hover:bg-black/80"
-					>
-						Apply
-					</button>
-				</noscript>
-			</aside>
-		{/if}
-
-		<div class="flex-1">
-			<div class="flex items-center justify-between border-b border-black/10 pb-4">
-				<div class="flex items-center gap-4">
-					{#if hasActiveFilters}
-						<a href={collectionPath} class="text-sm text-black/60 underline hover:text-black">Clear all</a>
-					{/if}
-					<span role="status" aria-live="polite" aria-atomic="true" class="text-sm text-black/40">
-						{isLoading ? 'Updating...' : ''}
-					</span>
-				</div>
-
-				<label class="flex items-center gap-2 text-sm">
-					<span class="text-black/60">Sort by</span>
-					<select
-						name="sort_by"
-						value={currentSortValue}
-						aria-busy={isLoading}
-						class="rounded border border-black/15 bg-white px-3 py-1.5 text-sm font-medium"
-						class:opacity-50={isLoading}
-						onchange={onSortChange}
-					>
-						{#each SORT_OPTIONS as option (option.value)}
-							<option value={option.value}>{option.label}</option>
-						{/each}
-					</select>
-				</label>
-			</div>
-
-			{#if hasActiveFilters}
-				<div class="mt-4 flex flex-wrap gap-2">
-					{#each $browseState.filters as filter (JSON.stringify(filter))}
-						<a
-							href={filterRemovalHref(filter)}
-							class="inline-flex items-center gap-1.5 rounded-full bg-black/5 px-3 py-1 text-sm hover:bg-black/10"
-						>
-							{describeFilter(filter)}
-							<span aria-hidden="true">x</span>
-						</a>
-					{/each}
-				</div>
+	<div class="mt-12">
+		<form
+			bind:this={form}
+			onsubmit={onSubmit}
+			method="get"
+			action={collectionPath}
+			class="flex gap-12"
+		>
+			{#if availableFilters.length > 0}
+				<!-- Key on the handle, so an unsubmitted price or checkbox from the last collection does not stay in the form. -->
+				{#key handle}
+					<aside class="hidden w-60 shrink-0 md:block">
+						<h2 class="text-sm font-semibold tracking-wider text-black/50 uppercase">Filters</h2>
+						<div class="mt-6 space-y-8">
+							{#each visibleFilters(availableFilters) as filter (filter.id)}
+								<fieldset
+									aria-busy={isLoading}
+									class={isLoading ? 'opacity-60' : undefined}
+								>
+									<legend class="text-sm font-semibold">{filter.label}</legend>
+									{#if filter.type === 'PRICE_RANGE'}
+										<div class="mt-3 flex items-center gap-2">
+											<input
+												type="number"
+												name="filter.v.price.gte"
+												min="0"
+												step="any"
+												placeholder="Min"
+												aria-label="Minimum price"
+												value={activePriceValue('min')}
+												class="min-w-0 rounded border border-black/15 px-3 py-1.5 text-sm"
+												oninput={onPriceInput}
+											/>
+											<span class="text-sm text-black/40">to</span>
+											<input
+												type="number"
+												name="filter.v.price.lte"
+												min="0"
+												step="any"
+												placeholder="Max"
+												aria-label="Maximum price"
+												value={activePriceValue('max')}
+												class="min-w-0 rounded border border-black/15 px-3 py-1.5 text-sm"
+												oninput={onPriceInput}
+											/>
+										</div>
+									{:else if visibleValues(filter).length > 0}
+										<div class="mt-3 space-y-2">
+											{#each visibleValues(filter) as value (value.id)}
+												{@const entry = filterInputToParamEntries(value.input)[0]}
+												{#if entry}
+													<label class="flex cursor-pointer items-center gap-2 text-sm">
+														<input
+															type="checkbox"
+															name={entry.name}
+															value={entry.value}
+															checked={isFilterInputActive($browseState.filters, value.input)}
+															class="h-4 w-4 rounded border-black/20"
+															onchange={(event) => onFilterChange(event, filter)}
+														/>
+														<span class={isFilterInputActive($browseState.filters, value.input) ? 'font-medium' : ''}>
+															{value.label}
+														</span>
+														<span class="ml-auto text-xs text-black/40">({value.count})</span>
+													</label>
+												{/if}
+											{/each}
+										</div>
+									{/if}
+								</fieldset>
+							{/each}
+						</div>
+						<noscript>
+							<button
+								type="submit"
+								class="mt-8 w-full rounded bg-black px-4 py-2 text-sm font-semibold text-white hover:bg-black/80"
+							>
+								Apply
+							</button>
+						</noscript>
+					</aside>
+				{/key}
 			{/if}
 
-			<!-- The page keys this component by the collection handle, so each collection gets a new element, which sends the view. New products for the same collection don't send it again. -->
-			<shopify-view-event
-				{...getCollectionViewAttributes({
-					collection: { id, handle },
-					productsCount: products.length
-				})}
-				class="block"
-			>
+			<div class="flex-1">
+				<div class="flex items-center justify-between border-b border-black/10 pb-4">
+					<div class="flex items-center gap-4">
+						{#if hasActiveFilters}
+							<a
+								href={collectionPath}
+								class="text-sm text-black/60 underline hover:text-black"
+								onclick={clearAll}
+							>
+								Clear all
+							</a>
+						{/if}
+						<span role="status" aria-live="polite" aria-atomic="true" class="text-sm text-black/40">
+							{isLoading ? 'Updating...' : ''}
+						</span>
+					</div>
+
+					<label class="flex items-center gap-2 text-sm">
+						<span class="text-black/60">Sort by</span>
+						<select
+							name="sort_by"
+							value={currentSortValue}
+							aria-busy={isLoading}
+							class="rounded border border-black/15 bg-white px-3 py-1.5 text-sm font-medium"
+							class:opacity-50={isLoading}
+							onchange={onSortChange}
+						>
+							{#each SORT_OPTIONS as option (option.value)}
+								<option value={option.value}>{option.label}</option>
+							{/each}
+						</select>
+					</label>
+				</div>
+
+				{#if hasActiveFilters}
+					<div class="mt-4 flex flex-wrap gap-2">
+						{#each $browseState.filters as filter (JSON.stringify(filter))}
+							<a
+								href={filterRemovalHref(filter)}
+								onclick={(event) => removeFilter(event, filter)}
+								class="inline-flex items-center gap-1.5 rounded-full bg-black/5 px-3 py-1 text-sm hover:bg-black/10"
+							>
+								{describeFilter(filter)}
+								<span aria-hidden="true">x</span>
+							</a>
+						{/each}
+					</div>
+				{/if}
+
 				<section
 					class={isLoading
 						? 'mt-8 grid grid-cols-2 gap-x-6 gap-y-12 opacity-50 transition-opacity duration-200 md:grid-cols-3'
@@ -381,13 +409,17 @@
 					<div class="mt-16 text-center">
 						<p class="text-lg text-black/60">No products found matching your filters.</p>
 						{#if hasActiveFilters}
-							<a href={collectionPath} class="mt-4 inline-block text-sm font-semibold underline">
+							<a
+								href={collectionPath}
+								class="mt-4 inline-block text-sm font-semibold underline"
+								onclick={clearAll}
+							>
 								Clear all filters
 							</a>
 						{/if}
 					</div>
 				{/if}
-			</shopify-view-event>
-		</div>
-	</form>
+			</div>
+		</form>
+	</div>
 </main>

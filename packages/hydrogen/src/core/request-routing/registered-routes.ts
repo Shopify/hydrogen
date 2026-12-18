@@ -10,7 +10,9 @@ import type {
   HydrogenRouteInterceptor,
   ShopifyRouteHandler,
   ShopifyRouteHandlerContext,
+  ShopifyRouteHandlerGroup,
   ShopifyRouteHandlerResult,
+  ShopifyRouteResponseResult,
   ShopifyRedirectStatus,
   ShopifyRouteSessionManager,
 } from "./route-types";
@@ -28,9 +30,15 @@ export type {
   ShopifyRouteHandlerResult,
   ShopifyRouteJsonResult,
   ShopifyRouteRedirectResult,
+  ShopifyRouteResponseResult,
   ShopifyRedirectStatus,
   ShopifyRouteSessionManager,
 } from "./route-types";
+
+/** `method` value that matches every HTTP method. */
+export const ANY_METHOD = "*";
+/** `pathname` suffix that turns a handler into a prefix match. */
+export const WILDCARD_PATHNAME_SUFFIX = "/*";
 
 const HTTP_OK_STATUS = 200;
 const HTTP_SEE_OTHER_STATUS = 303;
@@ -40,11 +48,23 @@ const VALID_REDIRECT_STATUSES = [
   301, 302, 303, 307, 308,
 ] as const satisfies readonly ShopifyRedirectStatus[];
 
+type RegisteredRouteHandlerResult = ShopifyRouteHandlerResult | ShopifyRouteResponseResult;
+type RegisteredRouteHandler = ShopifyRouteHandlerGroup<RegisteredRouteHandlerResult>[string];
+
+type InferredRouteHandlerResult<TResult extends RegisteredRouteHandlerResult> = 0 extends 1 &
+  TResult
+  ? ShopifyRouteHandlerResult
+  : [Extract<TResult, ShopifyRouteResponseResult>] extends [never]
+    ? ShopifyRouteHandlerResult
+    : [Exclude<TResult, ShopifyRouteResponseResult>] extends [never]
+      ? ShopifyRouteResponseResult
+      : RegisteredRouteHandlerResult;
+
 /**
  * Creates a custom endpoint in your app for one pathname and HTTP method. Collect handlers in an
  * object, and pass an array of handler objects to `handleShopifyRoutes` in its `handlers` option.
  *
- * Use paths other than `/api/cart`, which the cart server handlers use. Return a JSON, redirect, or error result from the handler. Hydrogen sends a JSON result with status `200`, an error result with status `400` by default, and a redirect result with status `303` by default. An error result is JSON unless it sets `format: "text"`. When a redirect result uses a status other than `301`, `302`, `303`, 307, or 308, the promise from `handleShopifyRoutes` rejects. With `rateLimitHandling: "response"` on `handleShopifyRoutes`, a thrown `StorefrontApiError` with status `429` becomes a `429` error response (`code: "rate_limited"`) with a validated `Retry-After` header. Other errors still propagate.
+ * Use paths other than `/api/cart`, which the cart server handlers use. Return a JSON, redirect, error, or response result from the handler. Hydrogen sends a JSON result with status `200`, an error result with status `400` by default, and a redirect result with status `303` by default. An error result is JSON unless it sets `format: "text"`. When a redirect result uses a status other than `301`, `302`, `303`, 307, or 308, the promise from `handleShopifyRoutes` rejects. With `rateLimitHandling: "response"` on `handleShopifyRoutes`, a thrown `StorefrontApiError` with status `429` becomes a `429` error response (`code: "rate_limited"`) with a validated `Retry-After` header. Other errors still propagate.
  *
  * Annotate the handler's context parameter with only the fields the handler reads, for example
  * `Omit<ShopifyRouteHandlerContext, "sessionManager">`, so apps without a session manager can
@@ -57,12 +77,18 @@ const VALID_REDIRECT_STATUSES = [
  * stand-in that throws when the handler uses it. A check such as `if (sessionManager)` is always
  * true, so don't use it as a fallback.
  *
- * @param pathname The exact URL pathname that the handler matches. Hydrogen doesn't match path parameters or prefixes.
- * @param method The HTTP method that the handler matches, in uppercase, such as `POST`.
- * @param handler The function that receives the request, its context, the session manager, and the Storefront API client, and returns a JSON, redirect, or error result.
- * @returns The handler to add to a handler object.
  * @publicDocs
  */
+export function createShopifyRouteHandler<
+  const TPathname extends string,
+  const TMethod extends string,
+  TContext extends Partial<ShopifyRouteHandlerContext> = ShopifyRouteHandlerContext,
+  TResult extends RegisteredRouteHandlerResult = ShopifyRouteHandlerResult,
+>(
+  pathname: TPathname,
+  method: TMethod,
+  handler: (context: TContext) => Promise<TResult>,
+): ShopifyRouteHandler<TPathname, TMethod, TContext, InferredRouteHandlerResult<TResult>>;
 export function createShopifyRouteHandler<
   const TPathname extends string,
   const TMethod extends string,
@@ -71,7 +97,24 @@ export function createShopifyRouteHandler<
   pathname: TPathname,
   method: TMethod,
   handler: (context: TContext) => Promise<ShopifyRouteHandlerResult>,
-): ShopifyRouteHandler<TPathname, TMethod, TContext> {
+): ShopifyRouteHandler<TPathname, TMethod, TContext>;
+/**
+ * @param pathname The URL pathname that the handler matches. A pathname that ends with `/*`, such as `/a/*`, matches that path and every path under it; exact pathnames win over these. Hydrogen doesn't match path parameters.
+ * @param method The HTTP method that the handler matches, in uppercase, such as `POST`, or `*` to match every method.
+ * @param handler The function that receives the request, its context, the session manager, and the Storefront API client, and returns a JSON, redirect, error, or response result.
+ * @returns The handler to add to a handler object.
+ */
+export function createShopifyRouteHandler<
+  const TPathname extends string,
+  const TMethod extends string,
+  TContext extends Partial<ShopifyRouteHandlerContext> = ShopifyRouteHandlerContext,
+  TResult extends ShopifyRouteHandlerResult | ShopifyRouteResponseResult =
+    ShopifyRouteHandlerResult,
+>(
+  pathname: TPathname,
+  method: TMethod,
+  handler: (context: TContext) => Promise<TResult>,
+): ShopifyRouteHandler<TPathname, TMethod, TContext, TResult> {
   return createCallableRouteHandler(pathname, method, handler);
 }
 
@@ -98,10 +141,12 @@ export const handleShopifyRouteHandlers: HydrogenRouteInterceptor = (
   // Handlers register unprefixed pathnames; under pathname i18n routing the request may carry
   // the locale prefix (`/fr-ca/api/cart`), so match against the stripped path.
   const pathname = stripI18nPathPrefix(url.pathname, requestContext.locale.pathPrefix);
-  const pathMatches = routeHandlers.filter((entry) => entry.pathname === pathname);
+  const pathMatches = matchRouteHandlers(routeHandlers, pathname);
   if (pathMatches.length === 0) return null;
 
-  const match = pathMatches.find((candidate) => candidate.method === request.method);
+  const match =
+    pathMatches.find((candidate) => candidate.method === request.method) ??
+    pathMatches.find((candidate) => candidate.method === ANY_METHOD);
   if (!match)
     return Promise.resolve(
       new Response("Method Not Allowed", { status: HTTP_METHOD_NOT_ALLOWED_STATUS }),
@@ -137,9 +182,9 @@ export const handleShopifyRouteHandlers: HydrogenRouteInterceptor = (
 // An `async` function turns a throw before the handler returns a promise into a rejection, as the
 // route handler contract documents.
 async function invokeRouteHandler(
-  handler: ShopifyRouteHandler,
+  handler: RegisteredRouteHandler,
   context: ShopifyRouteHandlerContext,
-): Promise<ShopifyRouteHandlerResult> {
+): Promise<RegisteredRouteHandlerResult> {
   return handler(context);
 }
 
@@ -159,7 +204,30 @@ function createMissingSessionManager(pathname: string): ShopifyRouteSessionManag
   };
 }
 
-function createShopifyRouteResponse(result: ShopifyRouteHandlerResult, request: Request): Response {
+/** Literal pathnames match exactly and win over `/*` wildcard pathnames. */
+function matchRouteHandlers(
+  routeHandlers: RegisteredRouteHandler[],
+  pathname: string,
+): RegisteredRouteHandler[] {
+  const exactMatches = routeHandlers.filter((handler) => handler.pathname === pathname);
+  if (exactMatches.length > 0) return exactMatches;
+
+  return routeHandlers.filter((handler) => matchesWildcardPathname(handler.pathname, pathname));
+}
+
+function matchesWildcardPathname(handlerPathname: string, pathname: string): boolean {
+  if (!handlerPathname.endsWith(WILDCARD_PATHNAME_SUFFIX)) return false;
+
+  const base = handlerPathname.slice(0, -WILDCARD_PATHNAME_SUFFIX.length);
+  return pathname === base || pathname.startsWith(`${base}/`);
+}
+
+function createShopifyRouteResponse(
+  result: RegisteredRouteHandlerResult,
+  request: Request,
+): Response {
+  if (result.type === "response") return result.response;
+
   if (result.type === "redirect") {
     const headers = new Headers(result.headers);
     headers.set("location", resolveRedirectLocation(result.location, request));

@@ -87,9 +87,33 @@ export function serializeCollectionParams(
   return params;
 }
 
+/** The filters and sort of a store, and the search term of a search store. */
+type BrowseState = Pick<CollectionState, "filters" | "sortKey" | "reverse"> & { query?: string };
+
 /** Returns `true` when the param key is owned by the collection store. */
 function isStoreOwnedParam(key: string): boolean {
   return key === "sort_by" || key.startsWith("filter.");
+}
+
+/**
+ * Reads the filters, sort, and, on a search page, the trimmed `q` search term from URL params.
+ * A collection page ignores `q` and reads an empty search term.
+ */
+export function parseBrowseParams(
+  searchParams: URLSearchParams,
+  search: boolean,
+): CollectionParams & { query: string } {
+  return {
+    ...parseCollectionParams(searchParams),
+    query: search ? (searchParams.get("q") ?? "").trim() : "",
+  };
+}
+
+/** Writes the store's params. On a search page, the params start with `q` when the term isn't empty. */
+export function serializeBrowseParams(state: BrowseState, search: boolean): URLSearchParams {
+  const params = serializeCollectionParams(state);
+  if (!search || !state.query) return params;
+  return new URLSearchParams([["q", state.query], ...params]);
 }
 
 /**
@@ -107,11 +131,14 @@ export function normalizeCollectionSearch(search: string): string {
  * Merges store-owned params from `state` into `existing`, preserving
  * unrelated keys (e.g. `grid`, `view`) already present in the URL. Collection
  * pagination cursors (`before`, `after`) are cleared so changed browse intent
- * starts from the first page.
+ * starts from the first page. On a search page, `q` also belongs to the store:
+ * the function writes the state's term in place of the old one, and drops `q`
+ * when the term is empty.
  */
 export function mergeCollectionParams(
   existing: URLSearchParams,
-  state: Pick<CollectionState, "filters" | "sortKey" | "reverse">,
+  state: BrowseState,
+  search: boolean,
 ): URLSearchParams {
   const merged = new URLSearchParams(existing);
 
@@ -123,6 +150,12 @@ export function mergeCollectionParams(
 
   clearPaginationCursors(merged);
 
+  if (search) {
+    // `set` keeps the position of the first `q`, so the URL keeps its order.
+    if (state.query) merged.set("q", state.query);
+    else merged.delete("q");
+  }
+
   for (const [key, value] of serializeCollectionParams(state)) {
     merged.append(key, value);
   }
@@ -130,29 +163,30 @@ export function mergeCollectionParams(
   return merged;
 }
 
-/** Returns `true` when two router search strings describe the same collection filters and sort. */
-export function collectionSearchEqual(a: string, b: string): boolean {
-  const parsedA = parseCollectionParams(new URLSearchParams(normalizeCollectionSearch(a)));
-  const parsedB = parseCollectionParams(new URLSearchParams(normalizeCollectionSearch(b)));
-
-  return (
-    parsedA.sortKey === parsedB.sortKey &&
-    parsedA.reverse === parsedB.reverse &&
-    filtersEqual(parsedA.filters, parsedB.filters)
+/** Returns `true` when two router search strings describe the same filters and sort, and on a search page the same search term. */
+export function collectionSearchEqual(a: string, b: string, search: boolean): boolean {
+  return browseStateEqual(
+    parseBrowseParams(new URLSearchParams(normalizeCollectionSearch(a)), search),
+    parseBrowseParams(new URLSearchParams(normalizeCollectionSearch(b)), search),
   );
 }
 
-/** Returns `true` when URL params and collection browse state describe the same filters and sort. */
+/** Returns `true` when URL params and browse state describe the same filters and sort, and on a search page the same search term. */
 export function collectionParamsMatchState(
   searchParams: URLSearchParams,
-  state: Pick<CollectionState, "filters" | "sortKey" | "reverse">,
+  state: BrowseState,
+  search: boolean,
 ): boolean {
-  const parsed = parseCollectionParams(searchParams);
+  return browseStateEqual(parseBrowseParams(searchParams, search), state);
+}
 
+/** Returns `true` when two browse states have the same search term, filters, and sort. */
+export function browseStateEqual(a: BrowseState, b: BrowseState): boolean {
   return (
-    parsed.sortKey === state.sortKey &&
-    parsed.reverse === state.reverse &&
-    filtersEqual(parsed.filters, state.filters)
+    (a.query ?? "") === (b.query ?? "") &&
+    a.sortKey === b.sortKey &&
+    a.reverse === b.reverse &&
+    filtersEqual(a.filters, b.filters)
   );
 }
 
@@ -414,6 +448,12 @@ function clearPaginationCursors(params: URLSearchParams): void {
   for (const key of PAGINATION_CURSOR_PARAMS) {
     params.delete(key);
   }
+}
+
+/** Returns `true` when the search string has a `before` or `after` pagination cursor. */
+export function hasPaginationCursor(search: string): boolean {
+  const params = new URLSearchParams(normalizeCollectionSearch(search));
+  return PAGINATION_CURSOR_PARAMS.some((key) => params.has(key));
 }
 
 /**

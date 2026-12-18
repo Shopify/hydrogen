@@ -1,4 +1,5 @@
 import type * as StandardEvents from "../../../vendor/standard-events";
+import { isSearchData, type CollectionData, type SearchCollectionData } from "./collection";
 
 /**
  * Collection fields that the collection view event needs from your Storefront API query.
@@ -60,4 +61,23 @@ export function getCollectionViewAttributes({
     "view-event-trigger": trigger ?? "connect",
     "view-event-payload": JSON.stringify(payload),
   };
+}
+
+/**
+ * Reads the `CollectionView` props that you don't pass from the provider's collection data.
+ *
+ * @internal
+ */
+export function resolveCollectionView(
+  {
+    collection,
+    productsCount,
+  }: Partial<Pick<CollectionViewOptions, "collection" | "productsCount">>,
+  data: CollectionData | SearchCollectionData | undefined,
+): Omit<CollectionViewOptions, "trigger"> | undefined {
+  const fallback = data && !isSearchData(data) ? data : undefined;
+  collection ??=
+    fallback?.id !== undefined ? { id: fallback.id, handle: fallback.handle } : undefined;
+  productsCount ??= fallback?.productsCount;
+  return collection && productsCount !== undefined ? { collection, productsCount } : undefined;
 }

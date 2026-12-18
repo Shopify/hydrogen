@@ -4,7 +4,7 @@ dist/
 .env
 .env.*
 !.env.example
-!examples/hydrogen/e2e/envs/.env.*
+!examples/hydrogen-classic/e2e/envs/.env.*
 .cert/
 *.log
 .DS_Store
@@ -21,7 +21,7 @@ examples/**/storefront-graphql-env.d.ts
 packages/*/playwright-report/
 packages/*/test-results/
 packages/*/playwright-results.json
-examples/hydrogen/.tmp/
+examples/hydrogen-classic/.tmp/
 /templates/*/package-lock.json
 /templates/*/pnpm-lock.yaml
 /templates/*/yarn.lock

@@ -62,15 +62,23 @@ type ProxyDescriptor = {
   redirect?: RequestRedirect;
   scope: string;
   timeoutMs?: number;
+  /** Downloads can outlive the header deadline. Other proxies bound the entire response. */
+  timeoutScope?: "headers" | "response";
   forwardSearch?: boolean;
-  rewritePathname?: (pathname: string) => string;
+  rewritePathname?: (pathname: string, options: HydrogenRouteInterceptorOptions) => string;
+  /** Rewrites the raw query string sent upstream (empty or starting with `?`); the storefront URL is untouched. */
+  rewriteSearch?: (search: string) => string;
   requestHeaders: ProxyRequestHeaderOptions;
   responseHeaders?: ProxyResponseHeaderOptions;
   responseValidation?: ProxyResponseValidation;
   mapError?: MapProxyError;
 };
 
-type ProxyRequestInit = { upstreamUrl: URL; init: RequestInit & { duplex?: "half" } };
+type ProxyRequestInit = {
+  upstreamUrl: URL;
+  init: RequestInit & { duplex?: "half" };
+  sent: number;
+};
 
 export function createProxyInterceptor(descriptor: ProxyDescriptor): HydrogenRouteInterceptor {
   const log = getLogger(descriptor.scope);
@@ -110,21 +118,35 @@ export function createProxyInterceptor(descriptor: ProxyDescriptor): HydrogenRou
       );
     }
 
-    let requestInit: ProxyRequestInit;
-    try {
-      requestInit = createProxyRequestInit(descriptor, options, url);
-    } catch (error) {
-      log.error("request failed", { error });
-      return Promise.resolve(
-        createProxyErrorResponse(error, "setup", descriptor.mapError, formatError, request.method),
-      );
-    }
+    // The assignment settles within its own 1 s cap and never rejects, so the wait is bounded.
+    // The proxied request then carries the session the assignment returned.
+    const inFlight =
+      descriptor.requestHeaders.applyStorefrontHeaders === false
+        ? undefined
+        : options.requestContext.rolloutsAssignmentInFlight();
+    if (inFlight) return inFlight.then(forward);
+    return forward();
 
-    return fetch(requestInit.upstreamUrl, requestInit.init)
-      .then((upstreamResponse) =>
-        buildProxyResponse(upstreamResponse, descriptor, options, url, log),
-      )
-      .catch((error) => {
+    async function forward(): Promise<Response> {
+      let requestInit: ProxyRequestInit;
+      try {
+        requestInit = createProxyRequestInit(descriptor, options, url);
+      } catch (error) {
+        log.error("request failed", { error });
+        return createProxyErrorResponse(
+          error,
+          "setup",
+          descriptor.mapError,
+          formatError,
+          request.method,
+        );
+      }
+
+      try {
+        const { upstreamUrl, init, sent } = requestInit;
+        const response = await fetchProxyResponse(upstreamUrl, init, descriptor, request);
+        return buildProxyResponse(response, descriptor, options, url, log, sent);
+      } catch (error) {
         log.error("request failed", { error });
         return createProxyErrorResponse(
           error,
@@ -133,7 +155,8 @@ export function createProxyInterceptor(descriptor: ProxyDescriptor): HydrogenRou
           formatError,
           request.method,
         );
-      });
+      }
+    }
   };
 }
 
@@ -143,20 +166,51 @@ function createProxyRequestInit(
   url: URL,
 ): ProxyRequestInit {
   const { request, storefrontClient } = options;
-  const upstreamPathname = descriptor.rewritePathname?.(url.pathname) ?? url.pathname;
-  const search = descriptor.forwardSearch === false ? "" : url.search;
+  const upstreamPathname = descriptor.rewritePathname?.(url.pathname, options) ?? url.pathname;
+  const baseSearch = descriptor.forwardSearch === false ? "" : url.search;
+  const search = descriptor.rewriteSearch ? descriptor.rewriteSearch(baseSearch) : baseSearch;
   const upstreamUrl = new URL(upstreamPathname + search, storefrontClient.storeUrl);
+  const { headers, sent } = createProxyRequestHeaders(descriptor, { ...options, url });
   const init: RequestInit & { duplex?: "half" } = {
     method: request.method,
     body: request.body,
-    headers: createProxyRequestHeaders(descriptor, { ...options, url }),
-    signal: AbortSignal.timeout(descriptor.timeoutMs ?? PROXY_TIMEOUT_MS),
+    headers,
     redirect: descriptor.redirect ?? "manual",
   };
 
   // Node's fetch requires this when forwarding a streaming request body.
   if (request.body) init.duplex = "half";
-  return { upstreamUrl, init };
+  return { upstreamUrl, init, sent };
+}
+
+async function fetchProxyResponse(
+  url: URL,
+  init: RequestInit,
+  { timeoutScope, timeoutMs = PROXY_TIMEOUT_MS }: ProxyDescriptor,
+  request: Request,
+): Promise<Response> {
+  if (timeoutScope !== "headers") {
+    return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  }
+
+  // Some edge runtimes lack AbortSignal.any. Keep client disconnects wired up
+  // during the download, but stop the timer as soon as fetch returns headers.
+  const requestSignal = request.signal;
+  if (requestSignal?.aborted) throw requestSignal.reason;
+  const controller = new AbortController();
+  const disconnect = () => controller.abort(requestSignal?.reason);
+  requestSignal?.addEventListener("abort", disconnect, { once: true });
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+  }, timeoutMs);
+  let response: Response | undefined;
+  try {
+    response = await fetch(url, { ...init, signal: controller.signal });
+    return response;
+  } finally {
+    clearTimeout(timer);
+    if (!response?.body) requestSignal?.removeEventListener("abort", disconnect);
+  }
 }
 
 function buildProxyResponse(
@@ -165,6 +219,7 @@ function buildProxyResponse(
   options: HydrogenRouteInterceptorOptions,
   url: URL,
   log: ScopedLogger,
+  sent: number,
 ): Response {
   const upstream: ProxyUpstreamInfo = {
     ok: upstreamResponse.ok,
@@ -187,7 +242,7 @@ function buildProxyResponse(
     descriptor.responseHeaders?.allow,
   );
   descriptor.responseHeaders?.prepare?.(headers, { ...options, url, response: upstream });
-  options.requestContext.consumeStorefrontResponseHeaders(headers);
+  options.requestContext.consumeStorefrontResponseHeaders(headers, sent);
 
   return new Response(upstreamResponse.body, {
     status: upstreamResponse.status,
@@ -227,21 +282,22 @@ function createProxyRejectionResponse(rejection: ProxyResponseRejection, method:
 function createProxyRequestHeaders(
   descriptor: ProxyDescriptor,
   options: ProxyHeaderContext,
-): Headers {
+): { headers: Headers; sent: number } {
   const { request, requestContext } = options;
   const { allow, deny, prepare } = descriptor.requestHeaders;
   const headers = allow
     ? new Headers(extractHeaders((key) => request.headers.get(key), allow))
     : new Headers(request.headers);
 
-  if (descriptor.requestHeaders.applyStorefrontHeaders !== false) {
-    requestContext.applyStorefrontRequestHeaders(headers);
-  }
+  const sent =
+    descriptor.requestHeaders.applyStorefrontHeaders === false
+      ? 0
+      : requestContext.applyStorefrontRequestHeaders(headers);
 
   for (const header of deny ?? []) headers.delete(header);
   prepare?.(headers, options);
 
-  return headers;
+  return { headers, sent };
 }
 
 function buildProxyResponseHeaders(upstreamHeaders: Headers, allow?: readonly string[]): Headers {
@@ -256,10 +312,18 @@ function buildProxyResponseHeaders(upstreamHeaders: Headers, allow?: readonly st
   return createProxyResponseHeaders(upstreamHeaders);
 }
 
-export function createProxyResponseHeaders(upstreamHeaders: Headers): Headers {
+function createProxyResponseHeaders(upstreamHeaders: Headers): Headers {
   const headers = new Headers(upstreamHeaders);
   headers.delete("content-encoding");
   headers.delete("content-length");
   headers.delete("server-timing");
+  return headers;
+}
+
+export function createStorefrontRouteResponseHeaders(resultHeaders: Headers): Headers {
+  const headers = createProxyResponseHeaders(resultHeaders);
+  // The client already saved these cookies in the request context, and applyResponseHeaders()
+  // decides whether the response may carry them.
+  headers.delete("set-cookie");
   return headers;
 }
