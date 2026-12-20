@@ -12,6 +12,18 @@ export const CART_PERMALINK_RE = /^\/cart\/\d+:\d+(?:,\d+:\d+)*$/;
 const BUY_ITEM_PAIR = String.raw`(?:[A-Za-z0-9._-]+|~[A-Za-z0-9_-]+):[1-9]\d*`;
 // Items are required so a storefront's own /buy pages keep routing to the app.
 export const BUY_PERMALINK_RE = new RegExp(`^/buy/${BUY_ITEM_PAIR}(?:,${BUY_ITEM_PAIR})*$`);
+/**
+ * Subpath prefixes Shopify allows for app proxies. An app's proxy URL is
+ * `/<prefix>/<subpath>`, for example `/a/downloads` or `/apps/reviews`.
+ * See https://shopify.dev/docs/apps/build/online-store/display-dynamic-data
+ */
+export const APP_PROXY_PREFIXES = ["apps", "a", "community", "tools"] as const;
+// Case-insensitive and with an optional trailing slash, as framework routers match by default.
+export const DISCOUNT_LINK_RE = /^\/discount\/([^/]+)\/?$/i;
+// The server also matches discount links under a locale prefix. The client can't list the locales,
+// and a prefix such as `/ca/fr` can have more than one segment, so it hands off a discount link
+// under any leading segments: a false match costs only a full page load.
+const DISCOUNT_LINK_HANDOFF_RE = /^(?:\/[^/]+)*\/discount\/[^/]+\/?$/i;
 export const CUSTOMER_ACCOUNT_PATHS = {
   authorize: "/account/authorize",
   login: "/account/login",
@@ -39,6 +51,7 @@ export function isHydrogenServerHandoffPath(pathname: string): boolean {
     CHECKOUT_RE.test(pathname) ||
     CART_PERMALINK_RE.test(pathname) ||
     BUY_PERMALINK_RE.test(pathname) ||
+    DISCOUNT_LINK_HANDOFF_RE.test(pathname) ||
     CUSTOMER_ACCOUNT_HANDOFF_PATHS.has(pathname)
   );
 }
@@ -74,7 +87,9 @@ export function getSameOriginPath(
     // Parse absolute URLs without a base so scheme-relative forms like `https:evil.example`
     // resolve to their own host, as a browser would, instead of onto `origin`.
     const url = target.startsWith("/") ? new URL(target, origin) : new URL(target);
-    if (url.origin !== origin) return undefined;
+    // Compare the URL itself and not just `url.origin`: a `blob:` URL reports the origin of the
+    // URL it wraps.
+    if (url.origin !== origin || !url.href.startsWith(`${origin}/`)) return undefined;
     const path = `${url.pathname}${url.search}${url.hash}`;
     // The parsed pathname can itself start with `//` (e.g. from `/x/..//evil`),
     // which a redirect would resolve as a protocol-relative URL to another host.

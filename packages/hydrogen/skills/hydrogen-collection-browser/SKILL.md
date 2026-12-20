@@ -29,14 +29,15 @@ If there is no matching binding, use `createCollectionController({ data, urlSear
 
 Server data should include:
 
-- Collection/search identity: collection `handle` and `id`, or `search:${term}` for search pages.
+- Collection identity: the collection `handle` and `id`. Search pages have no handle.
 - `dataSearch`: the exact search string used for the server query.
 - `products`: Storefront API product nodes shaped for the product card.
 - `availableFilters`: normalized filter metadata from `products.filters` or `search.productFilters`.
 - `currencyCode` for `PRICE_RANGE` inputs, loaded by the same query as the products so it matches product prices: `localization.country.currency.isoCode` under `@inContext` in market-aware stores, or `shop.paymentSettings.currencyCode` in single-currency stores.
-- Optional `totalCount` and `pageInfo` for search or pagination UI.
+- For search, the Storefront API `totalCount`, or `undefined` when the loader ran no search.
+- Optional `pageInfo` for pagination UI.
 
-Pass the provider `data={{ id, handle, productsCount, dataSearch }}` on a collection page, where `productsCount` is the number of products that the page shows, computed during render from the same data as the results.
+Pass the provider `data={{ id, handle, productsCount, dataSearch }}` on a collection page, where `productsCount` is the number of products that the page shows, computed during render from the same data as the results. On a search page, pass `data={{ totalCount, dataSearch }}`.
 
 Use `parseCollectionParams(searchParams)` before Storefront API queries. Pass parsed `filters`, `sortKey`, and `reverse` into `collection.products(...)` or `search(...)`.
 
@@ -55,7 +56,7 @@ Use `parseCollectionParams(searchParams)` before Storefront API queries. Pass pa
 - Clear both `before` and `after` whenever filters or sorting change so the new browse state starts from its first page.
 - Show stale products with a pending visual state while `state.status === "loading"`; do not replace the grid with a skeleton.
 - Wrap each product card root in `ProductView` with `context="collection"` on collection pages or `context="search"` on search pages, and give it a block or grid item class. See the product and collection view elements section of `hydrogen-analytics`.
-- `CollectionProvider` sends the collection view and update events. A standard page needs no `CollectionView`. See the product and collection view elements section of `hydrogen-analytics`.
+- `CollectionProvider` sends the collection view and update events, and the search update events. A standard page needs no `CollectionView`. See the product and collection view elements section of `hydrogen-analytics`.
 - Serialize active filter chips from `serializeCollectionParams(state)`. Render each chip as a link to `getFilterRemovalUrl(...)`, and render clear-all as a link, so both work without JavaScript. On a plain click (primary button, no modifier key), call `event.preventDefault()` and the store action instead: `toggleFilter(filter, { history: "push" })` for a chip and `reset({ history: "push" })` for clear-all. The `history` option makes the change push a history entry, like the link, so Back returns to the filtered results. In the provider's `onChange(search, strategy)`, push when `strategy` is `"push"` and replace when it is `"replace"`. Leave other clicks to the link, so Cmd/Ctrl-click still opens a new tab. A followed link changes the URL without a store action, so the provider sends no `shopify:collection:update` event and rejects a pending update.
 - Label each active filter chip with the `label` of the available `FilterValue` whose `input` matches it (`isFilterInputActive([filter], value.input)`), so category chips show the category name, not a taxonomy ID. Keep the formatted range for price chips, and fall back to a description of the filter when no value matches.
 - Use `isFilterInputActive(state.filters, value.input)` to mark checked filter inputs.
@@ -65,11 +66,13 @@ Use `parseCollectionParams(searchParams)` before Storefront API queries. Pass pa
 
 ## Search Rules
 
-- Keep the search term in `q`.
-- Use a collection handle like `search:${term}` so a new term rebuilds the browse store and does not carry old filters.
-- Keep `q` as a hidden input inside the filter/sort form.
+- Keep the search term in `q`. The search page's store owns it, and `state.query` holds the term.
+- Give the search page's own search box `formProps()` from `useCollectionForm()` and an `<input name="q">`. A submitted `q` field changes the term. With JavaScript, a form with only `q` also clears the filters, because a submitted form's filter fields replace the active filters, and the sort stays.
+- Keep a hidden `q` input in the filter/sort form, with the value from the store's `state.query`, so the form keeps the term without JavaScript. Render it only when the term is not empty. Because it follows the store, a filter or sort change while a new term loads keeps the new term.
 - Map unsupported search sorts back to `RELEVANCE`; only `PRICE` uses `reverse`.
 - Empty search terms should return an empty product list and no filters rather than querying Storefront API.
+- Search forms outside the search page's provider, such as the header search, pass `onNavigate` to `formProps()` from `usePredictiveSearchForm()`, and links to the search page use `getSearchLinkProps` from `@shopify/hydrogen`. See `hydrogen-analytics`.
+- With zero results for a filtered search, keep the filter form and the active filter chips on the page, so the customer can clear the filters.
 - The search input is uncontrolled (`defaultValue={term}`) so the no-JS GET submit works; add `key={term}` so navigation (e.g. "Clear search" → `/search`) resets it. Safe because `term` changes only on submit/navigation, not while typing — do **not** put `key={term}` on a controlled input that updates the term per keystroke (focus loss).
 
 ## Anti-Patterns

@@ -1,9 +1,10 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { createContractError } from "../../src/contract";
+import { clickScriptedSubmit } from "../../src/scripted-submit";
 import { test, type CheckoutTestProduct } from "./config";
 
-const CART_SETTLE_TIMEOUT_MS = 15_000;
+const CART_SETTLE_TIMEOUT_MS = 30_000;
 const CART_TOTALS_UPDATED_TEXT = "Cart totals updated";
 const ADD_TO_CART_NAME = /add to cart/i;
 const CHECKOUT_CONTROL_NAME = /check\s*out|checkout|continue to checkout/i;
@@ -58,7 +59,7 @@ async function tryAddProductToCart(
     (await addToCart.isEnabled().catch(() => false));
   if (!isCartEnabled) return null;
 
-  await addToCart.click();
+  await clickScriptedSubmit(page, addToCart, CART_SETTLE_TIMEOUT_MS);
   const overlayLine = cartOverlayLineFor(page, expectation.productTitle);
   await expect(overlayLine).toBeVisible({ timeout: CART_SETTLE_TIMEOUT_MS });
   // The drawer can show the optimistic line before the add request settles. Navigating away

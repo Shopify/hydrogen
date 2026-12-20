@@ -14,7 +14,7 @@
     "dev:nuxt": "turbo run dev --filter=@shopify/hydrogen-example-nuxt...",
     "dev:solid": "turbo run dev --filter=@shopify/hydrogen-example-solid-start...",
     "dev:svelte": "turbo run dev --filter=@shopify/hydrogen-example-sveltekit...",
-    "dev:hydrogen": "pnpm --dir examples/hydrogen dev",
+    "dev:hydrogen-classic": "pnpm --dir examples/hydrogen-classic dev",
     "dev:hub": "node scripts/examples-dev.ts",
     "download:standard-types": "node scripts/download-standard-types.ts",
     "prepare:preview-dist": "node scripts/preview-template-dist.ts prepare",
@@ -57,10 +57,13 @@
   "packageManager": "pnpm@10.33.0",
   "pnpm": {
     "overrides": {
+      "@remix-run/node-fetch-server": "1.1.0",
+      "fontkit": "3.1.0",
+      "compression": "1.8.2",
       "@shopify/hydrogen": "workspace:*",
+      "parse5@>=7 <8": "8.1.1",
       "tinypool@>=2 <2.1.2": "2.1.2",
-      "@ai-sdk/provider-utils@3>undici": "6.29.1",
-      "astro@6>esbuild": "^0.28.1",
+      "@ai-sdk/provider-utils@3>undici": "6.29.2",
       "tsup@8>esbuild": "^0.28.1",
       "@shopify/cli@3>esbuild": "^0.28.1",
       "@mapbox/node-pre-gyp@2>tar": "^8.0.2",
@@ -68,11 +71,15 @@
       "editorconfig@3>minimatch": "^11.0.10",
       "graphql-config@5>minimatch": "^11.0.10",
       "readdir-glob@3>minimatch": "^11.0.10",
-      "miniflare@4>undici@>=7 <7.30.2": "7.30.2",
+      "miniflare@4>undici@>=7 <7.30.2": "7.30.4",
       "miniflare@4>sharp@>=0.35 <0.35.5": "0.35.5",
       "miniflare@4>ws@>=8 <8.23.1": "8.23.1",
       "@graphql-tools/url-loader>@graphql-tools/wrap": "11.2.4",
-      "@graphql-tools/wrap>@graphql-tools/delegate": "12.3.2"
+      "@graphql-tools/wrap>@graphql-tools/delegate": "12.3.2",
+      "vinxi@0.5>h3": "1.15.11",
+      "yaml-language-server@1>yaml": "2.8.4",
+      "zod@>=4 <4.6.6": "4.6.7",
+      "qs@>=6 <6.17.0": "6.17.1"
     },
     "onlyBuiltDependencies": [
       "lefthook"

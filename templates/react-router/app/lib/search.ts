@@ -100,6 +100,8 @@ type SearchPagePerformedData = {
   pageInfo: SearchPageInfo;
   currencyCode: SearchCurrencyCode;
   totalCount: number;
+  /** Whether the results have active filters, so a page with no results can show the filters. */
+  hasActiveFilters: boolean;
   dataSearch: string;
   origin: string;
 };
@@ -159,6 +161,7 @@ export async function loadSearchPage({
     pageInfo: data.search.pageInfo,
     currencyCode: data.localization.country.currency.isoCode,
     totalCount: data.search.totalCount,
+    hasActiveFilters: browse.filters.length > 0,
     dataSearch: url.searchParams.toString(),
     origin: url.origin,
   };

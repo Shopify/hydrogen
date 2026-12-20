@@ -1,6 +1,6 @@
 {
   "name": "@shopify/hydrogen",
-  "version": "2026.10.4",
+  "version": "2026.10.5",
   "description": "Framework-agnostic Shopify storefront SDK and agent skills.",
   "license": "MIT",
   "author": "Shopify",
@@ -39,9 +39,18 @@
       }
     },
     "./customer-account": {
-      "types": "./dist/customer-account/index.d.mts",
-      "import": "./dist/customer-account/index.mjs",
-      "default": "./dist/customer-account/index.mjs"
+      "types": {
+        "development": "./dist/development/customer-account/index.d.mts",
+        "default": "./dist/customer-account/index.d.mts"
+      },
+      "import": {
+        "development": "./dist/development/customer-account/index.mjs",
+        "default": "./dist/customer-account/index.mjs"
+      },
+      "default": {
+        "development": "./dist/development/customer-account/index.mjs",
+        "default": "./dist/customer-account/index.mjs"
+      }
     },
     "./customer-account-api-types": "./dist/customer-account-api-types.d.ts",
     "./customer-account.schema.json": "./dist/customer-account.schema.json",
@@ -119,7 +128,7 @@
     "@types/react-dom": "^19.2.3",
     "@vue/test-utils": "^2.4.0",
     "graphql": "^16.13.2",
-    "happy-dom": "^20.9.0",
+    "happy-dom": "^21.0.4",
     "magic-string": "^0.30.21",
     "oxc-parser": "0.135.0",
     "oxc-walker": "^1.0.0",

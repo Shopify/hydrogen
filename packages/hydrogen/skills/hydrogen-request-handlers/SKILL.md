@@ -30,7 +30,9 @@ Request
   -> framework 404 page
 ```
 
-`handleShopifyRoutes` owns Hydrogen routes the framework should never see: SFAPI proxy URLs, the generic `/__shopify/*` API proxy, `/.well-known/ucp`, `/checkout`, cart permalinks like `/cart/{variantId}:{quantity}`, UCP buy permalinks like `/buy/{itemId}:{quantity}`, AJAX cart URLs like `/cart.js` and `/cart/add.js`, `/api/mcp`, `/api/ucp/mcp`, `/graphiql` in development, Liquid-style `?variant=<numeric id>` product URLs, and app-registered handler groups such as `createCartServerHandlers()` or `createCustomerAccountServerHandlers()`.
+`handleShopifyRoutes` owns Hydrogen routes the framework should never see: SFAPI proxy URLs, the generic `/__shopify/*` API proxy, `/.well-known/ucp`, `/checkout`, cart permalinks like `/cart/{variantId}:{quantity}`, UCP buy permalinks like `/buy/{itemId}:{quantity}`, discount links like `/discount/{code}` (once `createCartServerHandlers()` is registered), AJAX cart URLs like `/cart.js` and `/cart/add.js`, `/api/mcp`, `/api/ucp/mcp`, `/graphiql` in development, Liquid-style `?variant=<numeric id>` product URLs, and app-registered handler groups such as `createCartServerHandlers()`, `createCustomerAccountServerHandlers()`, or `createAppProxyServerHandlers()`.
+
+Handler groups may register a wildcard pathname such as `/a/*` (matches `/a` and everything under it; literal pathnames win) and the any-method marker `"*"`. Handlers that pass through or serve non-JSON bodies return `{ type: "response", response }`.
 
 Most of these paths aren't pages, so they need a crawler policy in the app's `robots.txt`. Disallow the checkout, cart, proxy, and agent endpoints, and keep discovery paths such as `/.well-known/ucp` reachable. Invoke the `hydrogen-robots-txt` skill for the rules.
 
@@ -41,6 +43,34 @@ Most of these paths aren't pages, so they need a crawler policy in the app's `ro
 Successful profiles and `304` responses use public caching with a 60-second freshness lifetime and a 300-second stale-if-error window. Unpublished profiles return a JSON `404`, and other non-JSON upstream errors become JSON errors with the upstream status. Redirects and non-JSON successes return `502`; fetch timeouts return `504`. All errors use `Cache-Control: no-store`. Methods other than `GET` and `HEAD` continue to framework routing.
 
 Serve the storefront over HTTPS and wire `handleShopifyRoutes` before framework routing so the profile is available without an app-owned route. Return the matched response directly without adding session headers or applying request-context headers again.
+
+## App Proxies
+
+Shopify apps that render pages or endpoints on the storefront (Digital Downloads, reviews, wishlists, loyalty, subscriptions portals) do it through app proxy URLs (`/apps/*`, `/a/*`, `/community/*`, `/tools/*`). Register the app proxy handlers when the store has such apps installed:
+
+```ts
+import { createAppProxyServerHandlers } from "@shopify/hydrogen";
+
+// Limit `prefixes` to the ones the store's apps use; omit it to proxy all four.
+const appProxyHandlers = createAppProxyServerHandlers({ prefixes: ["a"] });
+
+const shopifyRoute = handleShopifyRoutes({
+  request,
+  requestContext,
+  storefrontClient,
+  routeTemplates,
+  handlers: [cartHandlers, appProxyHandlers],
+});
+if (shopifyRoute) return shopifyRoute;
+```
+
+Use a plain `<a href>` for app proxy pages so navigation reaches the server. Registered literal paths win over the proxy. Other paths under the selected prefixes reach the proxy before framework routing.
+
+- Hydrogen forwards every method, translates non-default storefront locales to Shopify's primary-host route prefix upstream (for example `/canada-french/apps/...` or domain-routed French to `/fr/apps/...`, `/br/apps/...` for `PT_BR` to `/pt/apps/...`, `/zh/apps/...` for a single Chinese locale or `/zh-hans` and `/zh-hant` when both `ZH_CN` and `ZH_TW` are configured, and `/en-gb/apps/...` on an English-default store to `/apps/...`), and adds `_fd=0` upstream to prevent a redirect loop. Pass `storeDefaultLanguage` when the upstream store's primary language differs from your storefront's `defaultLocale.language`, and pass `storeLocalePrefix` to override per-locale upstream prefixes for non-primary hosts (such as `"/pt-br"`), market subfolders (such as `"/fr-ca"` or `"/en-ca"`), mismatched Chinese script sets, or storefront-only locales (`""`). The app's status, body, `content-type` and `content-disposition` pass through.
+- Hydrogen resolves `Location` against the upstream URL. Redirects to the store origin go to the storefront with explicit upstream route prefixes translated to the matching storefront path prefix or hostname. External targets such as signed download URLs stay unchanged.
+- Like other Hydrogen proxies, the group rejects `callback` (JSONP) requests with `400`. The request context restricts `Set-Cookie` on reads, HTML pages and cold sessions, so apps that rely on their own cookies may not work.
+- The app's `Cache-Control` applies unless the request context requires private caching, for example when returning cookies. Visitor cookies are forwarded upstream. For customer-specific pages, pass `personalized: true` to make every proxied response private and uncacheable.
+- Proxied app documents run on the storefront origin, matching Shopify Online Store. Limit `prefixes` to the prefixes used by trusted installed apps.
 
 ## Variant Id Redirects
 
@@ -77,11 +107,11 @@ const redirect = await handleShopifyRedirects({
 - When creating a private client, resolve trusted `buyerIp` first and pass it to `createShopifyRequestContext`. Use the `hydrogen-storefront-client` buyer-IP guidance for the app's deployment.
 - Create `requestContext` with `createShopifyRequestContext({ request, i18n, buyerIp })` where buyer context exists and the framework exposes a real `Request`; use `request: { headers }` only when no `Request` exists. `i18n` is the module-scope `defineShopifyI18n` definition; the locale is matched from `request.url` (or the forwarded `x-storefront-url` header with headers-only requests). Pass `locale` only for contexts with no meaningful URL.
 - Pass the same request-scoped `requestContext` and `storefrontClient` into `handleShopifyRoutes` and registered handler groups, plus the same request-scoped `sessionManager` when a handler needs one.
-- `handleShopifyRoutes` requires `sessionManager` only when a registered handler reads the session: Customer Account handlers, cart handlers created with `customerSession`, or custom handlers whose context includes it. Apps whose handlers never read the session, such as cart and predictive search only, can omit it. The requirement comes from the handler types, so a handler list that conditionally includes Customer Account handlers still needs a session manager on every request; when the account handlers are not registered, an in-memory session manager is enough, as in the starter templates. Annotate custom `createShopifyRouteHandler` contexts as `Omit<ShopifyRouteHandlerContext, "sessionManager">` when they do not use the session. Hydrogen infers the context only from an annotated parameter: a handler with no parameter or an unannotated destructured parameter gets the full context and still requires `sessionManager`. A context that declares `sessionManager`, even as optional, requires one. Optional gives no runtime fallback: when an untyped caller omits it, the handler receives a stand-in that throws on use, so `if (sessionManager)` is always true.
+- `handleShopifyRoutes` requires `sessionManager` only when a registered handler reads the session: Customer Account handlers, cart handlers created with `customerSession`, or custom handlers whose context includes it. Apps whose handlers never read the session, such as cart, predictive search, and app proxy handlers only, can omit it. The requirement comes from the handler types, so a handler list that conditionally includes Customer Account handlers still needs a session manager on every request; when the account handlers are not registered, an in-memory session manager is enough, as in the starter templates. Annotate custom `createShopifyRouteHandler` contexts as `Omit<ShopifyRouteHandlerContext, "sessionManager">` when they do not use the session. Hydrogen infers the context only from an annotated parameter: a handler with no parameter or an unannotated destructured parameter gets the full context and still requires `sessionManager`. A context that declares `sessionManager`, even as optional, requires one. Optional gives no runtime fallback: when an untyped caller omits it, the handler receives a stand-in that throws on use, so `if (sessionManager)` is always true.
 - Call `handleShopifyRoutes` without awaiting it immediately. It returns `null` synchronously when no route matches; only return or await the promise after checking that it is truthy.
 - If the app has a request-level `try/catch` that converts errors into a `Response`, use `return await shopifyRoute` inside that boundary so rejected route promises reach the same error handling as synchronous setup failures. If the framework owns request error handling, return `shopifyRoute` directly. Do not add an inline `.catch()` unless the matched route intentionally needs different error handling.
 - Pass `request` and `storefrontClient` into `handleShopifyRedirects`; it does not receive a session manager.
-- Pass registered handler groups explicitly, for example `handlers: [cartHandlers, customerAccountHandlers]`.
+- Pass registered handler groups explicitly, for example `handlers: [cartHandlers, appProxyHandlers, customerAccountHandlers]`.
 - To return HTTP `429` for Storefront API rate limits, opt in with `rateLimitHandling: "response"` on the cart and predictive search factories. Add the same option to `handleShopifyRoutes` for thrown registered-handler errors, including cart reads. The cart option covers mutations only; set both options to keep `cart_mutation_failed` and the plain-text form response, because the router alone returns a JSON `rate_limited` error. Each API keeps its previous rate-limit handling without the option. Predictive search keeps `invalid_predictive_search_request`. See `hydrogen-storefront-client` for loader mapping and retry headers.
 - Pass `routeTemplates` into `handleShopifyRoutes` so Liquid-parity `?variant=` product links resolve to canonical option params instead of passing through as ordinary product-page requests.
 - `handleShopifyRoutes` and `handleShopifyRedirects` apply request-context response headers before returning matched Shopify responses. Return those responses directly without calling `requestContext.applyResponseHeaders()` again.
@@ -96,6 +126,7 @@ Use public package exports:
 
 ```ts
 import {
+  createAppProxyServerHandlers,
   createCartServerHandlers,
   createPredictiveSearchServerHandlers,
   createShopifyRequestContext,
@@ -134,3 +165,4 @@ Run the app in dev and production modes, then check:
 9. With pathname routing in `defineShopifyI18n`, `GET /{prefix}/api/cart` returns the same cart handler JSON as `GET /api/cart`.
 10. Cart, Customer Account, and consent responses preserve eligible `Set-Cookie` headers. Consent responses remain private and non-cacheable even when personal state is returned only in the body.
 11. Authenticated Customer Account responses do not preserve public or CDN cache-control headers.
+12. With `createAppProxyServerHandlers()` registered, `GET /a/<app-subpath>` returns the app's response. Check that relative and store-origin redirects land on the storefront, and external downloads keep their signed URLs. Without the handlers, the same path reaches the framework router.

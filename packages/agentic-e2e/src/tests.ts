@@ -2,19 +2,29 @@ import {
   buildBrowseObjective,
   buildChangeQuantityAndRemoveObjective,
   buildAddToCartObjective,
+  buildFilterCollectionObjective,
   buildHandOffToCheckoutObjective,
+  buildSearchForProductObjective,
 } from "./agent/objective.ts";
 import type { TestDefinition } from "./run.ts";
 import {
   collectionUrl,
+  homeUrl,
+  pinCollectionFilter,
   pinCollectionProduct,
   pinNonDefaultVariant,
+  pinSearchProduct,
   pinVariant,
   pinVariantWithTwoUnits,
   productUrl,
   type PinnedVariant,
 } from "./shopify/catalog.ts";
-import { firstProductPageView, verifyBrowseFromCollection } from "./verdict/browse.ts";
+import {
+  firstCollectionUpdate,
+  firstProductPageView,
+  verifyBrowseFromCollection,
+  verifyFilterCollection,
+} from "./verdict/browse.ts";
 import {
   addRecorded,
   cartLineChangesDecided,
@@ -22,6 +32,7 @@ import {
   verifyCartLineChanges,
 } from "./verdict/cart.ts";
 import { verifyHandOffToCheckout } from "./verdict/checkout.ts";
+import { verifySearchForProduct } from "./verdict/search.ts";
 
 export const TEST_NAMES = [
   "add-to-cart",
@@ -29,6 +40,8 @@ export const TEST_NAMES = [
   "change-quantity-and-remove",
   "browse-from-collection",
   "hand-off-to-checkout",
+  "filter-collection",
+  "search-for-product",
 ] as const;
 export type TestName = (typeof TEST_NAMES)[number];
 
@@ -122,6 +135,58 @@ const TESTS = {
     stopWhen: (_events, _agentStart, checkout) => checkout !== undefined,
     verify: async (input, pinned) =>
       verifyHandOffToCheckout({ ...input, variantId: pinned.variantId }),
+  }),
+  "filter-collection": defineTest({
+    help: [
+      "Pins, among the first 20 collections, a LIST filter value with unique labels",
+      "whose count is from 1 to less than the number of the collection's first 50 products",
+      "(smallest count first, checked with a filtered product query).",
+      "Opens /collections/<handle>. The agent applies that one filter value with the page's own controls.",
+      "Passes when the first shopify:collection:update is for the collection,",
+      "has only that filter and no sort key, and its promise resolves with from 1 to count loaded products",
+      "(an upper bound, not an exact count).",
+    ].join(" "),
+    pin: pinCollectionFilter,
+    pinnedLine: (pinned) =>
+      `Pinned filter value ${JSON.stringify(pinned.valueLabel)} of ${JSON.stringify(pinned.filterLabel)} (count ${pinned.count}) in collection ${pinned.collectionHandle}`,
+    startUrl: (storefrontUrl, pinned) => collectionUrl(storefrontUrl, pinned.collectionHandle),
+    task: buildFilterCollectionObjective,
+    stopReason: "Stopped by the command after the collection update.",
+    stopWhen: (events, agentStart) => firstCollectionUpdate(events, agentStart) !== undefined,
+    verify: async (input, pinned) =>
+      verifyFilterCollection({
+        ...input,
+        collectionHandle: pinned.collectionHandle,
+        productFilter: pinned.productFilter,
+        count: pinned.count,
+      }),
+  }),
+  "search-for-product": defineTest({
+    help: [
+      "Pins the first of the first 10 products available for sale whose title",
+      "(1 to 200 characters, no leading or trailing spaces) a Storefront API product search",
+      "shows in its first 3 results, with no other result of the same title (at most 11 requests).",
+      "Opens the home page. The agent searches for the title with the store's search form",
+      "(no suggestions) and opens the product's page from the search results.",
+      'Passes when shopify:product:view with context "page" is for the product, and before it',
+      "the page dispatched shopify:search:update for the title without filters or a sort key,",
+      "whose promise resolved with a totalCount of 1 or more,",
+      'and, between that search and the page view, shopify:product:view with context "search"',
+      "for the product (its search result card).",
+    ].join(" "),
+    pin: pinSearchProduct,
+    pinnedLine: (pinned) =>
+      `Pinned product ${pinned.productHandle} for the search ${JSON.stringify(pinned.productTitle)}`,
+    startUrl: (storefrontUrl) => homeUrl(storefrontUrl),
+    task: buildSearchForProductObjective,
+    stopReason: "Stopped by the command after the product page opened.",
+    stopWhen: (events, agentStart) => firstProductPageView(events, agentStart) !== undefined,
+    verify: async (input, pinned) =>
+      verifySearchForProduct({
+        ...input,
+        productHandle: pinned.productHandle,
+        productTitle: pinned.productTitle,
+      }),
   }),
 } satisfies Record<TestName, unknown>;
 

@@ -1,13 +1,6 @@
 import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-} from 'node:path';
+import {basename, dirname, join, relative, resolve} from 'node:path';
 import {loadEnv, type PreviewServer, type ResolvedConfig} from 'vite';
 import {
   hasProvidedEnvBindings,
@@ -38,7 +31,7 @@ type PreviewRuntimePluginOptions = OxygenPreviewOptions &
   Partial<
     Pick<
       MiniOxygenRuntimeOptions,
-      'env' | 'inspectorPort' | 'logRequestLine' | 'debug'
+      'env' | 'inspectorPort' | 'logRequestLine' | 'debug' | 'compatibilityDate'
     >
   >;
 
@@ -127,7 +120,9 @@ async function createOxygenPreviewRuntime(
     pluginOptions.env,
   );
   const compatibilityDate =
-    apiOptions.compatibilityDate ?? getOxygenCompatibilityDate();
+    apiOptions.compatibilityDate ??
+    pluginOptions.compatibilityDate ??
+    getOxygenCompatibilityDate();
   const requestHook = getPreviewRequestHook(pluginOptions, apiOptions);
 
   const previewRuntime = createMiniOxygen({
@@ -165,7 +160,7 @@ function resolvePreviewOutputPaths(
   previewEntry?: string,
 ) {
   const root = config.root;
-  const clientOutDir = resolveFromRoot(
+  const clientOutDir = resolve(
     root,
     config.environments.client?.build.outDir ?? config.build.outDir,
   );
@@ -173,11 +168,18 @@ function resolvePreviewOutputPaths(
   if (previewEntry) {
     return {
       assetsDir: clientOutDir,
-      workerFile: resolveFromRoot(root, previewEntry),
+      workerFile: resolve(root, previewEntry),
     };
   }
 
+  const configuredSsrOutDir = config.environments.ssr?.build.outDir
+    ? resolve(root, config.environments.ssr.build.outDir)
+    : undefined;
+
   const workerDirs = [
+    configuredSsrOutDir && configuredSsrOutDir !== clientOutDir
+      ? configuredSsrOutDir
+      : undefined,
     basename(clientOutDir) === 'client'
       ? join(dirname(clientOutDir), 'server')
       : undefined,
@@ -199,10 +201,6 @@ function resolvePreviewOutputPaths(
     assetsDir: clientOutDir,
     workerFile: resolve(root, DEFAULT_PREVIEW_ENTRY),
   };
-}
-
-function resolveFromRoot(root: string, path: string) {
-  return isAbsolute(path) ? path : resolve(root, path);
 }
 
 function formatPath(root: string, path: string) {

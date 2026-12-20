@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Stagehand } from "@browserbasehq/stagehand";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,9 @@ import { MAX_STEPS } from "./agent/stagehand-agent.ts";
 import { within } from "./async.ts";
 import { createBrowserSession, WINDOW_SIZE } from "./browser/session.ts";
 import { main } from "./cli.ts";
+import { REPORT_DIR } from "./report/location.ts";
+import { TEXT_ONLY_DEBRIEF } from "./test-fixtures/debrief-response.ts";
+import { TEST_NAMES } from "./tests.ts";
 
 // Real headless Chromium, real Stagehand 3.7.3, and the real Hydrogen Storefront client against
 // local HTTP fixtures. The store fixture serves the storefront pages, the Storefront API
@@ -36,10 +39,21 @@ const CLI_EXIT_LIMIT_MS = 15_000;
 vi.mock("./agent/model-config.ts", async (importOriginal) => {
   const original = await importOriginal<typeof import("./agent/model-config.ts")>();
   return {
+    ...original,
     shopifyProxyModel: (env: NodeJS.ProcessEnv) => ({
       ...original.shopifyProxyModel(env),
       baseURL: `${fake.modelOrigin}/v1`,
     }),
+  };
+});
+
+// Every run saves results.json in REPORT_DIR: a temporary folder here, never the package folder.
+vi.mock("./report/location.ts", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir: temporary } = await import("node:os");
+  const { join: joinPath } = await import("node:path");
+  return {
+    REPORT_DIR: joinPath(mkdtempSync(joinPath(temporary(), "agentic-e2e-results-")), "report-dir"),
   };
 });
 
@@ -117,9 +131,48 @@ const STOPPED_AT_CHECKOUT = {
 };
 const CHECKOUT_PASS =
   "The browser navigated to checkout, and the Storefront API cart of that checkout holds the pinned variant.";
+/** The Color filter of the fixture collection: Blue matches the board, Red matches the tee. */
+const COLOR_FILTER = {
+  label: "Color",
+  type: "LIST",
+  values: [
+    { label: "Blue", count: 1, input: '{"variantOption":{"name":"color","value":"Blue"}}' },
+    { label: "Red", count: 1, input: '{"variantOption":{"name":"color","value":"Red"}}' },
+  ],
+};
+/** What filter-collection pins: Blue, the first of the values with the smallest count. */
+const FILTER_PINNED = {
+  collectionHandle: BROWSE_PINNED.collectionHandle,
+  filterLabel: "Color",
+  valueLabel: "Blue",
+  productFilter: { variantOption: { name: "color", value: "Blue" } },
+  count: 1,
+};
+/** The `agent` field of a filter-collection run that the collection update stopped. */
+const STOPPED_AT_UPDATE = {
+  completed: false,
+  reason: "Stopped by the command after the collection update.",
+};
+const FILTER_PASS =
+  "The first collection update had only the pinned filter value and no sort key. Its promise resolved with 1 loaded product, from 1 to 1, the count of the filter value. This is an upper bound, not an exact count.";
+/** What search-for-product pins: the board, found by a search for its title. */
+const SEARCH_PINNED = { productHandle: PINNED.productHandle, productTitle: PINNED.productTitle };
+const SEARCH_PASS =
+  'The search for the pinned title dispatched shopify:search:update, whose promise resolved with totalCount 1, the pinned product\'s search result card dispatched shopify:product:view with context "search", and then its page dispatched shopify:product:view.';
+const NO_SEARCH =
+  "The last shopify:search:update event before the product page opened is missing or is not for the pinned title without product filters or a sort key.";
+/** The agent types the title in the home page's search field, presses Enter, and opens the result. */
+const SEARCH_STEPS: Step[] = [
+  { target: "searchbox: Search", method: "fill", arguments: [PINNED.productTitle] },
+  { target: "searchbox: Search", method: "press", arguments: ["Enter"] },
+  `link: ${PINNED.productTitle}`,
+];
+/** The suggestion link of the home page's search, which opens the board without a search. */
+const SUGGESTION_LINK = `link: Suggested product: ${PINNED.productTitle}`;
 
 type ApiRequest = { query: string; variables: Record<string, unknown> };
-type CollectionProduct = { handle: string; title: string; availableForSale: boolean };
+type CollectionProduct = { id: string; handle: string; title: string; availableForSale: boolean };
+type CollectionFilter = typeof COLOR_FILTER;
 /** The products that the catalog query returns, or an HTTP status for every API request. */
 type Catalog = { products: unknown[] } | { status: number };
 
@@ -142,6 +195,13 @@ type StoreMode = {
   collectionView: boolean;
   /** Each product page dispatches `shopify:product:view` with context "page" when it loads. */
   productView: boolean;
+  /**
+   * What the promise of the home page's `shopify:search:update` does: it resolves with
+   * `{ totalCount }` (the number of results), or it rejects with a `TimeoutError`.
+   */
+  searchOutcome: "resolve" | "reject";
+  /** The home page's search result links dispatch `shopify:product:view` with context "search". */
+  searchCardView: boolean;
 };
 
 type ModelRequest = {
@@ -159,14 +219,29 @@ let origin: string;
 let closedPortOrigin: string;
 let workDir: string;
 let profileRoot: string;
+/** The report folder of the CLI processes of a test. */
+let cliReportDir: string;
 let stdout: string[];
 let modelRequests: ModelRequest[];
 /** Builds the reply for each model request. `undefined` holds the request open. */
 let reply: Reply;
+/** The debrief requests. They are not in `modelRequests`. */
+let debriefRequests: ModelRequest[];
+/** How long the agent's model requests wait for their reply, as a real model does. Default: 0. */
+let replyDelayMs: number;
+/** Builds the reply for each debrief request. Default: no friction. */
+let debriefReply: Reply;
 let held: ServerResponse[];
 let catalog: Catalog;
+/** The results of the Storefront API search, and of the home page's search. */
+let searchResults: Array<{ handle: string; title: string }>;
+/** The path of each home page request. */
+let homePageRequests: string[];
 /** The collections that the collections query returns, and that have a collection page. */
-let collections: Array<{ handle: string; products: { nodes: CollectionProduct[] } }>;
+let collections: Array<{
+  handle: string;
+  products: { nodes: CollectionProduct[]; filters: CollectionFilter[] };
+}>;
 let apiRequests: ApiRequest[];
 let mode: StoreMode;
 /** Store events in order: adds, releases, and cart line changes. */
@@ -204,7 +279,10 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  // Each test starts with no saved run.
+  await rm(REPORT_DIR, { recursive: true, force: true });
   profileRoot = await mkdtemp(join(workDir, "tmp-"));
+  cliReportDir = await mkdtemp(join(workDir, "cli-report-"));
   vi.stubEnv("TMPDIR", profileRoot);
   vi.stubEnv("SHOPIFY_PROXY_KEY", DUMMY_KEY);
   vi.stubEnv("BRAVE_API_KEY", undefined);
@@ -214,8 +292,13 @@ beforeEach(async () => {
   stagehandCloses = [];
   children = [];
   reply = () => undefined;
+  debriefRequests = [];
+  replyDelayMs = 0;
+  debriefReply = () => debriefAnswer([]);
   catalog = { products: [eligibleProduct(PINNED.productHandle)] };
   collections = [fixtureCollection()];
+  searchResults = [{ handle: PINNED.productHandle, title: PINNED.productTitle }];
+  homePageRequests = [];
   apiRequests = [];
   mode = {
     addEvent: "with-promise",
@@ -225,6 +308,8 @@ beforeEach(async () => {
     stock: 2,
     collectionView: true,
     productView: true,
+    searchOutcome: "resolve",
+    searchCardView: true,
   };
   storeLog = [];
   cartQuantity = 0;
@@ -299,10 +384,13 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED,
+        friction: [],
       },
     ]);
     // One planning request and the `act` tool's own request. No step after the add event.
     expect(modelRequests).toHaveLength(2);
+    // The agent wrote no step text: friction is [] without a debrief request.
+    expect(debriefRequests).toEqual([]);
     // One add only.
     expect(storeLog).toEqual(["add"]);
     // The bootstrap sends no context. The catalog query carries the discovered context as codes,
@@ -341,6 +429,37 @@ describe("main with the agent", () => {
     expectStagehandDetached();
   });
 
+  it("adds the debrief's friction notes to the JSON line, and still passes", async () => {
+    const said = "The cart still reads 0, so I will try the button again.";
+    const notes = [{ step: 1, note: "The cart did not update after the first click." }];
+    // Step 1: text and a scroll. Step 2: the click on Add, which the stop at the add ends.
+    reply = firstPlanningThen(message([{ type: "text", text: said }, scrollCall()]), clickAdd());
+    debriefReply = () => debriefAnswer(notes);
+
+    await expect(main([origin, "--test", "add-to-cart", "--json"])).resolves.toBe(0);
+
+    expect(results()).toEqual([
+      {
+        test: "add-to-cart",
+        status: "pass",
+        reason: ADD_PASS,
+        context: CONTEXT,
+        pinned: PINNED,
+        agent: STOPPED,
+        friction: notes,
+      },
+    ]);
+    expect(storeLog).toEqual(["add"]);
+    // One debrief request after the run, with the agent's step text.
+    expect(debriefRequests).toHaveLength(1);
+    const [debrief] = debriefRequests;
+    expect(debrief?.body).toContain(`Step 1: ${said}`);
+    // A pass asks no outcome. The request is text only.
+    expect(debriefBody(debrief)).toStrictEqual(TEXT_ONLY_DEBRIEF);
+    expect(debrief?.body).not.toContain("Also decide why the agent did not finish");
+    expectStagehandDetached();
+  });
+
   it("waits after the detach for an add that resolves late, then passes", async () => {
     mode.holdAdd = true;
     reply = clickAdd();
@@ -369,6 +488,7 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED,
+        friction: [],
       },
     ]);
     expect(storeLog).toEqual(["add rejected"]);
@@ -389,6 +509,7 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED,
+        friction: [],
       },
     ]);
     expectStagehandDetached();
@@ -409,6 +530,7 @@ describe("main with the agent", () => {
         pinned: PINNED,
         // Nothing stopped the agent: it clicked Add and reported done by itself.
         agent: { completed: true, summary: "Added 1 unit." },
+        friction: [],
       },
     ]);
     // The add happened, but the storefront dispatched no add event.
@@ -429,15 +551,21 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: { completed: true, summary: expect.stringContaining("Added 1 unit.") },
+        friction: [],
       },
     ]);
     expect(modelRequests).toHaveLength(1);
+    // The `done` reasoning is step text: one debrief request with it, which found nothing.
+    expect(debriefRequests).toHaveLength(1);
+    expect(debriefRequests[0]?.body).toContain("Step 1: Added 1 unit.");
     expect(storeLog).toEqual([]);
     expectStagehandDetached();
   });
 
-  it("reports indeterminate with the step limit and the final message in the agent field when no add event came", async () => {
+  it("reports indeterminate with the step limit, the final message, and the debrief's interview when no add event came", async () => {
     reply = ({ tools }) => (isFinalAssessment(tools) ? done(true) : scroll());
+    const blocked = { status: "blocked", reason: "The Add to cart button does nothing." };
+    debriefReply = () => debriefAnswer([], blocked);
 
     await expect(main([origin, "--test", "add-to-cart", "--json"])).resolves.toBe(2);
 
@@ -453,11 +581,19 @@ describe("main with the agent", () => {
           reason: `The agent reached the ${MAX_STEPS}-step limit.`,
           message: expect.any(String),
         },
+        friction: [],
+        interview: blocked,
       },
     ]);
     expect(modelRequests.filter((request) => !isFinalAssessment(request.tools))).toHaveLength(
       MAX_STEPS,
     );
+    // One debrief request (the scroll steps have no text, but the outcome is asked for), from
+    // text only: no screenshot of the final page.
+    expect(debriefRequests).toHaveLength(1);
+    expect(debriefBody(debriefRequests[0])).toStrictEqual(TEXT_ONLY_DEBRIEF);
+    expect(debriefRequests[0]?.body).toContain("Also decide why the agent did not finish");
+    expect(debriefRequests[0]?.body).toContain("(none)");
     expectStagehandDetached();
   });
 
@@ -478,6 +614,7 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: { completed: true, summary: expect.stringContaining("Added 1 unit.") },
+        friction: [],
       },
     ]);
     // Stagehand ended the loop on `done`: no forced final assessment followed.
@@ -531,8 +668,11 @@ describe("main with the agent", () => {
           // Stagehand returned the failure as a result, so its final message is kept, redacted.
           message: "Failed to execute task: invalid x-api-key: [redacted]",
         },
+        friction: [],
       },
     ]);
+    // The agent failed and wrote no step text: no interview and no debrief request.
+    expect(debriefRequests).toEqual([]);
     expect(stdout.join("")).toContain("[redacted]");
     expect(stdout.join("")).not.toContain(DUMMY_KEY);
     expect(stderr.join("")).not.toContain(DUMMY_KEY);
@@ -588,6 +728,7 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: TEE_PINNED,
         agent: STOPPED,
+        friction: [],
       },
     ]);
     // The page opened with no variant in the URL, and the add held the selected variant.
@@ -615,6 +756,7 @@ describe("main with the agent", () => {
         context: CONTEXT,
         pinned: TEE_PINNED,
         agent: STOPPED,
+        friction: [],
       },
     ]);
     expect(addedVariants).toEqual([TEE_DEFAULT.id]);
@@ -712,6 +854,7 @@ describe("main with change-quantity-and-remove", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED_AFTER_CHANGES,
+        friction: [],
       },
     ]);
     expect(storeLog).toEqual(["add", "update 2", "update 1", "remove"]);
@@ -752,6 +895,7 @@ describe("main with change-quantity-and-remove", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED_AFTER_CHANGES,
+        friction: [],
       },
     ]);
     expect(storeLog).toEqual(["add", "update 2"]);
@@ -772,6 +916,7 @@ describe("main with change-quantity-and-remove", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: { completed: true, summary: expect.stringContaining("Added 1 unit.") },
+        friction: [],
       },
     ]);
     expect(storeLog).toEqual(["add"]);
@@ -804,6 +949,10 @@ describe("main with change-quantity-and-remove", () => {
 
 describe("main with browse-from-collection", () => {
   const ARGS = () => [origin, "--test", "browse-from-collection", "--json"];
+  const BLOCKED_BROWSE = {
+    status: "blocked",
+    reason: "The product link did not open a page view.",
+  };
   const BOARD_LINK = `link: ${PINNED.productTitle}`;
 
   it("opens the collection page, stops the agent when the pinned product's page opens, and passes", async () => {
@@ -821,6 +970,7 @@ describe("main with browse-from-collection", () => {
         context: CONTEXT,
         pinned: BROWSE_PINNED,
         agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
     ]);
     expect(collectionPageRequests).toEqual(["/collections/fixture-collection"]);
@@ -865,6 +1015,7 @@ describe("main with browse-from-collection", () => {
         context: CONTEXT,
         pinned: BROWSE_PINNED,
         agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
     ]);
     expectStagehandDetached();
@@ -886,6 +1037,7 @@ describe("main with browse-from-collection", () => {
         pinned: BROWSE_PINNED,
         // Nothing stopped the agent: it opened the page and reported done by itself.
         agent: { completed: true, summary: "Added 1 unit." },
+        friction: [],
       },
     ]);
     expect(productPageRequests).toEqual(["/products/fixture-board"]);
@@ -896,6 +1048,8 @@ describe("main with browse-from-collection", () => {
     mode.productView = false;
     const clicks = clickThen([BOARD_LINK], scroll);
     reply = (request) => (isFinalAssessment(request.tools) ? done(true) : clicks(request));
+    // The agent ended by itself without a pass: the debrief also asks why, from text only.
+    debriefReply = () => debriefAnswer([], BLOCKED_BROWSE);
 
     await expect(main(ARGS())).resolves.toBe(2);
 
@@ -912,9 +1066,13 @@ describe("main with browse-from-collection", () => {
           reason: `The agent reached the ${MAX_STEPS}-step limit.`,
           message: expect.any(String),
         },
+        friction: [],
+        interview: BLOCKED_BROWSE,
       },
     ]);
     expect(productPageRequests).toEqual(["/products/fixture-board"]);
+    expect(debriefRequests).toHaveLength(1);
+    expect(debriefBody(debriefRequests[0])).toStrictEqual(TEXT_ONLY_DEBRIEF);
     expectStagehandDetached();
   });
 });
@@ -937,8 +1095,11 @@ describe("main with hand-off-to-checkout", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED_AT_CHECKOUT,
+        friction: [],
       },
     ]);
+    // Stopped by its own stop rule, with no step text: no debrief request.
+    expect(debriefRequests).toEqual([]);
     expect(storeLog).toEqual(["add"]);
     // The checkout page is not blocked: it loads.
     expect(checkoutPageRequests).toEqual([CHECKOUT_PATH]);
@@ -965,8 +1126,49 @@ describe("main with hand-off-to-checkout", () => {
     expectStagehandDetached();
   });
 
+  it("writes a self-contained journey report whose final page is the checkout page", async () => {
+    const reportDir = await mkdtemp(join(workDir, "report-"));
+    const file = join(reportDir, "report.html");
+    reply = clickThenHold("button: Add to cart", "link: Checkout");
+    // A real model takes time to answer, so the screenshot after step 1 ends before step 2 ends.
+    // Without the wait, the report would drop that screenshot, as it could show step 2.
+    replyDelayMs = 1_000;
+
+    await expect(main([...ARGS(), `--report=${file}`])).resolves.toBe(0);
+
+    // The report changes no result.
+    expect(results()).toEqual([
+      expect.objectContaining({ status: "pass", agent: STOPPED_AT_CHECKOUT, friction: [] }),
+    ]);
+    // The results link comes first, then the report link.
+    const runs = await readdir(REPORT_DIR);
+    const resultsFile = join(REPORT_DIR, runs[0] ?? "", "results.json");
+    expect(stderr.filter((line) => /^(?:Results|Report): /.test(line))).toEqual([
+      `Results: ${pathToFileURL(resultsFile).href}\n`,
+      `Report: ${pathToFileURL(file).href}\n`,
+    ]);
+    expect(await readdir(reportDir)).toEqual(["report.html"]);
+    expect(await readFile(resultsFile, "utf8")).not.toContain(DUMMY_KEY);
+    const html = await readFile(file, "utf8");
+    expect(html).toContain('id="test-hand-off-to-checkout"');
+    // Real JPEG screenshots (base64 "/9j/"): one after step 1, and the End card's final page.
+    expect(html).toMatch(
+      /<img src="data:image\/jpeg;base64,\/9j\/[^"]+" alt="The page after step 1">/,
+    );
+    // The browser opened the checkout page: the final page screenshot is taken after that.
+    expect(checkoutPageRequests).toEqual([CHECKOUT_PATH]);
+    expect(html).toMatch(
+      /<p class="number">End<\/p><div class="shot">.*?<img src="data:image\/jpeg;base64,\/9j\/[^"]+" alt="The final page">/,
+    );
+    expect(html).not.toMatch(/(?:src|href)="https?:/);
+    expect(html).not.toContain(DUMMY_KEY);
+    expectStagehandDetached();
+  });
+
   it("fails when the agent reports done without a checkout navigation", async () => {
     reply = clickAdd();
+    const gaveUp = { status: "gave-up", reason: "The agent stopped after the add." };
+    debriefReply = () => debriefAnswer([], gaveUp);
 
     await expect(main(ARGS())).resolves.toBe(1);
 
@@ -980,10 +1182,220 @@ describe("main with hand-off-to-checkout", () => {
         pinned: PINNED,
         // Nothing stopped the agent: the add does not stop this test.
         agent: { completed: true, summary: "Added 1 unit." },
+        friction: [],
+        // Not stopped by this test's own stop rule: the debrief also asks why.
+        interview: gaveUp,
       },
     ]);
     expect(storeLog).toEqual(["add"]);
+    expect(debriefRequests).toHaveLength(1);
+    expect(debriefBody(debriefRequests[0])).toStrictEqual(TEXT_ONLY_DEBRIEF);
     expectStagehandDetached();
+  });
+
+  it("keeps the report's real final page JPEG out of the text-only debrief that asks why", async () => {
+    const reportDir = await mkdtemp(join(workDir, "report-"));
+    const file = join(reportDir, "report.html");
+    reply = clickAdd();
+    const gaveUp = { status: "gave-up", reason: "The agent stopped after the add." };
+    debriefReply = () => debriefAnswer([], gaveUp);
+
+    await expect(main([...ARGS(), `--report=${file}`])).resolves.toBe(1);
+
+    expect(results()).toEqual([expect.objectContaining({ status: "fail", interview: gaveUp })]);
+    // The report stored a real JPEG of the final page (base64 "/9j/") in its End card.
+    const html = await readFile(file, "utf8");
+    expect(html).toMatch(/<img src="data:image\/jpeg;base64,\/9j\/[^"]+" alt="The final page">/);
+    expect(html).toContain(gaveUp.reason);
+    // The one debrief request of the same run asks why, in one text block: no image.
+    expect(debriefRequests).toHaveLength(1);
+    expect(debriefBody(debriefRequests[0])).toStrictEqual(TEXT_ONLY_DEBRIEF);
+    expect(debriefRequests[0]?.body).toContain(
+      "The agent reported that it finished, but the test did not pass. Decide why:",
+    );
+    expect(debriefRequests[0]?.body).not.toContain("/9j/");
+    expectStagehandDetached();
+  });
+});
+
+describe("main with search-for-product", () => {
+  const ARGS = () => [origin, "--test", "search-for-product", "--json"];
+
+  it("opens the home page, stops the agent when the product page opens from the search results, and passes", async () => {
+    // After the click, the script holds the next model request: only the command's stop can end
+    // the run.
+    reply = actThen(SEARCH_STEPS, () => undefined);
+
+    await expect(main(ARGS())).resolves.toBe(0);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "pass",
+        reason: SEARCH_PASS,
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: STOPPED_AT_PRODUCT,
+        friction: [],
+      },
+    ]);
+    expect(homePageRequests).toEqual(["/"]);
+    expect(productPageRequests).toEqual(["/products/fixture-board"]);
+    expect(stderr).toContain(`Opening ${origin}/\n`);
+    // The pin: the candidates, then one search for the first title, in the discovered context.
+    expect(apiRequests.map(({ query }) => /^query (\w+)/.exec(query)?.[1])).toEqual([
+      "AgenticE2ELocalization",
+      "AgenticE2ESearchCandidates",
+      "AgenticE2ESearchCheck",
+    ]);
+    expect(apiRequests[1]?.variables).toEqual({
+      first: 10,
+      storefrontCountry: "CA",
+      storefrontLanguage: "FR",
+    });
+    expect(apiRequests[2]?.variables).toEqual({
+      term: PINNED.productTitle,
+      first: 10,
+      storefrontCountry: "CA",
+      storefrontLanguage: "FR",
+    });
+    const [planning] = modelRequests;
+    expect(planning?.body).toContain(
+      String.raw`Use the store's search to search for exactly this product title: \"Fixture Board\".`,
+    );
+    expect(planning?.body).toContain(
+      String.raw`Do not click any search suggestion, product suggestion, or \"View all results\" link.`,
+    );
+    expect(planning?.tools).not.toContain("goto");
+    expectStagehandDetached();
+  });
+
+  it("fails when the agent opens the product from a search suggestion, with no search update", async () => {
+    reply = clickThenHold(SUGGESTION_LINK);
+
+    await expect(main(ARGS())).resolves.toBe(1);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "fail",
+        reason: NO_SEARCH,
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: STOPPED_AT_PRODUCT,
+        friction: [],
+      },
+    ]);
+    expect(productPageRequests).toEqual(["/products/fixture-board"]);
+    expectStagehandDetached();
+  });
+
+  it("fails when the search results dispatch no search card view", async () => {
+    mode.searchCardView = false;
+    reply = actThen(SEARCH_STEPS, () => undefined);
+
+    await expect(main(ARGS())).resolves.toBe(1);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "fail",
+        reason:
+          'No shopify:product:view event with context "search" for the pinned product was dispatched between the search and the product page.',
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: STOPPED_AT_PRODUCT,
+        friction: [],
+      },
+    ]);
+    expectStagehandDetached();
+  });
+
+  it("fails when the search update promise rejects", async () => {
+    mode.searchOutcome = "reject";
+    reply = actThen(SEARCH_STEPS, () => undefined);
+
+    await expect(main(ARGS())).resolves.toBe(1);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "fail",
+        reason:
+          "The shopify:search:update promise for the pinned title was rejected with TimeoutError.",
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: STOPPED_AT_PRODUCT,
+        friction: [],
+      },
+    ]);
+    expectStagehandDetached();
+  });
+
+  it("fails when the product page dispatches no shopify:product:view and the agent reports done", async () => {
+    mode.productView = false;
+    reply = actThen(SEARCH_STEPS, () => done(true));
+
+    await expect(main(ARGS())).resolves.toBe(1);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "fail",
+        reason:
+          'The agent reports that it opened the product page, but no shopify:product:view event with context "page" was dispatched.',
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: { completed: true, summary: "Added 1 unit." },
+        friction: [],
+      },
+    ]);
+    expect(productPageRequests).toEqual(["/products/fixture-board"]);
+    expectStagehandDetached();
+  });
+
+  it("is indeterminate when the product page dispatches no shopify:product:view and the agent reaches the step limit", async () => {
+    mode.productView = false;
+    const steps = actThen(SEARCH_STEPS, scroll);
+    reply = (request) => (isFinalAssessment(request.tools) ? done(true) : steps(request));
+
+    await expect(main(ARGS())).resolves.toBe(2);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "indeterminate",
+        reason:
+          'No shopify:product:view event with context "page" was recorded by the time Stagehand was disconnected.',
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: {
+          completed: false,
+          reason: `The agent reached the ${MAX_STEPS}-step limit.`,
+          message: expect.any(String),
+        },
+        friction: [],
+      },
+    ]);
+    expectStagehandDetached();
+  });
+
+  it("skips when the search does not find the product, exits 3, and starts no browser", async () => {
+    searchResults = [];
+
+    await expect(main(ARGS())).resolves.toBe(3);
+
+    expect(results()).toEqual([
+      {
+        test: "search-for-product",
+        status: "skipped",
+        reason:
+          "No product available for sale is found by a search for its title: among the first 10 products, none has a title of 1 to 200 characters, without leading or trailing spaces, whose product search shows it in the first 3 results and no other result with the same title (1 title searched).",
+        context: CONTEXT,
+      },
+    ]);
+    expect(homePageRequests).toEqual([]);
+    expectNoBrowser();
   });
 });
 
@@ -996,6 +1408,8 @@ describe("main with every test", () => {
       clickThenHold("button: Add to cart", ...CART_CONTROLS),
       clickThenHold(`link: ${PINNED.productTitle}`),
       clickThenHold("button: Add to cart", "link: Checkout"),
+      clickThenHold("button: Blue"),
+      actThen(SEARCH_STEPS, () => undefined),
     );
 
     await expect(main([origin, "--json"])).resolves.toBe(0);
@@ -1008,6 +1422,7 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED,
+        friction: [],
       },
       {
         test: "choose-a-variant",
@@ -1016,6 +1431,7 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: TEE_PINNED,
         agent: STOPPED,
+        friction: [],
       },
       {
         test: "change-quantity-and-remove",
@@ -1024,6 +1440,7 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED_AFTER_CHANGES,
+        friction: [],
       },
       {
         test: "browse-from-collection",
@@ -1032,6 +1449,7 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: BROWSE_PINNED,
         agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
       {
         test: "hand-off-to-checkout",
@@ -1040,6 +1458,25 @@ describe("main with every test", () => {
         context: CONTEXT,
         pinned: PINNED,
         agent: STOPPED_AT_CHECKOUT,
+        friction: [],
+      },
+      {
+        test: "filter-collection",
+        status: "pass",
+        reason: FILTER_PASS,
+        context: CONTEXT,
+        pinned: FILTER_PINNED,
+        agent: STOPPED_AT_UPDATE,
+        friction: [],
+      },
+      {
+        test: "search-for-product",
+        status: "pass",
+        reason: SEARCH_PASS,
+        context: CONTEXT,
+        pinned: SEARCH_PINNED,
+        agent: STOPPED_AT_PRODUCT,
+        friction: [],
       },
     ]);
     expect(stderr.filter((line) => line.startsWith("Running test "))).toEqual([
@@ -1048,10 +1485,13 @@ describe("main with every test", () => {
       "Running test change-quantity-and-remove\n",
       "Running test browse-from-collection\n",
       "Running test hand-off-to-checkout\n",
+      "Running test filter-collection\n",
+      "Running test search-for-product\n",
     ]);
     // One context read, then the pin requests of each test: the third test reads the catalog,
     // then checks the stock of its candidate. The fourth reads the collections. The fifth reads
-    // the catalog, then the cart of the checkout.
+    // the catalog, then the cart of the checkout. The sixth reads the collection filters, then
+    // checks its candidate. The seventh reads the candidates, then searches for the first title.
     expect(apiRequests.map(({ query }) => /^(?:query|mutation) (\w+)/.exec(query)?.[1])).toEqual([
       "AgenticE2ELocalization",
       "AgenticE2ECatalog",
@@ -1061,6 +1501,10 @@ describe("main with every test", () => {
       "AgenticE2ECollectionProduct",
       "AgenticE2ECatalog",
       "AgenticE2ECheckoutCart",
+      "AgenticE2ECollectionFilters",
+      "AgenticE2ECollectionFilterCheck",
+      "AgenticE2ESearchCandidates",
+      "AgenticE2ESearchCheck",
     ]);
     expect(addedVariants).toEqual([
       PINNED.variantId,
@@ -1069,8 +1513,8 @@ describe("main with every test", () => {
       PINNED.variantId,
     ]);
     // Each test starts from an empty session: its product page request has no cookie, and its add
-    // sends only the cookie that its own page set. The fourth test opens the product page from
-    // the collection page, which sets no cookie.
+    // sends only the cookie that its own page set. The fourth and seventh tests open the product
+    // page from the collection page or the home page, which set no cookie.
     expect(storeCookies).toEqual([
       { path: "/products/fixture-board", cookie: undefined },
       { path: "/cart/add", cookie: "fixture-session=1" },
@@ -1081,13 +1525,20 @@ describe("main with every test", () => {
       { path: "/products/fixture-board", cookie: undefined },
       { path: "/products/fixture-board", cookie: undefined },
       { path: "/cart/add", cookie: "fixture-session=5" },
+      { path: "/products/fixture-board", cookie: undefined },
     ]);
-    expect(collectionPageRequests).toEqual(["/collections/fixture-collection"]);
+    expect(collectionPageRequests).toEqual([
+      "/collections/fixture-collection",
+      "/collections/fixture-collection",
+    ]);
     expect(checkoutPageRequests).toEqual([CHECKOUT_PATH]);
-    expect(createBrowserSession).toHaveBeenCalledTimes(5);
+    expect(homePageRequests).toEqual(["/"]);
+    expect(createBrowserSession).toHaveBeenCalledTimes(7);
     // Each test attached Stagehand once and detached it before its browser closed.
-    expect(Stagehand.prototype.init).toHaveBeenCalledTimes(5);
+    expect(Stagehand.prototype.init).toHaveBeenCalledTimes(7);
     expect(stagehandCloses).toEqual([
+      { browserRunning: true },
+      { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
@@ -1103,15 +1554,22 @@ describe("main with every test", () => {
     // change-quantity-and-remove: the agent ends after the plus without a confirmed done.
     // browse-from-collection: the agent opens the other product's page.
     // hand-off-to-checkout: the agent adds and reports done without going to checkout.
+    // filter-collection: the agent applies the other value of the filter.
+    // search-for-product: the agent opens the product from a search suggestion.
     reply = perRun(
       clickAdd(),
       clickAdd(),
       clickThen(["button: Add to cart", "button: Increase quantity"], () => done(false)),
       clickThenHold(`link: ${TEE_PINNED.productTitle}`),
       clickAdd(),
+      clickThenHold("button: Red"),
+      clickThenHold(SUGGESTION_LINK),
     );
 
     await expect(main([origin])).resolves.toBe(1);
+
+    // The debrief runs without --json too, for results.json, with no progress line.
+    expect(debriefRequests.length).toBeGreaterThan(0);
 
     expect(stdout.join("")).toBe(
       [
@@ -1120,18 +1578,35 @@ describe("main with every test", () => {
         "  indeterminate  change-quantity-and-remove   The cart line went 1, 2 by the time Stagehand was disconnected. Expected 1, 2, 1, removed.",
         "  fail           browse-from-collection       The product page that opened is not the pinned product.",
         "  fail           hand-off-to-checkout         The agent reports that it went to checkout, but the browser did not navigate to a /checkouts/cn/ page within 5000 ms after the agent stopped.",
+        "  fail           filter-collection            The product filters of the first collection update are not exactly the pinned filter value.",
+        `  fail           search-for-product           ${NO_SEARCH}`,
         "",
       ].join("\n"),
     );
-    expect(stderr).toEqual([]);
+    // stderr gets only the link of the saved results, which hold every result line with its steps.
+    const runs = await readdir(REPORT_DIR);
+    expect(runs).toHaveLength(1);
+    const resultsFile = join(REPORT_DIR, runs[0] ?? "", "results.json");
+    expect(stderr).toEqual([`Results: ${pathToFileURL(resultsFile).href}\n`]);
+    const saved = JSON.parse(await readFile(resultsFile, "utf8")) as Array<{ test: string }>;
+    expect(saved.map(({ test }) => test)).toEqual(TEST_NAMES);
+    // Every agent ran, so every result has its steps (none when the stop came in step 1) and the
+    // debrief's friction.
+    expect(saved).toEqual(
+      TEST_NAMES.map(() =>
+        expect.objectContaining({ steps: expect.any(Array), friction: expect.any(Array) }),
+      ),
+    );
     expect(addedVariants).toEqual([
       PINNED.variantId,
       TEE_DEFAULT.id,
       PINNED.variantId,
       PINNED.variantId,
     ]);
-    expect(createBrowserSession).toHaveBeenCalledTimes(5);
+    expect(createBrowserSession).toHaveBeenCalledTimes(7);
     expect(stagehandCloses).toEqual([
+      { browserRunning: true },
+      { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
       { browserRunning: true },
@@ -1168,9 +1643,23 @@ describe("main with every test", () => {
         reason: "No eligible variant: the catalog was searched to the end.",
         context: CONTEXT,
       },
+      {
+        test: "filter-collection",
+        status: "skipped",
+        reason:
+          "No collection has a LIST filter value that removes some of its first 50 products and has unique labels (0 collections searched).",
+        context: CONTEXT,
+      },
+      {
+        test: "search-for-product",
+        status: "skipped",
+        reason:
+          "No product available for sale is found by a search for its title: among the first 10 products, none has a title of 1 to 200 characters, without leading or trailing spaces, whose product search shows it in the first 3 results and no other result with the same title (0 titles searched).",
+        context: CONTEXT,
+      },
     ]);
-    // No candidate: no stock check.
-    expect(apiRequests).toHaveLength(6);
+    // No candidate: no stock check, no filter check, and no search.
+    expect(apiRequests).toHaveLength(8);
     expectNoBrowser();
   });
 });
@@ -1194,9 +1683,9 @@ describe("the CLI process", () => {
     await requested;
     cli.child.kill("SIGINT");
 
-    await expect(
-      within(cli.exited, CLI_EXIT_LIMIT_MS, "The CLI did not exit after SIGINT."),
-    ).resolves.toEqual({
+    const exit = await within(cli.exited, CLI_EXIT_LIMIT_MS, "The CLI did not exit after SIGINT.");
+
+    expect(exit).toEqual({
       code: 2,
       signal: null,
       stdout: `${JSON.stringify({ test: "add-to-cart", status: "indeterminate", reason: "Interrupted by SIGINT.", context: CONTEXT, pinned: PINNED })}\n`,
@@ -1208,6 +1697,7 @@ describe("the CLI process", () => {
         "Running the agent task.",
         "Received SIGINT. Stopping the run.",
         "Indeterminate: Interrupted by SIGINT.",
+        await cliResultsLine(),
         "",
       ].join("\n"),
     });
@@ -1229,7 +1719,9 @@ describe("the CLI process", () => {
       BROWSERBASE_FLOW_LOGS: "1",
     });
 
-    await expect(within(cli.exited, CLI_EXIT_LIMIT_MS, "The CLI did not exit.")).resolves.toEqual({
+    const exit = await within(cli.exited, CLI_EXIT_LIMIT_MS, "The CLI did not exit.");
+
+    expect(exit).toEqual({
       code: 2,
       signal: null,
       stdout: `${JSON.stringify({ test: "add-to-cart", status: "indeterminate", reason: "HTTP 500", context: CONTEXT, pinned: { ...PINNED, productHandle: "broken" } })}\n`,
@@ -1239,6 +1731,7 @@ describe("the CLI process", () => {
         `Pinned variant ${PINNED.variantId} of broken for add-to-cart`,
         `Opening ${origin}/products/broken`,
         "Indeterminate: HTTP 500",
+        await cliResultsLine(),
         "",
       ].join("\n"),
     });
@@ -1286,6 +1779,7 @@ function onStoreRequest(request: IncomingMessage, response: ServerResponse) {
   if (path.startsWith("/products/")) productPageRequests.push(path);
   if (path.startsWith("/collections/")) collectionPageRequests.push(path);
   if (path.startsWith("/checkouts/")) checkoutPageRequests.push(path);
+  if (path === "/") homePageRequests.push(path);
   if (path.startsWith("/products/") || path === "/cart/add") {
     storeCookies.push({ path, cookie: request.headers.cookie });
   }
@@ -1311,6 +1805,8 @@ function onStoreRequest(request: IncomingMessage, response: ServerResponse) {
     response
       .writeHead(200, { "content-type": "text/html" })
       .end("<!doctype html><title>Checkout</title><h1>Checkout</h1>");
+  } else if (path === "/") {
+    response.writeHead(200, { "content-type": "text/html" }).end(homePage());
   } else if (path.startsWith("/collections/") && collectionPage(path) !== undefined) {
     response.writeHead(200, { "content-type": "text/html" }).end(collectionPage(path));
   } else if (path === "/cart/add" && request.method === "POST") {
@@ -1385,7 +1881,10 @@ function onChangeRequest(request: IncomingMessage, response: ServerResponse) {
 /**
  * The page of the collection at `path`, or `undefined` when there is no such collection: a link
  * to each of its products. By default it dispatches `shopify:collection:view` on its heading when
- * it loads, so the event bubbles to the document, like a Hydrogen storefront.
+ * it loads, so the event bubbles to the document, like a Hydrogen storefront. Each filter value
+ * is a button. A click dispatches `shopify:collection:update` on the collection element, with the
+ * value's parsed `input` as the only product filter and a promise that resolves with the value's
+ * count as the loaded count.
  */
 function collectionPage(path: string): string | undefined {
   const handle = decodeURIComponent(path.slice("/collections/".length));
@@ -1402,10 +1901,77 @@ function collectionPage(path: string): string | undefined {
   const links = collection.products.nodes
     .map((product) => `<li><a href="/products/${product.handle}">${product.title}</a></li>`)
     .join("");
+  const values = collection.products.filters.flatMap((filter) => filter.values);
+  const filters = collection.products.filters
+    .map(
+      (filter) =>
+        `<fieldset><legend>${filter.label}</legend>${filter.values
+          .map(
+            (value) =>
+              `<button type="button" data-value="${values.indexOf(value)}">${value.label}</button>`,
+          )
+          .join("")}</fieldset>`,
+    )
+    .join("");
   return `<!doctype html><title>Fixture Collection</title>
 <h1>Fixture Collection</h1>
-<ul>${links}</ul>
-<script>${dispatch}</script>`;
+<section id="collection-view">${filters}<ul>${links}</ul><p id="status"></p></section>
+<script>${dispatch}
+const values = ${JSON.stringify(values)};
+for (const button of document.querySelectorAll("[data-value]")) {
+  button.addEventListener("click", () => {
+    const value = values[Number(button.dataset.value)];
+    const promise = new Promise((resolve) => setTimeout(() => resolve({ productsCount: value.count }), 50));
+    document.getElementById("collection-view").dispatchEvent(Object.assign(new Event("shopify:collection:update", { bubbles: true }), { collection: ${JSON.stringify(view)}, productFilters: [JSON.parse(value.input)], promise }));
+    promise.then(() => {
+      document.getElementById("status").textContent = value.count + " products";
+    });
+  });
+}
+</script>`;
+}
+
+/**
+ * The home page: a search form with a suggestion link to the board, like a predictive search. The
+ * suggestion dispatches `shopify:product:view` with context "search" when the page loads. A
+ * submit (Enter in the search field) dispatches `shopify:search:update` on the form with the
+ * trimmed term and a promise, like Hydrogen's `formProps({ onNavigate })`, then shows a link to each search
+ * result on the same page. By default each result link then dispatches `shopify:product:view`
+ * with context "search" (see `mode.searchCardView`). The promise then resolves with
+ * `{ totalCount }`, the number of results, or rejects with a `TimeoutError` (see
+ * `mode.searchOutcome`).
+ */
+function homePage(): string {
+  const reject = mode.searchOutcome === "reject";
+  return `<!doctype html><title>Fixture Store</title>
+<h1>Fixture Store</h1>
+<form role="search" action="/search" method="get">
+  <input type="search" name="q" aria-label="Search">
+  <p><a id="suggestion" href="/products/${PINNED.productHandle}">Suggested product: ${PINNED.productTitle}</a></p>
+</form>
+<section aria-label="Search results"><ul id="results"></ul></section>
+<script>
+const results = ${JSON.stringify(searchResults)};
+const form = document.querySelector("form");
+const cardView = (element, handle) => element.dispatchEvent(Object.assign(new Event("shopify:product:view", { bubbles: true }), { context: "search", product: { id: "gid://shopify/Product/1", handle } }));
+cardView(document.getElementById("suggestion"), ${JSON.stringify(PINNED.productHandle)});
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const query = new FormData(form).get("q").trim();
+  let settle;
+  const promise = new Promise((resolve, reject) => {
+    settle = ${reject} ? () => reject(new DOMException("The search didn't finish.", "TimeoutError")) : () => resolve({ totalCount: results.length });
+  });
+  form.dispatchEvent(Object.assign(new Event("shopify:search:update", { bubbles: true }), { search: { query }, promise }));
+  document.getElementById("results").innerHTML = results
+    .map((result) => '<li><a href="/products/' + result.handle + '">' + result.title + "</a></li>")
+    .join("");
+  if (${mode.searchCardView}) {
+    results.forEach((result, index) => cardView(document.querySelectorAll("#results a")[index], result.handle));
+  }
+  settle();
+});
+</script>`;
 }
 
 /**
@@ -1531,27 +2097,55 @@ function onApiRequest(request: IncomingMessage, response: ServerResponse) {
       response.writeHead(catalog.status, { "content-type": "text/plain" }).end("down");
       return;
     }
-    const data = body.query.includes("localization")
-      ? {
-          localization: {
-            language: { isoCode: "FR", endonymName: "Français" },
-            country: { isoCode: "CA", name: "Canada", currency: { isoCode: "CAD" } },
-          },
-        }
-      : body.query.includes("cart(id:")
-        ? checkoutCartAnswer(body.variables)
-        : body.query.includes("cartCreate")
-          ? stockCheckAnswer(body.variables)
-          : body.query.includes("collections(")
-            ? { collections: { nodes: collections } }
-            : {
-                products: {
-                  pageInfo: { hasNextPage: false, endCursor: null },
-                  nodes: catalog.products,
-                },
-              };
+    const operation = operationName(body.query);
+    const data = apiAnswer(operation, body.variables, catalog.products);
+    if (data === undefined) {
+      response
+        .writeHead(500, { "content-type": "text/plain" })
+        .end(`Unknown operation ${operation}`);
+      return;
+    }
     response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data }));
   });
+}
+
+/** The name of the operation in a GraphQL document, such as `AgenticE2ECatalog`. */
+function operationName(query: string): string | undefined {
+  return /^(?:query|mutation) (\w+)/.exec(query)?.[1];
+}
+
+/** The `data` of the fake Storefront API for the operation `operation`, or `undefined`. */
+function apiAnswer(
+  operation: string | undefined,
+  variables: Record<string, unknown>,
+  products: unknown[],
+): unknown {
+  switch (operation) {
+    case "AgenticE2ELocalization":
+      return {
+        localization: {
+          language: { isoCode: "FR", endonymName: "Français" },
+          country: { isoCode: "CA", name: "Canada", currency: { isoCode: "CAD" } },
+        },
+      };
+    case "AgenticE2ECheckoutCart":
+      return checkoutCartAnswer(variables);
+    case "AgenticE2EStockCheck":
+      return stockCheckAnswer(variables);
+    case "AgenticE2ECollectionProduct":
+    case "AgenticE2ECollectionFilters":
+      return { collections: { nodes: collections } };
+    case "AgenticE2ECollectionFilterCheck":
+      return filterCheckAnswer(variables);
+    case "AgenticE2ESearchCheck":
+      return { search: { nodes: searchResults } };
+    case "AgenticE2ECatalog":
+    case "AgenticE2EVariantChoice":
+    case "AgenticE2ESearchCandidates":
+      return { products: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: products } };
+    default:
+      return undefined;
+  }
 }
 
 /**
@@ -1584,21 +2178,46 @@ function checkoutCartAnswer(variables: Record<string, unknown>) {
   return { cart: { lines: { nodes } } };
 }
 
-/** The fixture collection: the board (the browse pin), then the tee. Both are available. */
+/**
+ * The fixture collection: the board (the browse pin), then the tee. Both are available. Its
+ * Color filter has one value for each.
+ */
 function fixtureCollection() {
   return {
     handle: BROWSE_PINNED.collectionHandle,
     products: {
       nodes: [
-        { handle: PINNED.productHandle, title: PINNED.productTitle, availableForSale: true },
         {
+          id: "gid://shopify/Product/1",
+          handle: PINNED.productHandle,
+          title: PINNED.productTitle,
+          availableForSale: true,
+        },
+        {
+          id: "gid://shopify/Product/2",
           handle: TEE_PINNED.productHandle,
           title: TEE_PINNED.productTitle,
           availableForSale: true,
         },
       ],
+      filters: [COLOR_FILTER],
     },
   };
+}
+
+/**
+ * The answer of the filtered product check: the collection's products that the filter value
+ * matches, as many as its count.
+ */
+function filterCheckAnswer(variables: Record<string, unknown>) {
+  const collection = collections.find((candidate) => candidate.handle === variables.handle);
+  const [filter] = variables.filters as unknown[];
+  const value = collection?.products.filters
+    .flatMap((candidate) => candidate.values)
+    .find((candidate) => candidate.input === JSON.stringify(filter));
+  if (collection === undefined || value === undefined) return { collection: null };
+  const nodes = collection.products.nodes.slice(0, value.count).map(({ id }) => ({ id }));
+  return { collection: { products: { pageInfo: { hasNextPage: false }, nodes } } };
 }
 
 /**
@@ -1670,14 +2289,22 @@ function onModelRequest(request: IncomingMessage, response: ServerResponse) {
       tools: (parsed.tools ?? []).map((tool) => tool.name),
       body,
     };
-    modelRequests.push(entry);
-    const answer = reply(entry);
+    const debrief = isDebrief(entry);
+    (debrief ? debriefRequests : modelRequests).push(entry);
+    const answer = (debrief ? debriefReply : reply)(entry);
     if (answer === undefined) {
       held.push(response);
       return;
     }
     const status = answer.type === "error" ? 401 : 200;
-    response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(answer));
+    const send = () => {
+      if (response.destroyed) return;
+      response
+        .writeHead(status, { "content-type": "application/json" })
+        .end(JSON.stringify(answer));
+    };
+    if (debrief || replyDelayMs === 0) send();
+    else setTimeout(send, replyDelayMs);
   });
 }
 
@@ -1715,29 +2342,73 @@ function clickThenHold(...targets: string[]): Reply {
 
 /** The agent clicks each target in order (see `click`), then the planning reply is `end()`. */
 function clickThen(targets: string[], end: () => Record<string, unknown> | undefined): Reply {
+  return actThen(targets, end);
+}
+
+/**
+ * One `act` step: a click on a target (a string), or another `act` method on a target with its
+ * arguments, such as `fill` with the text or `press` with the key.
+ */
+type Step = string | { target: string; method: "fill" | "press"; arguments: string[] };
+
+/** The target, `act` method, and arguments of `step`. */
+function actionOf(step: Step): { target: string; method: string; arguments: string[] } {
+  return typeof step === "string" ? { target: step, method: "click", arguments: [] } : step;
+}
+
+/** The agent does each step in order (see `click`), then the planning reply is `end()`. */
+function actThen(steps: Step[], end: () => Record<string, unknown> | undefined): Reply {
   let planningTurns = 0;
   return ({ tools, body }) => {
     if (!tools.includes("act") && !isFinalAssessment(tools)) {
-      const target = targets[planningTurns - 1] ?? "";
+      const step = steps[planningTurns - 1];
+      const { target, method, arguments: args } = actionOf(step ?? "");
       const elementId = new RegExp(`\\[(\\d+-\\d+)\\] ${target}`).exec(body)?.[1];
       if (elementId === undefined) throw new Error(`No ${target} in the act request.`);
       return message([
         {
           type: "text",
           text: JSON.stringify({
-            action: { elementId, description: target, method: "click", arguments: [] },
+            action: { elementId, description: target, method, arguments: args },
             twoStep: false,
           }),
         },
       ]);
     }
     planningTurns += 1;
-    const target = targets[planningTurns - 1];
-    if (target === undefined) return end();
+    const step = steps[planningTurns - 1];
+    if (step === undefined) return end();
+    const { target, method } = actionOf(step);
     return message([
-      { type: "tool_use", id: "toolu_act", name: "act", input: { action: `click the ${target}` } },
+      {
+        type: "tool_use",
+        id: "toolu_act",
+        name: "act",
+        input: { action: `${method} the ${target}` },
+      },
     ]);
   };
+}
+
+/** The parsed body of a debrief request. */
+function debriefBody(request: ModelRequest | undefined): unknown {
+  assert(request, "No debrief request was sent.");
+  return JSON.parse(request.body);
+}
+
+/** The debrief request offers no tools and asks for the moments that made the task harder. */
+function isDebrief({ tools, body }: ModelRequest): boolean {
+  return (
+    tools.length === 0 &&
+    body.includes("List the moments where the storefront made the task harder")
+  );
+}
+
+function debriefAnswer(
+  friction: Array<{ step: number | null; note: string }>,
+  outcome?: { status: string; reason: string },
+) {
+  return message([{ type: "text", text: JSON.stringify({ friction, outcome }) }]);
 }
 
 /** Stagehand's forced final call offers only the `done` tool. */
@@ -1745,10 +2416,23 @@ function isFinalAssessment(tools: string[]): boolean {
   return tools.length === 1 && tools[0] === "done";
 }
 
+/** Answers the first planning request with `first`, then every request with `next`. */
+function firstPlanningThen(first: Record<string, unknown>, next: Reply): Reply {
+  let answered = false;
+  return (request) => {
+    // The `act` tool's own request does not offer `act`.
+    if (answered || !request.tools.includes("act")) return next(request);
+    answered = true;
+    return first;
+  };
+}
+
 function scroll() {
-  return message([
-    { type: "tool_use", id: "toolu_scroll", name: "scroll", input: { direction: "down" } },
-  ]);
+  return message([scrollCall()]);
+}
+
+function scrollCall() {
+  return { type: "tool_use", id: "toolu_scroll", name: "scroll", input: { direction: "down" } };
 }
 
 function text(value: string) {
@@ -1806,6 +2490,13 @@ type CliExit = {
   stderr: string;
 };
 
+/** The `Results:` line of the one run that a CLI process saved in its test report folder. */
+async function cliResultsLine(): Promise<string> {
+  const runs = await readdir(cliReportDir);
+  expect(runs).toHaveLength(1);
+  return `Results: ${pathToFileURL(join(cliReportDir, runs[0] ?? "", "results.json")).href}`;
+}
+
 /**
  * Starts the CLI with `args` in a fresh Node process with the test environment (TMPDIR and the
  * dummy key) plus `env`. `exited` resolves when the process ended and its output closed.
@@ -1818,6 +2509,7 @@ function spawnCli(args: string[], env: NodeJS.ProcessEnv) {
       BROWSERBASE_CONFIG_DIR: undefined,
       BROWSERBASE_FLOW_LOGS: undefined,
       AGENTIC_E2E_TEST_MODEL_BASE_URL: `${fake.modelOrigin}/v1`,
+      AGENTIC_E2E_TEST_REPORT_DIR: cliReportDir,
       ...env,
     },
     stdio: ["ignore", "pipe", "pipe"],

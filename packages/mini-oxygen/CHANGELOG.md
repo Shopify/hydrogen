@@ -1,5 +1,25 @@
 # @shopify/mini-oxygen
 
+## 4.5.0
+
+### Minor Changes
+
+- Expose `compatibilityDate` directly on `OxygenPluginOptions` in `@shopify/mini-oxygen/vite` with calendar-date validation, and check `environments.ssr.build.outDir` before falling back to `dist/server` during `vite preview`.
+
+### Patch Changes
+
+- Cancel pending file-watcher reload timers when disposing the Node MiniOxygen runtime so file changes cannot trigger reloads after `dispose()`.
+- Forward the incoming `Sec-Fetch-Mode` request header through Miniflare instead of letting every dispatched request arrive as `cors`. In `vite dev`, `vite preview`, and `createMiniOxygen`, omit `Sec-Fetch-Mode` when the caller does not send it (`@shopify/mini-oxygen/node` still delivers `cors` when the header is absent). Workers running in MiniOxygen now see the browser's `Sec-Fetch-Mode` header, so Shopify discount links (`/discount/{code}`) apply codes and redirect in local `vite dev` and `vite preview`.
+- Security fix: MiniOxygen no longer opens the `workerd` inspector socket when `debug` is `false` (the default in the dev and preview servers). Previously, MiniOxygen started the inspector on every run to read worker logs, leaving the local inspector port open even when debugging was off.
+  
+  When `debug` is `false`, terminal logs come from `workerd` structured stdout logs and a tail handler instead of the inspector. Standard `console.log`, `console.info`, `console.debug`, `console.warn`, and `console.error` calls and uncaught worker exceptions still print in the terminal with source-mapped stack traces.
+  
+  Pass `debug: true` when you need features that depend on the inspector:
+  
+  - Attaching a debugger (Chrome DevTools or VS Code) to the worker.
+  - `console.table`, `console.dir`, `console.trace`, and `console.assert` output in the terminal (`workerd` structured logs do not emit these).
+  - Inspector-formatted objects, Maps, Sets, and source-mapped `Error.cause` stacks logged through `console.error`.
+
 ## 4.4.0
 
 ### Minor Changes

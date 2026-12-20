@@ -846,6 +846,7 @@ describe("collectionSearchEqual", () => {
       collectionSearchEqual(
         "filter.p.tag=sale&sort_by=price-ascending",
         "sort_by=price-ascending&filter.p.tag=sale",
+        false,
       ),
     ).toBe(true);
   });
@@ -857,11 +858,15 @@ describe("mergeCollectionParams", () => {
       "grid=3&filter.p.tag=men&filter.v.availability=1&sort_by=price-ascending",
     );
 
-    const merged = mergeCollectionParams(existing, {
-      filters: [{ tag: "women" }],
-      sortKey: "TITLE",
-      reverse: true,
-    });
+    const merged = mergeCollectionParams(
+      existing,
+      {
+        filters: [{ tag: "women" }],
+        sortKey: "TITLE",
+        reverse: true,
+      },
+      false,
+    );
 
     expect(merged.get("grid")).toBe("3");
     expect(merged.has("filter.v.availability")).toBe(false);
@@ -871,11 +876,15 @@ describe("mergeCollectionParams", () => {
   });
 
   it("clears the forward cursor when filters change", () => {
-    const merged = mergeCollectionParams(new URLSearchParams("after=next&grid=3"), {
-      filters: [{ tag: "women" }],
-      sortKey: undefined,
-      reverse: false,
-    });
+    const merged = mergeCollectionParams(
+      new URLSearchParams("after=next&grid=3"),
+      {
+        filters: [{ tag: "women" }],
+        sortKey: undefined,
+        reverse: false,
+      },
+      false,
+    );
 
     expect(merged.get("grid")).toBe("3");
     expect(merged.get("filter.p.tag")).toBe("women");
@@ -883,11 +892,15 @@ describe("mergeCollectionParams", () => {
   });
 
   it("clears the backward cursor when sorting changes", () => {
-    const merged = mergeCollectionParams(new URLSearchParams("before=previous&grid=3"), {
-      filters: [],
-      sortKey: "TITLE",
-      reverse: true,
-    });
+    const merged = mergeCollectionParams(
+      new URLSearchParams("before=previous&grid=3"),
+      {
+        filters: [],
+        sortKey: "TITLE",
+        reverse: true,
+      },
+      false,
+    );
 
     expect(merged.get("grid")).toBe("3");
     expect(merged.get("sort_by")).toBe("title-descending");
@@ -963,28 +976,28 @@ describe("collectionParamsMatchState", () => {
     const state = { filters: [{ tag: "men" }], sortKey: "PRICE" as const, reverse: false };
     const searchParams = params("filter.p.tag=men&sort_by=price-ascending");
 
-    expect(collectionParamsMatchState(searchParams, state)).toBe(true);
+    expect(collectionParamsMatchState(searchParams, state, false)).toBe(true);
   });
 
   it("returns false when sort keys differ", () => {
     const state = { filters: [], sortKey: "PRICE" as const, reverse: false };
     const searchParams = params("sort_by=title-ascending");
 
-    expect(collectionParamsMatchState(searchParams, state)).toBe(false);
+    expect(collectionParamsMatchState(searchParams, state, false)).toBe(false);
   });
 
   it("returns false when reverse differs", () => {
     const state = { filters: [], sortKey: "PRICE" as const, reverse: true };
     const searchParams = params("sort_by=price-ascending");
 
-    expect(collectionParamsMatchState(searchParams, state)).toBe(false);
+    expect(collectionParamsMatchState(searchParams, state, false)).toBe(false);
   });
 
   it("returns false when filters differ", () => {
     const state = { filters: [{ tag: "men" }], sortKey: undefined, reverse: false };
     const searchParams = params("filter.p.tag=women");
 
-    expect(collectionParamsMatchState(searchParams, state)).toBe(false);
+    expect(collectionParamsMatchState(searchParams, state, false)).toBe(false);
   });
 
   it("matches filters regardless of order", () => {
@@ -995,12 +1008,12 @@ describe("collectionParamsMatchState", () => {
     };
     const searchParams = params("filter.p.tag=men&filter.p.tag=women");
 
-    expect(collectionParamsMatchState(searchParams, state)).toBe(true);
+    expect(collectionParamsMatchState(searchParams, state, false)).toBe(true);
   });
 
   it("returns true for empty state and empty params", () => {
     const state = { filters: [], sortKey: undefined, reverse: false };
-    expect(collectionParamsMatchState(params(""), state)).toBe(true);
+    expect(collectionParamsMatchState(params(""), state, false)).toBe(true);
   });
 });
 
@@ -1090,7 +1103,7 @@ describe("price bounds", () => {
     };
 
     expect(parseCollectionParams(serializeCollectionParams(state)).filters).toEqual(state.filters);
-    expect(collectionParamsMatchState(serializeCollectionParams(state), state)).toBe(true);
+    expect(collectionParamsMatchState(serializeCollectionParams(state), state, false)).toBe(true);
   });
 
   const mixedQuery = "filter.v.price.gte=12.5&filter.v.price.lte=1.234,50";

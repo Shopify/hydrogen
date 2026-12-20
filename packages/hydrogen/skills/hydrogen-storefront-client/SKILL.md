@@ -332,7 +332,7 @@ try {
 }
 ```
 
-Every successful result includes `headers` (the raw `Headers` object from the response) — useful for forwarding `Set-Cookie` headers in SSR or reading rate-limit metadata.
+Every successful result includes `headers` (the raw `Headers` object from the response), for reading rate-limit metadata. Don't forward its `Set-Cookie` headers yourself: the request context saves them, and `requestContext.applyResponseHeaders()` adds the eligible ones to your response.
 
 A 200 response with GraphQL `errors` does NOT throw — partial success is valid in GraphQL. Non-200 responses, timeouts, network failures, and JSON parse errors all throw `StorefrontApiError` (or the `StorefrontTimeoutError` subclass).
 

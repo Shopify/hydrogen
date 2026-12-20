@@ -11,8 +11,8 @@
     "@shopify/hydrogen-example-*",
     "@shopify/hydrogen-examples-shared",
     "@shopify/hydrogen-template-react-router",
-    "hydrogen",
-    "@shopify/storefront-e2e"
+    "@shopify/storefront-e2e",
+    "@shopify/storefront-analytics"
   ],
   "format": false
 }

@@ -5,18 +5,14 @@ import {
   STOREFRONT_CACHE_MAX_ENTRIES,
   createStorefrontCacheAdapter,
 } from "@shared/storefront-cache";
-import {
-  createCartServerHandlers,
-  handleShopifyRedirects,
-  handleShopifyRoutes,
-} from "@shopify/hydrogen";
+import { handleShopifyRedirects, handleShopifyRoutes } from "@shopify/hydrogen";
 import { defineMiddleware } from "astro:middleware";
 import { LRUCache } from "lru-cache";
 
+import { cartHandlers } from "./lib/cart-handlers";
 import { createCustomerSessionManager, customerSessionHandlers } from "./lib/customer-account";
 import { routeTemplates } from "./route-templates";
 
-const cartHandlers = createCartServerHandlers();
 const storefrontCache = createStorefrontCacheAdapter(
   new LRUCache<string, object>({ max: STOREFRONT_CACHE_MAX_ENTRIES }),
 );

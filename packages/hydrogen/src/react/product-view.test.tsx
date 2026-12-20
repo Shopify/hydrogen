@@ -81,8 +81,8 @@ describe("ProductView before the element registers", () => {
 
     defineViewEventElement();
     const { container } = render(createElement(ProductView, { product, context: "page" }));
-    // happy-dom replaces an element when it upgrades it, while browsers upgrade it in place, so
-    // the ref keeps the element that React rendered. A spy on it stands in for the upgraded method.
+    // happy-dom, like browsers, upgrades the element in place, so React keeps the element it
+    // rendered. A spy on it stands in for the upgraded method.
     const rendered = getElement(container);
     const dispatchViewEvent = vi.fn();
     Object.assign(rendered, { dispatchViewEvent });
@@ -96,9 +96,9 @@ describe("ProductView before the element registers", () => {
     await customElements.whenDefined(VIEW_EVENT_TAG_NAME);
     await settle();
 
+    expect(getElement(container)).toBe(rendered);
+    expect(rendered).toBeInstanceOf(FakeViewEventElement);
     expect(dispatchViewEvent).toHaveBeenCalledTimes(1);
-    // Puts back the element that React rendered, so that React can unmount it.
-    getElement(container).replaceWith(rendered);
   });
 });
 

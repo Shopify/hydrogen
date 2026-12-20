@@ -5,7 +5,10 @@ import {
   defineShopifyRouteTemplates,
   getStandardRoute,
   type ShopifyRouteTemplates,
-} from "./standard-routes/index";
+  type StandardRouteHandles,
+  type StandardRouteName,
+  type StandardRouteOptions,
+} from "./index";
 
 describe("ShopifyRouteTemplates types", () => {
   it("accepts templates with required placeholders", () => {
@@ -120,5 +123,48 @@ describe("ShopifyRouteTemplates types", () => {
     getStandardRoute(routes, "policy", { pageHandle: "privacy-policy" });
     // @ts-expect-error cart routes have no parameters.
     getStandardRoute(routes, "cart", { productHandle: "snowboard" });
+  });
+
+  it("requires the params of each route in a union of routes", () => {
+    const routes = defineShopifyRouteTemplates({ collection: "/c/:collectionHandle" });
+    const isCollection = Math.random() > 0.5;
+    const isCart = Math.random() > 0.5;
+
+    expectTypeOf(
+      getStandardRoute(routes, isCollection ? "collection" : "product", {
+        collectionHandle: "winter",
+        productHandle: "snowboard",
+      }),
+    ).toBeString();
+    expectTypeOf(
+      getStandardRoute(routes, isCart ? "cart" : "product", { productHandle: "snowboard" }),
+    ).toBeString();
+
+    // @ts-expect-error the collection route also requires collectionHandle.
+    getStandardRoute(routes, isCollection ? "collection" : "product", { productHandle: "winter" });
+    // @ts-expect-error a route name of any type requires the handles of every route.
+    getStandardRoute(routes, "product" as StandardRouteName, { productHandle: "snowboard" });
+  });
+
+  it("types an app's own route helper with the exported route types", () => {
+    const routes = defineShopifyRouteTemplates({ product: "/p/:productHandle" });
+
+    function link<TRoute extends StandardRouteName>(
+      route: TRoute,
+      params: StandardRouteHandles<TRoute>,
+      options?: StandardRouteOptions,
+    ) {
+      return getStandardRoute(routes, route, params, options);
+    }
+
+    expectTypeOf(link("product", { productHandle: "snowboard" }, { pathPrefix: "/fr-ca" })).toBeString();
+    expectTypeOf(link("cart", {})).toBeString();
+
+    // @ts-expect-error product routes require productHandle.
+    link("product", { collectionHandle: "winter" });
+    // @ts-expect-error the collection route also requires collectionHandle.
+    link(Math.random() > 0.5 ? "collection" : "product", { productHandle: "winter" });
+    // @ts-expect-error the options take only pathPrefix.
+    link("cart", {}, { prefix: "/fr-ca" });
   });
 });

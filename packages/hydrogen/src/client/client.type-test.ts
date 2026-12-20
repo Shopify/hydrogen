@@ -343,7 +343,9 @@ describe('type tests', () => {
           getForwardedRequestHeaders() {
             return new Headers();
           },
-          applyStorefrontRequestHeaders() {},
+          applyStorefrontRequestHeaders() {
+            return 0;
+          },
           captureSubrequestHeaders() {},
           applyResponseHeaders() {},
         },

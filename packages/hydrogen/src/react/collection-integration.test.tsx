@@ -106,7 +106,9 @@ describe("CollectionProvider integration", () => {
     rerender();
 
     expect(result.current.state.status).toBe("idle");
-    expect(collectionParamsMatchState(new URLSearchParams(BEIGE), result.current.state)).toBe(true);
+    expect(
+      collectionParamsMatchState(new URLSearchParams(BEIGE), result.current.state, false),
+    ).toBe(true);
   });
 
   it("passes the history option of an action to onChange", () => {

@@ -4,24 +4,34 @@ import {
   buildAddToCartObjective,
   buildBrowseObjective,
   buildChangeQuantityAndRemoveObjective,
+  buildFilterCollectionObjective,
   buildHandOffToCheckoutObjective,
+  buildSearchForProductObjective,
 } from "./agent/objective.ts";
 import type { CheckoutNavigation } from "./browser/checkout-navigation.ts";
 import {
+  pinCollectionFilter,
   pinCollectionProduct,
   pinNonDefaultVariant,
+  pinSearchProduct,
   pinVariant,
   pinVariantWithTwoUnits,
+  type PinnedCollectionFilter,
   type PinnedCollectionProduct,
+  type PinnedSearchProduct,
   type PinnedVariant,
 } from "./shopify/catalog.ts";
 import { fakeFetch } from "./shopify/fake-fetch.ts";
 import {
   add,
   change,
+  collectionUpdate,
+  collectionUpdateSettled,
   collectionView,
   log,
   productView,
+  searchSettled,
+  searchUpdate,
   settled,
   type Message,
 } from "./test-fixtures/standard-event-messages.ts";
@@ -38,6 +48,15 @@ const BROWSE_PINNED: PinnedCollectionProduct = {
   productHandle: "lamp",
   productTitle: "Lamp",
 };
+const FILTER = { variantOption: { name: "color", value: "Blue" } };
+const FILTER_PINNED: PinnedCollectionFilter = {
+  collectionHandle: "shoes",
+  filterLabel: "Color",
+  valueLabel: "Blue",
+  productFilter: FILTER,
+  count: 3,
+};
+const SEARCH_PINNED: PinnedSearchProduct = { productHandle: "lamp", productTitle: "Desk Lamp" };
 const LINE = "gid://shopify/CartLine/1?cart=secret-cart-token";
 const ADD_PASS =
   "One add event held exactly 1 unit of the pinned variant and resolved with a cart, without cart user errors or stock or availability warnings.";
@@ -51,7 +70,7 @@ const WIRING: Record<
   TestName,
   {
     pin: unknown;
-    pinned: PinnedVariant | PinnedCollectionProduct;
+    pinned: PinnedVariant | PinnedCollectionProduct | PinnedCollectionFilter | PinnedSearchProduct;
     pinnedLine: string;
     startUrl: string;
     task: unknown;
@@ -129,6 +148,33 @@ const WIRING: Record<
     // The add does not stop this test.
     messages: ADDED,
     pass: "The browser navigated to checkout, and the Storefront API cart of that checkout holds the pinned variant.",
+  },
+  "filter-collection": {
+    pin: pinCollectionFilter,
+    pinned: FILTER_PINNED,
+    pinnedLine: 'Pinned filter value "Blue" of "Color" (count 3) in collection shoes',
+    startUrl: "https://shop.example/collections/shoes",
+    task: buildFilterCollectionObjective,
+    stopReason: "Stopped by the command after the collection update.",
+    stop: 0,
+    messages: [collectionUpdate("u", "shoes", [FILTER]), collectionUpdateSettled("u", 2)],
+    pass: "The first collection update had only the pinned filter value and no sort key. Its promise resolved with 2 loaded products, from 1 to 3, the count of the filter value. This is an upper bound, not an exact count.",
+  },
+  "search-for-product": {
+    pin: pinSearchProduct,
+    pinned: SEARCH_PINNED,
+    pinnedLine: 'Pinned product lamp for the search "Desk Lamp"',
+    startUrl: "https://shop.example/",
+    task: buildSearchForProductObjective,
+    stopReason: "Stopped by the command after the product page opened.",
+    stop: 3,
+    messages: [
+      searchUpdate("s", "desk lamp"),
+      searchSettled("s", 4),
+      productView("search", "lamp"),
+      productView("page", "lamp"),
+    ],
+    pass: 'The search for the pinned title dispatched shopify:search:update, whose promise resolved with totalCount 4, the pinned product\'s search result card dispatched shopify:product:view with context "search", and then its page dispatched shopify:product:view.',
   },
 };
 

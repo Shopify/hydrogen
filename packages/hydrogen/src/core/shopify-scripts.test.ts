@@ -294,6 +294,26 @@ describe("shopify scripts", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["/", "/discount/SAVE10?redirect=%2Fcollections"],
+    ["/", "/fr-ca/discount/SAVE10"],
+    ["/fr-ca/", "/discount/SAVE10?redirect=%2Fcollections"],
+    ["/fr-ca/", "/fr-ca/discount/SAVE10"],
+    ["/fr-ca/", "/en-ca/discount/SAVE10"],
+    ["/ca/fr/", "/ca/fr/discount/SAVE10"],
+  ])("uses document navigation under the %s root for discount link %s", async (root, url) => {
+    const navigate = vi.fn();
+    const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});
+    (window as any).Shopify = { routes: { root } };
+
+    await initializeShopifyScripts({ navigate, routes: emptyRouteTemplates, webMcp: false });
+
+    window.Shopify?.routes.navigate?.(url);
+
+    expect(assign).toHaveBeenCalledWith(url);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it("keeps the cart page SPA-navigable and resolves its custom route", async () => {
     const navigate = vi.fn();
     const assign = vi.spyOn(window.location, "assign").mockImplementation(() => {});

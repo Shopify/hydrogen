@@ -3,7 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, KeepAlive, nextTick, reactive, ref } from "vue";
 
-import type { CollectionActions, CollectionData } from "../core/collection";
+import type { CollectionActions, CollectionData, SearchCollectionData } from "../core/collection";
 import { VIEW_EVENT_TAG_NAME } from "../core/shopify-scripts/view-event-element";
 import { assert } from "../core/test-utils";
 import { CollectionProvider, useCollectionActions } from "./collection";
@@ -18,11 +18,12 @@ customElements.define(VIEW_EVENT_TAG_NAME, class extends HTMLElement {});
 
 type BrowseEvent = Event & {
   collection?: { id: string | null; handle: string; productsCount: number };
+  search?: { query: string; sortKey?: string };
   sortKey?: string;
   promise?: Promise<unknown>;
 };
 
-const TYPES = ["shopify:collection:view", "shopify:collection:update"];
+const TYPES = ["shopify:collection:view", "shopify:collection:update", "shopify:search:update"];
 let events: BrowseEvent[] = [];
 const record = (event: Event) => events.push(event as BrowseEvent);
 const ofType = (type: string) => events.filter((event) => event.type === type);
@@ -43,7 +44,7 @@ function shirts(productsCount: number, dataSearch = ""): CollectionData {
 }
 
 /** Mounts a provider whose URL search and data the test changes. */
-function mountPage(urlSearch: string, data: CollectionData) {
+function mountPage(urlSearch: string, data: CollectionData | SearchCollectionData) {
   const page = { urlSearch: ref(urlSearch), data: ref(data) };
   const wrapper = mount(
     defineComponent(
@@ -147,6 +148,22 @@ describe("Vue CollectionProvider events", () => {
       handle: "pants",
       productsCount: 4,
     });
+    wrapper.unmount();
+  });
+
+  it("sends a search update and resolves with the total count of the new results", async () => {
+    const { wrapper, go } = mountPage("q=shirt", { dataSearch: "q=shirt", totalCount: 12 });
+    await flushPromises();
+
+    getActions().setSortKey("PRICE");
+    const search = "q=shirt&sort_by=price-ascending";
+    await go(search);
+    await go(search, { dataSearch: search, totalCount: 7 });
+
+    expect(ofType("shopify:collection:view")).toHaveLength(0);
+    const update = first("shopify:search:update");
+    expect(update.search).toStrictEqual({ query: "shirt", sortKey: "PRICE" });
+    await expect(update.promise).resolves.toStrictEqual({ totalCount: 7 });
     wrapper.unmount();
   });
 

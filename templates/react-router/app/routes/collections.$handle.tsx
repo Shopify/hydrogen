@@ -1,5 +1,5 @@
 import { AnalyticsEvent, getSortByValue, withStorefrontRateLimit } from "@shopify/hydrogen";
-import { CollectionProvider, CollectionView } from "@shopify/hydrogen/react";
+import { CollectionProvider, useCollectionActions } from "@shopify/hydrogen/react";
 import { useEffect } from "react";
 import { Link, useLocation, useNavigate, useNavigation, useSearchParams } from "react-router";
 
@@ -9,6 +9,7 @@ import {
   FacetForm,
   FilterDrawer,
   LoadMore,
+  onPlainClick,
   Toolbar,
   useLoadMore,
 } from "~/components/CollectionBrowse";
@@ -156,6 +157,7 @@ function ProductGrid({ products }: { products: readonly ProductNode[] }) {
 }
 
 function EmptyState({ collectionPath }: { collectionPath: string }) {
+  const { reset } = useCollectionActions();
   return (
     <div className="border-border bg-surface-secondary rounded-card border p-8 text-center">
       <h2 className="type-heading-md text-on-surface">No products found</h2>
@@ -165,6 +167,7 @@ function EmptyState({ collectionPath }: { collectionPath: string }) {
       <Link
         to={collectionPath}
         preventScrollReset
+        onClick={onPlainClick(() => reset({ history: "push" }))}
         className="rounded-button button-primary focus-visible:outline-accent mt-6 inline-flex h-11 items-center justify-center px-4 text-sm font-medium no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 motion-safe:transition-[color,background-color,border-color,transform] motion-safe:active:scale-[0.97]"
       >
         Clear all filters
@@ -173,7 +176,15 @@ function EmptyState({ collectionPath }: { collectionPath: string }) {
   );
 }
 
-function CollectionResults({ loaderData }: { loaderData: Route.ComponentProps["loaderData"] }) {
+type LoadMoreState = ReturnType<typeof useLoadMore<ProductNode>>;
+
+function CollectionBody({
+  loaderData,
+  loadMore: { nodes, pageInfo, isLoading, loadMore },
+}: {
+  loaderData: Route.ComponentProps["loaderData"];
+  loadMore: LoadMoreState;
+}) {
   const location = useLocation();
   const navigation = useNavigation();
   const isUpdating =
@@ -181,33 +192,35 @@ function CollectionResults({ loaderData }: { loaderData: Route.ComponentProps["l
     navigation.location?.pathname === location.pathname &&
     navigation.location.search !== location.search;
   const collectionPath = `/collections/${loaderData.collection.handle}`;
-  const { nodes, pageInfo, isLoading, loadMore } = useLoadMore(
-    loaderData.products,
-    loaderData.pageInfo,
-    loaderData.dataSearch,
-  );
   const countText = `Showing ${nodes.length}`;
   const defaultSortValue = getSortByValue("COLLECTION_DEFAULT", false);
 
   return (
-    <>
-      <Toolbar
-        countText={countText}
-        sortOptions={COLLECTION_SORT_OPTIONS}
-        defaultSortValue={defaultSortValue}
-      />
-      <ActiveFilterChips
-        availableFilters={loaderData.availableFilters}
-        basePath={collectionPath}
-        clearAllTo={collectionPath}
-        currencyCode={loaderData.currencyCode}
-      />
-      <h2 className="sr-only">Products</h2>
-      <CollectionView
-        collection={loaderData.collection}
-        productsCount={nodes.length}
-        className="block"
-      >
+    <div className="lg:grid lg:grid-cols-[15rem_1fr] lg:gap-10">
+      <aside className="hidden lg:block" aria-label="Filters">
+        <div className="sticky top-8">
+          <h2 className="type-heading-sm text-on-surface mb-2">Filters</h2>
+          <FacetForm
+            action={collectionPath}
+            availableFilters={loaderData.availableFilters}
+            currencyCode={loaderData.currencyCode}
+          />
+        </div>
+      </aside>
+      <div>
+        <Toolbar
+          action={collectionPath}
+          countText={countText}
+          sortOptions={COLLECTION_SORT_OPTIONS}
+          defaultSortValue={defaultSortValue}
+        />
+        <ActiveFilterChips
+          availableFilters={loaderData.availableFilters}
+          basePath={collectionPath}
+          clearAllTo={collectionPath}
+          currencyCode={loaderData.currencyCode}
+        />
+        <h2 className="sr-only">Products</h2>
         <div
           aria-busy={isUpdating}
           className={`motion-safe:transition-opacity motion-safe:duration-150 ${isUpdating ? "opacity-60" : "opacity-100"}`}
@@ -218,63 +231,50 @@ function CollectionResults({ loaderData }: { loaderData: Route.ComponentProps["l
             <EmptyState collectionPath={collectionPath} />
           )}
         </div>
-      </CollectionView>
-      <LoadMore
-        pageInfo={pageInfo}
-        loadedCount={nodes.length}
-        countLabel={`Showing ${nodes.length} products`}
-        isLoading={isLoading}
-        onLoad={loadMore}
-      />
-      <FilterDrawer
-        availableFilters={loaderData.availableFilters}
-        currencyCode={loaderData.currencyCode}
-      />
-    </>
+        <LoadMore
+          pageInfo={pageInfo}
+          loadedCount={nodes.length}
+          countLabel={`Showing ${nodes.length} products`}
+          isLoading={isLoading}
+          onLoad={loadMore}
+        />
+        <FilterDrawer
+          action={collectionPath}
+          availableFilters={loaderData.availableFilters}
+          currencyCode={loaderData.currencyCode}
+        />
+      </div>
+    </div>
   );
 }
 
 export default function CollectionRoute({ loaderData }: Route.ComponentProps) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { collection, dataSearch } = loaderData;
+  const loadMore = useLoadMore(loaderData.products, loaderData.pageInfo, dataSearch);
+
   return (
     <CollectionProvider
-      data={{ handle: loaderData.collection.handle, dataSearch: loaderData.dataSearch }}
-      urlSearch={searchParams.toString()}
-      onChange={(search) => {
-        const nextParams = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-        nextParams.delete("after");
-        const nextSearch = nextParams.toString();
-        void navigate(
-          { search: nextSearch ? `?${nextSearch}` : "" },
-          {
-            replace: searchParams.size > 0,
-            preventScrollReset: true,
-          },
-        );
+      // Count the products that the grid shows, so the events report the same data as the page.
+      data={{
+        id: collection.id,
+        handle: collection.handle,
+        productsCount: loadMore.nodes.length,
+        dataSearch,
       }}
+      urlSearch={searchParams.toString()}
+      onChange={(search, strategy) =>
+        void navigate({ search }, { replace: strategy === "replace", preventScrollReset: true })
+      }
     >
-      <CollectionViewedTracker collection={loaderData.collection} />
+      <CollectionViewedTracker collection={collection} />
       <main className="flex-1" id="main-content" tabIndex={-1}>
         <div className="max-w-page px-margin mx-auto w-full py-8 md:py-12">
-          <BreadcrumbJsonLd collection={loaderData.collection} origin={loaderData.origin} />
-          <Breadcrumb collection={loaderData.collection} />
-          <CollectionHeader collection={loaderData.collection} />
-          <div className="lg:grid lg:grid-cols-[15rem_1fr] lg:gap-10">
-            <aside className="hidden lg:block" aria-label="Filters">
-              <div className="sticky top-8">
-                <h2 className="type-heading-sm text-on-surface mb-2">Filters</h2>
-                <FacetForm
-                  availableFilters={loaderData.availableFilters}
-                  currencyCode={loaderData.currencyCode}
-                />
-              </div>
-            </aside>
-            <div>
-              {/* Key by handle so the loaded products and the collection view count reset with the collection. */}
-              <CollectionResults key={loaderData.collection.handle} loaderData={loaderData} />
-            </div>
-          </div>
+          <BreadcrumbJsonLd collection={collection} origin={loaderData.origin} />
+          <Breadcrumb collection={collection} />
+          <CollectionHeader collection={collection} />
+          <CollectionBody loaderData={loaderData} loadMore={loadMore} />
         </div>
       </main>
     </CollectionProvider>

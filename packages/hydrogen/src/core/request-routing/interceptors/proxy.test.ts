@@ -241,25 +241,101 @@ describe("createProxyInterceptor", () => {
     expect(prepare).toHaveBeenCalledOnce();
   });
 
-  it("bounds upstream fetches with a 30 second timeout signal", async () => {
-    const timeoutSignal = new AbortController().signal;
-    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeoutSignal);
+  it("bounds waiting for upstream headers with a 30 second timeout signal", async () => {
+    vi.useFakeTimers();
     const handleProxy = createProxyInterceptor({
       match: /^\/proxy$/,
+      timeoutScope: "headers",
       requestHeaders: { deny: [] },
       scope: "test-proxy",
     });
-    const request = new Request("https://my-app.com/proxy");
+    mockFetch.mockImplementationOnce(
+      (_url: URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason);
+          });
+        }),
+    );
 
     try {
-      await run(handleProxy, request);
-
-      expect(timeout).toHaveBeenCalledWith(30_000);
+      const responsePromise = run(handleProxy, new Request("https://my-app.com/proxy"));
       const call = mockFetch.mock.calls[0];
       assert(call, "expected fetch to be called");
-      expect(call[1].signal).toBe(timeoutSignal);
+      const signal = call[1].signal as AbortSignal;
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(signal.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(signal.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal.aborted).toBe(true);
+      expect(signal.reason).toBeInstanceOf(DOMException);
+      expect((signal.reason as DOMException).name).toBe("TimeoutError");
+
+      const response = await getResponse(responsePromise);
+      expect(response.status).toBe(502);
     } finally {
-      timeout.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("propagates request.signal without requiring AbortSignal.any", async () => {
+    const originalAny = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+    Object.defineProperty(AbortSignal, "any", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const handleProxy = createProxyInterceptor({
+        match: /^\/proxy$/,
+        timeoutScope: "headers",
+        requestHeaders: { deny: [] },
+        scope: "test-proxy",
+      });
+
+      const okController = new AbortController();
+      mockFetch.mockResolvedValueOnce(new Response("ok"));
+      const okResponse = await getResponse(
+        run(handleProxy, new Request("https://my-app.com/proxy", { signal: okController.signal })),
+      );
+      expect(okResponse.status).toBe(200);
+      const okCall = mockFetch.mock.calls[0];
+      assert(okCall, "expected a streaming fetch");
+      expect(okCall[1].signal.aborted).toBe(false);
+      okController.abort();
+      expect(okCall[1].signal.aborted).toBe(true);
+
+      const abortController = new AbortController();
+      mockFetch.mockImplementationOnce(
+        (_url: URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      );
+      const abortedPromise = run(
+        handleProxy,
+        new Request("https://my-app.com/proxy", { signal: abortController.signal }),
+      );
+      const abortCall = mockFetch.mock.calls[1];
+      assert(abortCall, "expected second fetch call");
+      const upstreamSignal = abortCall[1].signal as AbortSignal;
+      expect(upstreamSignal.aborted).toBe(false);
+
+      const reason = new DOMException("Client disconnected", "AbortError");
+      abortController.abort(reason);
+      expect(upstreamSignal.aborted).toBe(true);
+      expect(upstreamSignal.reason).toBe(reason);
+
+      const abortedResponse = await getResponse(abortedPromise);
+      expect(abortedResponse.status).toBe(502);
+    } finally {
+      if (originalAny) {
+        Object.defineProperty(AbortSignal, "any", originalAny);
+      }
     }
   });
 
@@ -353,5 +429,39 @@ describe("createProxyInterceptor", () => {
       new URL(`${STORE_URL}/proxy?callbackUrl=/return`),
       expect.anything(),
     );
+  });
+
+  it("rewrites the raw upstream search string without modifying the storefront request URL", async () => {
+    const handleProxy = createProxyInterceptor({
+      match: /^\/proxy$/,
+      rewriteSearch: (search) => (search ? `${search}&_fd=0` : "?_fd=0"),
+      requestHeaders: { deny: [] },
+      scope: "test-proxy",
+    });
+    const request = new Request("https://my-app.com/proxy?one=1;two=2&name=hello%20world&flag");
+
+    const response = await run(handleProxy, request);
+
+    assert(response, "expected a successful proxy response");
+    expect(request.url).toBe("https://my-app.com/proxy?one=1;two=2&name=hello%20world&flag");
+    expect(mockFetch).toHaveBeenCalledWith(
+      new URL(`${STORE_URL}/proxy?one=1;two=2&name=hello%20world&flag&_fd=0`),
+      expect.anything(),
+    );
+  });
+
+  it("runs rewriteSearch after forwardSearch: false", async () => {
+    const handleProxy = createProxyInterceptor({
+      match: /^\/proxy$/,
+      forwardSearch: false,
+      rewriteSearch: (search) => (search ? `${search}&_fd=0` : "?_fd=0"),
+      requestHeaders: { deny: [] },
+      scope: "test-proxy",
+    });
+
+    const response = await run(handleProxy, new Request("https://my-app.com/proxy?secret=1"));
+
+    assert(response, "expected a successful proxy response");
+    expect(mockFetch).toHaveBeenCalledWith(new URL(`${STORE_URL}/proxy?_fd=0`), expect.anything());
   });
 });

@@ -2,7 +2,7 @@ import type { ShopAnalytics, StorefrontAnalyticsConfig } from "../types";
 
 const SHOPIFY_SHOP_GID_PREFIX = "gid://shopify/Shop/";
 
-function toShopAnalyticsGid(shopId: ShopAnalytics["shopId"]): string {
+export function toShopAnalyticsGid(shopId: ShopAnalytics["shopId"]): string {
   return shopId.startsWith(SHOPIFY_SHOP_GID_PREFIX)
     ? shopId
     : `${SHOPIFY_SHOP_GID_PREFIX}${shopId}`;

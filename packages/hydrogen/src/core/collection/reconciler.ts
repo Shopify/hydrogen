@@ -8,6 +8,7 @@ import {
   hasPaginationCursor,
   mergeCollectionParams,
   normalizeCollectionSearch,
+  parseBrowseParams,
 } from "./url";
 
 /**
@@ -69,6 +70,21 @@ export function createCollectionReconciler(
   callbacks: ReconcilerCallbacks,
   initialPrevUrlSearch = "",
 ): CollectionReconciler {
+  return createBrowseReconciler(callbacks, initialPrevUrlSearch, false);
+}
+
+/**
+ * Creates the reconciler of `createCollectionReconciler`. For a search page store (`search`), the
+ * `q` search term is also part of the browse state, and a new term pushes a history entry.
+ *
+ * @internal
+ */
+export function createBrowseReconciler(
+  callbacks: ReconcilerCallbacks,
+  initialPrevUrlSearch: string,
+  search: boolean,
+): CollectionReconciler {
+  const browseEqual = (a: string, b: string) => collectionSearchEqual(a, b, search);
   let pendingFilter: string | null = null;
   let pendingUrls = new Set<string>();
   let prevUrlSearch = initialPrevUrlSearch;
@@ -79,7 +95,11 @@ export function createCollectionReconciler(
     handleBrowseChange(options) {
       const store = callbacks.getStore();
       const urlSearch = callbacks.readUrlSearch();
-      const merged = mergeCollectionParams(new URLSearchParams(urlSearch), store.getState());
+      const merged = mergeCollectionParams(
+        new URLSearchParams(urlSearch),
+        store.getState(),
+        search,
+      );
       const searchString = merged.toString();
       // A change back to the current URL, such as a filter turned on and off before the URL
       // changed, gives no new URL or data, so no `reconcile()` call settles the store. The loaded
@@ -89,19 +109,19 @@ export function createCollectionReconciler(
       if (
         lastDataSearch !== null &&
         !hasPaginationCursor(urlSearch) &&
-        collectionSearchEqual(searchString, urlSearch) &&
-        collectionSearchEqual(lastDataSearch, urlSearch)
+        browseEqual(searchString, urlSearch) &&
+        browseEqual(lastDataSearch, urlSearch)
       ) {
         pendingFilter = null;
         pendingUrls.clear();
         store.settle();
       } else {
         pendingFilter = searchString;
-        pendingUrls.add(searchString);
+        pendingUrls.add(destinationKey(searchString));
       }
       callbacks.emitChange(
         searchString ? `?${searchString}` : "",
-        getHistoryStrategy(searchString, urlSearch, options),
+        getHistoryStrategy(searchString, urlSearch, options, search),
       );
     },
 
@@ -141,15 +161,18 @@ export function createCollectionReconciler(
       lastDataSearch = dataSearch;
       const store = callbacks.getStore();
 
-      const pendingSearchEquals = (search: string): boolean =>
-        [...pendingUrls].some((pending) => collectionSearchEqual(pending, search));
+      // URLs match the navigations by their exact params, so a URL that no navigation requested,
+      // such as a cursor page that Back returns to, is external. Loader data matches by browse state.
+      const urlKey = destinationKey(urlSearch);
+      const pendingDataEquals = (candidate: string): boolean =>
+        [...pendingUrls].some((pending) => browseEqual(pending, candidate));
 
       const pendingTargetMatchesUrl =
-        pendingFilter != null && collectionSearchEqual(pendingFilter, urlSearch);
+        pendingFilter != null && destinationKey(pendingFilter) === urlKey;
 
       const trySettleFromServer = (): boolean => {
         if (store.getState().status !== "loading") return false;
-        if (!collectionSearchEqual(dataSearch, urlSearch)) return false;
+        if (!browseEqual(dataSearch, urlSearch)) return false;
 
         const incomingParams = new URLSearchParams(urlSearch);
         if (!store.matchesParams(incomingParams)) {
@@ -167,7 +190,16 @@ export function createCollectionReconciler(
         return true;
       };
 
-      if (clearPendingIfSettled()) return;
+      // The router stopped on an earlier URL of a rapid change chain, and its data loaded. The
+      // data matches the URL, but not the latest change, so don't settle the store on it. The
+      // branches below navigate again to the latest target.
+      const routerSettledOnIntermediateWithStaleTarget =
+        pendingFilter != null &&
+        pendingUrls.has(urlKey) &&
+        !pendingTargetMatchesUrl &&
+        browseEqual(dataSearch, urlSearch);
+
+      if (!routerSettledOnIntermediateWithStaleTarget && clearPendingIfSettled()) return;
 
       const normalizedUrlSearch = normalizeCollectionSearch(urlSearch);
       const normalizedPrevUrlSearch = normalizeCollectionSearch(prevUrlSearch);
@@ -179,17 +211,11 @@ export function createCollectionReconciler(
         callbacks.emitChange(pendingFilter ? `?${pendingFilter}` : "", "replace");
       };
 
-      const routerSettledOnIntermediateWithStaleTarget =
-        pendingFilter != null &&
-        pendingSearchEquals(urlSearch) &&
-        !pendingTargetMatchesUrl &&
-        collectionSearchEqual(dataSearch, urlSearch);
-
       const serverConfirmedIntermediateWhileTargeting =
         pendingFilter != null &&
-        pendingSearchEquals(dataSearch) &&
-        !collectionSearchEqual(dataSearch, pendingFilter) &&
-        !collectionSearchEqual(dataSearch, urlSearch);
+        pendingDataEquals(dataSearch) &&
+        !browseEqual(dataSearch, pendingFilter) &&
+        !browseEqual(dataSearch, urlSearch);
 
       if (pendingTargetMatchesUrl) {
         if (trySettleFromServer()) {
@@ -206,15 +232,13 @@ export function createCollectionReconciler(
 
       if (pendingFilter != null) {
         if (!urlSearchChanged) {
-          if (clearPendingIfSettled()) return;
           if (routerSettledOnIntermediateWithStaleTarget) {
             reDispatchToPendingTarget();
           }
           return;
         }
 
-        if (pendingSearchEquals(urlSearch)) {
-          if (clearPendingIfSettled()) return;
+        if (pendingUrls.has(urlKey)) {
           if (routerSettledOnIntermediateWithStaleTarget) {
             reDispatchToPendingTarget();
           }
@@ -238,18 +262,33 @@ export function createCollectionReconciler(
   };
 }
 
+/** Returns the params of a search string, sorted by key, as a string. Equal URLs give equal keys. */
+function destinationKey(search: string): string {
+  const params = new URLSearchParams(normalizeCollectionSearch(search));
+  params.sort();
+  return params.toString();
+}
+
 function getHistoryStrategy(
   searchString: string,
   urlSearch: string,
   options: CollectionActionOptions | undefined,
+  search: boolean,
 ): CollectionHistoryStrategy {
   // A navigation back to the URL that the browser already shows, such as after a filter is turned
   // on and off before the URL changes, must not add a duplicate history entry.
-  if (!hasPaginationCursor(urlSearch) && collectionSearchEqual(searchString, urlSearch)) {
+  if (!hasPaginationCursor(urlSearch) && collectionSearchEqual(searchString, urlSearch, search)) {
     return "replace";
   }
   // `reset` used as a click handler gets a DOM event as `options`, so check the value.
   const history = options?.history;
   if (history === "push" || history === "replace") return history;
+  // A new search term is a new search, as a submitted search form is, so Back returns to the
+  // previous term.
+  if (search && searchQuery(searchString) !== searchQuery(urlSearch)) return "push";
   return normalizeCollectionSearch(urlSearch) ? "replace" : "push";
+}
+
+function searchQuery(search: string): string {
+  return parseBrowseParams(new URLSearchParams(normalizeCollectionSearch(search)), true).query;
 }

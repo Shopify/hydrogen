@@ -9,7 +9,7 @@ import type { AnyStorefrontQueryString } from "../../graphql";
 import { applyPrivateResponseCacheHeaders } from "../headers";
 import { getLogger } from "../logging";
 import type { ShopifyRequestContext } from "../request-context";
-import { createProxyResponseHeaders } from "../request-routing/interceptors/proxy";
+import { createStorefrontRouteResponseHeaders } from "../request-routing/interceptors/proxy";
 import {
   RATE_LIMITED_STATUS,
   createRateLimitResponseHeaders,
@@ -32,6 +32,7 @@ import {
   type CartBuyerIdentitySyncContext,
 } from "./buyer-identity-sync";
 import { getCartIdFromCookie, createCartCookie, createExpiredCartCookie } from "./cookie";
+import { registerCartDiscountLink, type CartDiscountLinkContext } from "./discount-link";
 import { getCart, getCartId, type CartDataFromQuery } from "./get-cart";
 import {
   cartQueries,
@@ -298,6 +299,8 @@ type CartServerHandlersForOptions<TOptions> = TOptions extends {
  *
  * Pass `customerSession` to connect carts to the logged-in customer. The handlers then need `sessionManager` and `requestContext` in their context.
  *
+ * When you register the handlers with `handleShopifyRoutes`, Hydrogen also answers Shopify discount links at `/discount/{code}`, also under a locale path prefix. The link adds the code to the customer's cart, or creates a cart with the code, and redirects with a `303` to the same-origin `redirect` or `return_to` path, or to `/`. `HEAD` requests get the redirect without the cart write. Prefetches get a `503` without the cart write, so a browser or framework never reuses a redirect that applied no code, and the click requests the link again. A client router's data request for the link, such as a React Router `.data` request, gets a `204` without the cart write, and the router then loads the link as a document. Delete any route of your app for `/discount/{code}`, because Hydrogen answers that path before your framework's router.
+ *
  * @example
  * ```ts
  * // Basic setup
@@ -354,6 +357,9 @@ export function createCartServerHandlers(
   };
 
   Object.defineProperty(handlers, cartServerHandlersCartQuery, { value: queries.cart });
+  registerCartDiscountLink(handlers, (context, code) =>
+    applyDiscountLinkCode(context, code, runtimeQueries, customerSession),
+  );
   if (customerSession) {
     // Symbol-keyed and non-enumerable so the capability never registers as a
     // route in handleShopifyRoutes and stays uncallable outside Hydrogen wiring.
@@ -407,7 +413,7 @@ async function handleGet(
   const reconciledCart = await reconcileBuyerCountry(result.cart, storefrontClient, queries);
   const cart = await addLoggedInCheckoutParam(reconciledCart, context, customerSession);
   const data = { cart, ...(result.errors && { errors: result.errors }) };
-  const headers = createProxyResponseHeaders(result.headers);
+  const headers = createStorefrontRouteResponseHeaders(result.headers);
   applyPrivateResponseCacheHeaders(headers);
 
   return {
@@ -464,6 +470,64 @@ async function reconcileBuyerCountry(
   }
 }
 
+async function applyDiscountLinkCode(
+  context: CartDiscountLinkContext,
+  code: string,
+  queries: RuntimeCartQueries,
+  customerSession?: CartCustomerSession,
+): Promise<Headers> {
+  const { request, storefrontClient } = context;
+  const headers = new Headers();
+  try {
+    const existing = await getCart(getCartIdFromCookie(request), storefrontClient, queries.cart);
+    // A failed read (throttling, an outage) must not create a cart that replaces the shopper's cookie.
+    if (existing.errors) throw new Error(existing.errors.map(({ message }) => message).join("\n"));
+
+    if (existing.cart) {
+      const codes = existing.cart.discountCodes.map(({ code: existingCode }) => existingCode);
+      const normalizedCode = code.toLowerCase();
+      if (codes.some((existingCode) => existingCode.toLowerCase() === normalizedCode)) {
+        return headers;
+      }
+      const result = await storefrontClient.graphql(queries.cartDiscountCodesUpdate, {
+        variables: { cartId: existing.cart.id, discountCodes: [...codes, code] },
+      });
+      warnDiscountLinkUserErrors(assertMutationData(result, "cartDiscountCodesUpdate").userErrors);
+      return headers;
+    }
+
+    const customerAccess = await getCartCreateCustomerAccess(true, context, customerSession);
+    if (customerAccess.commitSession)
+      appendHeaders(headers, await getCustomerSessionHeaders(context));
+    const result = await storefrontClient.graphql(queries.cartCreate, {
+      variables: {
+        input: {
+          discountCodes: [code],
+          ...(customerAccess.accessToken && {
+            buyerIdentity: { customerAccessToken: customerAccess.accessToken },
+          }),
+        },
+      },
+    });
+    const { cart, userErrors } = assertMutationData(result, "cartCreate");
+    warnDiscountLinkUserErrors(userErrors);
+    if (cart) headers.append("set-cookie", createCartCookie(cart.id));
+    return headers;
+  } catch (error) {
+    log.error("discount link could not apply code", { error });
+    return headers;
+  }
+}
+
+// The shopper never sees these errors on a redirect, so warn to keep a failing link visible to
+// the merchant. Unknown or expired codes aren't user errors: the cart keeps them as not applicable.
+function warnDiscountLinkUserErrors(userErrors: ReadonlyArray<{ message: string }>): void {
+  if (userErrors.length === 0) return;
+  log.warn("discount link code was rejected", {
+    userErrors: userErrors.map(({ message }) => message),
+  });
+}
+
 function logCartErrors(errors: CartGetData["errors"]): void {
   if (!errors?.length) return;
   log.error(errors.map(({ message }) => message).join("\n"));
@@ -494,8 +558,7 @@ async function handlePost(
 
   const { action } = parsedCartRequest;
   const customerAccess = await getCartCreateCustomerAccess(
-    parsedCartRequest.action,
-    cartId,
+    action.intent === "add" && !cartId,
     context,
     customerSession,
   );
@@ -514,7 +577,7 @@ async function handlePost(
   );
   if (result.type !== "mutation") return result.response;
 
-  const headers = createProxyResponseHeaders(result.headers);
+  const headers = createStorefrontRouteResponseHeaders(result.headers);
   appendHeaders(headers, customerSessionHeaders);
 
   // Only persist carts the browser already owns, including newly-created carts.
@@ -763,12 +826,11 @@ async function executeAdd(
 }
 
 async function getCartCreateCustomerAccess(
-  action: CartAction,
-  cartId: string | null,
+  createsCart: boolean,
   context: Partial<CartCustomerSessionWriteContext>,
   customerSession?: CartCustomerSession,
 ): Promise<CartCustomerAccessTokenResult> {
-  if (action.intent !== "add" || cartId || !customerSession) {
+  if (!createsCart || !customerSession) {
     return { commitSession: false };
   }
 

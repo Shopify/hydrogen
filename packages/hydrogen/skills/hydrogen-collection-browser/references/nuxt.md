@@ -24,7 +24,7 @@ Use `useAsyncData` or route-level server data to query the Storefront API with `
 - `dataSearch`
 - `products`
 - `availableFilters`
-- For search, `term` and `totalCount`
+- For search, `term` and `totalCount` (`undefined` when the loader ran no search)
 
 Make the data follow the URL, such as with `useFetch` and a `query` computed from the URL search. It refetches when the URL changes, so the data and its `dataSearch` come from the latest URL.
 
@@ -39,6 +39,7 @@ import { CollectionProvider } from "~/storefront/collection";
 
 const route = useRoute();
 const urlSearch = computed(() => collectionRouteSearch(route));
+// On a search page: `{ totalCount: props.term ? props.totalCount : undefined, dataSearch: props.dataSearch }`, with no handle.
 const collectionData = computed(() => ({
   id: props.id,
   handle: props.handle,
@@ -97,7 +98,7 @@ Render chips and clear-all as links. On a plain click, run the store action as t
 
 ## Search Pages
 
-Use `handle = computed(() => \`search:${term.value}\`)` for provider data. Include a hidden `q` input inside the filter/sort form. When the term changes, suppress stale query watchers while refreshing data.
+Pass `{ totalCount, dataSearch }` as provider data, with no handle. The store then owns the `q` term. Render the search box inside the provider as a `formProps()` form with `<input name="q">`. Include a hidden `q` input inside the filter/sort form, with the value from `state.query`.
 
 ## Gotchas
 

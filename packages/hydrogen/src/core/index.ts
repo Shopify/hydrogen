@@ -1,6 +1,15 @@
 export type { RedirectOptions } from "./request-routing/handle-shopify-redirects";
-export { createShopifyRouteTemplates, defineShopifyRouteTemplates } from "./standard-routes/index";
-export type { ShopifyRouteTemplates } from "./standard-routes/index";
+export {
+  createShopifyRouteTemplates,
+  defineShopifyRouteTemplates,
+  getStandardRoute,
+} from "./standard-routes/index";
+export type {
+  ShopifyRouteTemplates,
+  StandardRouteHandles,
+  StandardRouteName,
+  StandardRouteOptions,
+} from "./standard-routes/index";
 export {
   defineShopifyI18n,
   getHtmlLang,
@@ -27,6 +36,12 @@ export type {
 } from "./i18n/index";
 export { handleShopifyRedirects } from "./request-routing/handle-shopify-redirects";
 export { handleShopifyRoutes } from "./request-routing/handle-shopify-routes";
+export { createAppProxyServerHandlers } from "./app-proxy";
+export type {
+  AppProxyPrefix,
+  AppProxyServerHandlers,
+  CreateAppProxyServerHandlersOptions,
+} from "./app-proxy";
 export { createShopifyRouteHandler } from "./request-routing/registered-routes";
 export type {
   CallableRouteHandler,
@@ -38,6 +53,7 @@ export type {
   ShopifyRouteHandlerResult,
   ShopifyRouteJsonResult,
   ShopifyRouteRedirectResult,
+  ShopifyRouteResponseResult,
   ShopifyRedirectStatus,
 } from "./request-routing/registered-routes";
 export { createStorefrontClient } from "../client/client";
@@ -196,6 +212,7 @@ export type {
   CollectionStore,
   CreateCollectionStoreOptions,
   ReconcilerCallbacks,
+  SearchCollectionData,
   AvailableFilter,
   AvailableFilterValue,
   CollectionState,
@@ -278,6 +295,7 @@ export {
   createPredictiveSearchStore,
   getPredictiveSearchFormAttributes,
   getPredictiveSearchItemUrl,
+  getSearchLinkProps,
   getSearchResultUrl,
   makePredictiveSearchQueries,
   queryPredictiveSearch,
@@ -307,6 +325,7 @@ export type {
   PredictiveSearchStatus,
   PredictiveSearchStore,
   QueryPredictiveSearchOptions,
+  SearchLinkProps,
   SearchResultUrlOptions,
 } from "./predictive-search";
 

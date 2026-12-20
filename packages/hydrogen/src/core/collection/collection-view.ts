@@ -1,5 +1,5 @@
 import type * as StandardEvents from "../../../vendor/standard-events";
-import type { CollectionData } from "./collection";
+import { isSearchData, type CollectionData, type SearchCollectionData } from "./collection";
 
 /**
  * Collection fields that the collection view event needs from your Storefront API query.
@@ -73,9 +73,11 @@ export function resolveCollectionView(
     collection,
     productsCount,
   }: Partial<Pick<CollectionViewOptions, "collection" | "productsCount">>,
-  data: CollectionData | undefined,
+  data: CollectionData | SearchCollectionData | undefined,
 ): Omit<CollectionViewOptions, "trigger"> | undefined {
-  collection ??= data?.id !== undefined ? { id: data.id, handle: data.handle } : undefined;
-  productsCount ??= data?.productsCount;
+  const fallback = data && !isSearchData(data) ? data : undefined;
+  collection ??=
+    fallback?.id !== undefined ? { id: fallback.id, handle: fallback.handle } : undefined;
+  productsCount ??= fallback?.productsCount;
   return collection && productsCount !== undefined ? { collection, productsCount } : undefined;
 }

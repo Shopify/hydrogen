@@ -115,6 +115,22 @@ type RunAndMaybeStoreOptions = {
  */
 export class StaleFallbackDisabledError extends Error {}
 
+// Background refreshes in flight in this isolate, keyed by hashed cache key.
+// Module scope so runners created per request (such as `caches.open`, which
+// returns a new `Cache` object per call) share one lock within the isolate.
+// Locks expire so a refresh whose `waitUntil` was cancelled cannot hold a key
+// forever. Keys from different caches in the same isolate can collide, which
+// only skips a background refresh while the other refresh is in flight.
+const REVALIDATION_LOCK_MS = 30_000;
+const revalidationLocks = new Map<string, { startedAt: number }>();
+
+function pruneExpiredRevalidationLocks(now: number) {
+  for (const [key, lock] of revalidationLocks) {
+    if (now - lock.startedAt < REVALIDATION_LOCK_MS) break;
+    revalidationLocks.delete(key);
+  }
+}
+
 /**
  * Creates a function that caches the result of any async work, such as data that several API calls
  * produce together. For a single fetch response, use `createFetchWithCache`.
@@ -168,11 +184,25 @@ export function createRunWithCache({ cache, waitUntil }: CreateRunWithCacheOptio
     options: RunWithCacheOptions,
     run: RunCallback<T>,
   ) {
+    // A stale entry is refreshed once while a refresh is in flight, not once per stale hit.
+    const now = Date.now();
+    const existing = revalidationLocks.get(cacheKey);
+    if (existing !== undefined && now - existing.startedAt < REVALIDATION_LOCK_MS) return;
+
+    pruneExpiredRevalidationLocks(now);
+    const lock = { startedAt: now };
+    revalidationLocks.delete(cacheKey);
+    revalidationLocks.set(cacheKey, lock);
+
     const entry = runAndMaybeStore(cacheKey, options, run, {
       scheduleCacheWrite: false,
       background: true,
     });
-    schedule(entry.complete);
+    schedule(
+      entry.complete.finally(() => {
+        if (revalidationLocks.get(cacheKey) === lock) revalidationLocks.delete(cacheKey);
+      }),
+    );
   }
 
   async function refreshWithStaleFallback<T extends SerializableCacheValue>(

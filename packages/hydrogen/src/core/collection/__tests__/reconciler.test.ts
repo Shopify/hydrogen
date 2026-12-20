@@ -232,9 +232,7 @@ describe("reconcile", () => {
 });
 
 describe("reconcile during rapid changes", () => {
-  // Known bug: the early `clearPendingIfSettled()` at the start of `reconcile()` settles the store
-  // on the intermediate URL before the re-dispatch to the latest target can run.
-  it.fails("navigates again to the latest target when the router settles on an intermediate URL", () => {
+  it("navigates again to the latest target when the router settles on an intermediate URL", () => {
     const { store, reconciler, emitChange, setUrlSearch } = setup("");
 
     store.toggleFilter({ tag: "A" });
@@ -250,6 +248,68 @@ describe("reconcile during rapid changes", () => {
       filters: [{ tag: "A" }, { tag: "B" }],
       status: "loading",
     });
+  });
+
+  it("navigates again to the latest target when the router reports an intermediate URL in another form", () => {
+    const { store, reconciler, emitChange, setUrlSearch } = setup("grid=2");
+
+    store.toggleFilter({ productVendor: "Acme Co" });
+    store.setSortByValue("price-ascending");
+    emitChange.mockClear();
+
+    // The router stops at the first URL, with another param order, encoding, and a leading `?`.
+    setUrlSearch("?filter.p.vendor=Acme%20Co&grid=2");
+    reconciler.reconcile("?filter.p.vendor=Acme%20Co&grid=2", "filter.p.vendor=Acme%20Co&grid=2");
+
+    expect(emitChange).toHaveBeenCalledExactlyOnceWith(
+      "?grid=2&filter.p.vendor=Acme+Co&sort_by=price-ascending",
+      "replace",
+    );
+    expect(store.getState()).toMatchObject({ sortKey: "PRICE", status: "loading" });
+  });
+
+  it.each([
+    ["a cursor page", "", "filter.p.vendor=Acme&after=abc"],
+    ["other preserved params", "grid=2", "filter.p.vendor=Acme&grid=4"],
+    ["an unrecognized sort", "", "filter.p.vendor=Acme&sort_by=unrecognized"],
+  ])("follows Back to %s with the filters of an intermediate URL", (_, initial, back) => {
+    const { store, reconciler, emitChange, setUrlSearch } = setup(initial);
+
+    store.toggleFilter({ productVendor: "Acme" });
+    store.setSortByValue("price-ascending");
+    emitChange.mockClear();
+
+    // The customer goes Back before the router commits, and the loader data matches the URL.
+    setUrlSearch(`?${back}`);
+    reconciler.reconcile(`?${back}`, back);
+
+    expect(emitChange).not.toHaveBeenCalled();
+    expect(store.matchesParams(new URLSearchParams(back))).toBe(true);
+    expect(store.getState().status).toBe("idle");
+  });
+
+  it("follows Back to a cursor page of the latest target while the data is for an intermediate URL", () => {
+    const { store, reconciler, emitChange, setUrlSearch } = setup("");
+
+    store.toggleFilter({ productVendor: "Acme" });
+    store.setSortByValue("price-ascending");
+    emitChange.mockClear();
+
+    setUrlSearch("filter.p.vendor=Acme&sort_by=price-ascending&after=xyz");
+    reconciler.reconcile(
+      "filter.p.vendor=Acme&sort_by=price-ascending&after=xyz",
+      "filter.p.vendor=Acme",
+    );
+
+    expect(emitChange).not.toHaveBeenCalled();
+    expect(store.getState().status).toBe("loading");
+
+    // The navigations are no longer pending, so the intermediate URL is external navigation too.
+    setUrlSearch("filter.p.vendor=Acme");
+    reconciler.reconcile("filter.p.vendor=Acme", "filter.p.vendor=Acme");
+
+    expect(emitChange).not.toHaveBeenCalled();
+    expect(store.getState()).toMatchObject({ sortKey: undefined, status: "idle" });
   });
 });
 

@@ -4,6 +4,7 @@ import {
   SHOPIFY_ORIGIN,
   SHOPIFY_SHOP_APP_ORIGIN,
   SHOPIFY_SHOP_COM_ORIGIN,
+  SHOPIFY_STOREFRONT_STANDARD_EVENTS_SCRIPT,
 } from "../shopify-scripts/constants";
 import { getShopifyScriptHashes } from "../shopify-scripts/hashes";
 import { normalizeStoreDomain } from "../url";
@@ -113,7 +114,10 @@ export function getShopifyCspDirectives(
     .map(normalizeStoreDomain);
 
   return {
-    defaultSrc: ["'self'"],
+    // Firefox checks `<link rel="prefetch">` against `default-src`, and Hydrogen prefetches the
+    // Standard Events module. Scope this source to that single file so omitting another directive
+    // with `null` does not fall back to allowing arbitrary files on the Shopify CDN.
+    defaultSrc: ["'self'", SHOPIFY_STOREFRONT_STANDARD_EVENTS_SCRIPT],
     baseUri: ["'self'"],
     objectSrc: ["'none'"],
     frameAncestors: ["'none'"],

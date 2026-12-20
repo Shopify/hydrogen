@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { VIEW_EVENT_TAG_NAME } from "../../shopify-scripts/view-event-element";
 import { assert, createTestLogger } from "../../test-utils";
-import type { CollectionData } from "../collection";
+import type { CollectionData, SearchCollectionData } from "../collection";
 import type { CollectionController } from "../controller";
 
 const importStandardEventsFromCDN = vi.hoisted(() => vi.fn<() => Promise<unknown>>());
@@ -14,10 +14,15 @@ type RecordedEvent = Event & {
   collection?: { id: string | null; handle: string; productsCount: number };
   productFilters?: unknown;
   sortKey?: string;
+  search?: { query: string; productFilters?: unknown; sortKey?: string };
   promise?: Promise<unknown>;
 };
 
-const EVENT_TYPES = ["shopify:collection:view", "shopify:collection:update"];
+const EVENT_TYPES = [
+  "shopify:collection:view",
+  "shopify:collection:update",
+  "shopify:search:update",
+];
 
 // The loaded Standard Events module lives in module state, so each test loads fresh modules.
 let createCollectionController: ControllerModule["createCollectionController"];
@@ -31,12 +36,13 @@ const rejection = (promise: Promise<unknown> | undefined) =>
 const ofType = (type: string) => events.filter((event) => event.type === type);
 const views = () => ofType("shopify:collection:view");
 const updates = () => ofType("shopify:collection:update");
+const searches = () => ofType("shopify:search:update");
 
 /** The payload fields of a fake Standard Events event, without the promise. */
 function payloadOf(event: RecordedEvent) {
-  const { collection, productFilters, sortKey } = event;
+  const { collection, productFilters, sortKey, search } = event;
   return Object.fromEntries(
-    Object.entries({ collection, productFilters, sortKey }).filter(([key]) => key in event),
+    Object.entries({ collection, productFilters, sortKey, search }).filter(([key]) => key in event),
   );
 }
 
@@ -52,7 +58,7 @@ function shirts(productsCount = 8, dataSearch = ""): CollectionData {
   return { id: SHIRTS_ID, handle: "shirts", productsCount, dataSearch };
 }
 
-function setup(data: CollectionData = shirts(), urlSearch = "") {
+function setup(data: CollectionData | SearchCollectionData = shirts(), urlSearch = "") {
   const navigate = vi.fn();
   const controller = createCollectionController({ data, urlSearch, navigate });
   controller.update({ urlSearch, data });
@@ -82,6 +88,14 @@ function submitEvent(form: HTMLFormElement) {
   const event = new Event("submit") as SubmitEvent;
   Object.defineProperty(event, "target", { value: form });
   return event;
+}
+
+function results(dataSearch: string, totalCount: number | undefined): SearchCollectionData {
+  return { dataSearch, totalCount };
+}
+
+function searchFor(store: { handleFormSubmit(event: SubmitEvent): void }, term: string) {
+  store.handleFormSubmit(submitEvent(filterForm([["q", term]])));
 }
 
 /**
@@ -167,6 +181,7 @@ describe("createCollectionController on a collection page", () => {
       given: "neither the collection ID nor the products count",
       data: { handle: "shirts", dataSearch: "" },
     },
+    { given: "search data", data: results("q=shirt", 12) },
   ])("doesn't warn when the data has $given", ({ data }) => {
     const logger = createTestLogger();
     configureLogging({ logger });
@@ -516,5 +531,198 @@ describe("createCollectionController on a collection page", () => {
 
     expect(importStandardEventsFromCDN).toHaveBeenCalledTimes(2);
     expect(updates().map((event) => event.sortKey)).toStrictEqual(["TITLE"]);
+  });
+});
+
+describe("createCollectionController on a search page", () => {
+  it("sends a search update for a new term, pushes a history entry, and resolves with the new total count", async () => {
+    const { controller, store, navigate } = await started(results("q=shirt", 12), "q=shirt");
+
+    searchFor(store, "hat");
+
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("?q=hat", "push");
+    expect(searches().map((event) => event.search)).toStrictEqual([{ query: "hat" }]);
+    controller.update({ urlSearch: "q=hat", data: results("q=hat", 5) });
+    await expect(at(searches(), 0).promise).resolves.toStrictEqual({ totalCount: 5 });
+  });
+
+  it("resolves with a total count of 0 for a search with no results", async () => {
+    const { controller, store } = await started(results("q=shirt", 12), "q=shirt");
+
+    searchFor(store, "zzz");
+    controller.update({ urlSearch: "q=zzz", data: results("q=zzz", 0) });
+
+    await expect(at(searches(), 0).promise).resolves.toStrictEqual({ totalCount: 0 });
+  });
+
+  it("sends no search update for an empty term", async () => {
+    const { store, navigate } = await started(results("q=shirt", 12), "q=shirt");
+
+    searchFor(store, "  ");
+
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("", "push");
+    expect(searches()).toHaveLength(0);
+  });
+
+  it("sends a search update for the first search from an empty search page", async () => {
+    const { controller, store } = await started(results("", undefined));
+
+    searchFor(store, "hat");
+    controller.update({ urlSearch: "q=hat", data: results("q=hat", 3) });
+
+    await expect(at(searches(), 0).promise).resolves.toStrictEqual({ totalCount: 3 });
+  });
+
+  it("rejects the pending update of a term when the customer submits a new term", async () => {
+    const { controller, store } = await started(results("q=shirt", 12), "q=shirt");
+
+    searchFor(store, "hat");
+    searchFor(store, "cap");
+
+    expect(await rejection(at(searches(), 0).promise)).toMatchObject({ name: "AbortError" });
+    controller.update({ urlSearch: "q=cap", data: results("q=cap", 2) });
+    await expect(at(searches(), 1).promise).resolves.toStrictEqual({ totalCount: 2 });
+  });
+
+  it("navigates again to the latest term when the router stops on an earlier term, and resolves its update", async () => {
+    const { controller, store, navigate } = await started(results("q=shirt", 12), "q=shirt");
+
+    searchFor(store, "hat");
+    searchFor(store, "cap");
+    navigate.mockClear();
+    // The router stops at the first term, and the loader data matches it.
+    controller.update({ urlSearch: "q=hat", data: results("q=hat", 4) });
+
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("?q=cap", "replace");
+    expect(store.getState()).toMatchObject({ query: "cap", status: "loading" });
+    controller.update({ urlSearch: "q=cap", data: results("q=cap", 2) });
+    await expect(at(searches(), 1).promise).resolves.toStrictEqual({ totalCount: 2 });
+  });
+
+  it.each([
+    { order: "with its data", staleData: [] },
+    { order: "before its data", staleData: [results("q=shirt", 12)] },
+  ])(
+    "follows Back to another page of an earlier term during rapid searches, with the URL $order",
+    async ({ staleData }) => {
+      const { controller, store, navigate } = await started(results("q=shirt", 12), "q=shirt");
+
+      searchFor(store, "hat");
+      searchFor(store, "cap");
+      navigate.mockClear();
+      // Back goes to a page of "hat" that has a cursor, which the searches didn't navigate to.
+      const urlSearch = "q=hat&before=cursor";
+      for (const data of [...staleData, results(urlSearch, 4)]) {
+        controller.update({ urlSearch, data });
+      }
+
+      expect(navigate).not.toHaveBeenCalled();
+      expect(store.getState()).toMatchObject({ query: "hat", status: "idle" });
+      const outcomes = await Promise.all(
+        searches().map((event) => event.promise?.catch((reason: DOMException) => reason.name)),
+      );
+      expect(outcomes).toStrictEqual(["AbortError", "AbortError"]);
+    },
+  );
+
+  it("resolves only the update of the latest term when the customer goes back to an earlier term", async () => {
+    const { controller, store } = await started(results("q=shirt", 12), "q=shirt");
+
+    searchFor(store, "hat");
+    searchFor(store, "cap");
+    searchFor(store, "hat");
+    controller.update({ urlSearch: "q=hat", data: results("q=hat", 4) });
+
+    const outcomes = await Promise.all(
+      searches().map((event) => event.promise?.catch((reason: DOMException) => reason.name)),
+    );
+    expect(outcomes).toStrictEqual(["AbortError", "AbortError", { totalCount: 4 }]);
+  });
+
+  it("sends a search update with the current term for a filter change", async () => {
+    const { store, navigate } = await started(results("q=shirt", 12), "q=shirt");
+
+    store.toggleFilter({ productVendor: "Acme" });
+
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("?q=shirt&filter.p.vendor=Acme", "replace");
+    expect(searches().map((event) => event.search)).toStrictEqual([
+      { query: "shirt", productFilters: [{ productVendor: "Acme" }] },
+    ]);
+  });
+
+  it("sends Storefront API taxonomy filters as Standard Events filters", async () => {
+    const { store } = await started(results("q=shirt", 12), "q=shirt");
+
+    store.setFilters([
+      {
+        available: null,
+        taxonomyMetafield: { namespace: "shopify", key: "color.pattern", value: "striped" },
+      },
+    ]);
+
+    expect(searches().map((event) => event.search)).toStrictEqual([
+      {
+        query: "shirt",
+        productFilters: [{ taxonomyMetafield: { key: "shopify.color.pattern", value: "striped" } }],
+      },
+    ]);
+  });
+
+  it("sends nothing for a new term from back or forward navigation, and rejects the pending update", async () => {
+    const { controller, store } = await started(results("q=shirt", 12), "q=shirt");
+    store.toggleFilter({ productVendor: "Acme" });
+
+    controller.update({ urlSearch: "q=hat", data: results("q=hat", 4) });
+
+    expect(searches()).toHaveLength(1);
+    expect(await rejection(at(searches(), 0).promise)).toMatchObject({ name: "AbortError" });
+  });
+
+  it("maps price sorts to PRICE and other sorts to RELEVANCE, and omits the default sort", async () => {
+    const { store } = await started(results("q=shirt", 12), "q=shirt");
+
+    store.setSortKey("PRICE", true);
+    store.setSortKey("RELEVANCE");
+    store.setSortKey("TITLE");
+    store.reset();
+
+    expect(searches().map((event) => event.search)).toStrictEqual([
+      { query: "shirt", sortKey: "PRICE" },
+      { query: "shirt", sortKey: "RELEVANCE" },
+      { query: "shirt", sortKey: "RELEVANCE" },
+      { query: "shirt" },
+    ]);
+  });
+
+  it("sends no collection view event", async () => {
+    await started(results("q=shirt", 12), "q=shirt");
+
+    expect(views()).toHaveLength(0);
+  });
+
+  it.each([
+    { from: "a collection page", to: "a search page", first: shirts(), next: results("q=hat", 4) },
+    { from: "a search page", to: "a collection page", first: results("q=hat", 4), next: shirts() },
+  ])("throws a TypeError for an update from $from to $to", ({ first, next }) => {
+    const { controller } = setup(first);
+
+    expect(() => controller.update({ urlSearch: next.dataSearch, data: next })).toThrow(
+      new TypeError(
+        "Create a new collection controller when the page changes between a collection page and a search page.",
+      ),
+    );
+  });
+
+  it("stays a collection page for data with a handle, also with a totalCount", async () => {
+    // Data with a handle, such as a `search:` handle, stays collection data, also with `totalCount`.
+    const data = { handle: "search:shirt", dataSearch: "q=shirt", totalCount: 12 };
+    const { store, navigate } = await started(data as unknown as CollectionData, "q=shirt");
+
+    searchFor(store, "hat");
+    store.setSortKey("PRICE");
+
+    expect(store.getState().query).toBe("");
+    expect(navigate).toHaveBeenLastCalledWith("?q=shirt&sort_by=price-ascending", "replace");
+    expect(searches()).toHaveLength(0);
   });
 });

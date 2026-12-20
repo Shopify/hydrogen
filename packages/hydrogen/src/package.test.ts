@@ -6,11 +6,12 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -56,6 +57,18 @@ const PUBLIC_ENTRY_DECLARATIONS = [
   "dist/customer-account/index.d.mts",
 ] as const;
 
+const NON_RUNTIME_EXPORTS = new Set([
+  ...GENERATED_GRAPHQL_EXPORTS,
+  "./package.json",
+  "./skills/*",
+  TS_PLUGIN_EXPORT_PATH,
+  "./vite",
+]);
+const runtimeExports = Object.entries(packageJson.exports).filter(
+  ([subpath]) => !NON_RUNTIME_EXPORTS.has(subpath),
+);
+const DEVELOPMENT_DIR = resolve(PACKAGE_ROOT, "dist/development") + sep;
+
 describe("package metadata", () => {
   it("ships a CLI wrapper that exists before the package is built", () => {
     expect(packageJson.bin.hydrogen).toBe("./bin/hydrogen.mjs");
@@ -64,6 +77,24 @@ describe("package metadata", () => {
 
   it("exports package metadata", () => {
     expect(packageJson.exports["./package.json"]).toBe("./package.json");
+  });
+
+  it("ships development builds for every runtime export", () => {
+    for (const [subpath, target] of runtimeExports) {
+      if (typeof target === "string" || !("import" in target)) {
+        throw new Error(`${subpath} has no conditional exports`);
+      }
+
+      for (const key of ["import", "default", "types"] as const) {
+        const conditions = target[key];
+        if (typeof conditions !== "object" || typeof conditions.development !== "string") {
+          throw new Error(`${subpath} has no development ${key}`);
+        }
+        const file = resolve(PACKAGE_ROOT, conditions.development);
+        expect(file.startsWith(DEVELOPMENT_DIR), `${subpath} ${key}: ${file}`).toBe(true);
+        expect(statSync(file).isFile(), file).toBe(true);
+      }
+    }
   });
 
   it("resolves every ESM entry point for require-based resolvers", () => {
@@ -85,6 +116,34 @@ describe("package metadata", () => {
         require.resolve(`@shopify/hydrogen${exportPath.slice(1)}`),
       );
     }
+  });
+
+  it("resolves the same development entries for import and require", () => {
+    const script = `
+      import assert from "node:assert/strict";
+      import { createRequire } from "node:module";
+      import { fileURLToPath } from "node:url";
+      const require = createRequire(import.meta.url);
+      const [developmentDir, ...entries] = process.argv.slice(1);
+      for (const entry of entries) {
+        const file = fileURLToPath(import.meta.resolve(entry));
+        assert.equal(require.resolve(entry), file, entry);
+        assert.ok(file.startsWith(developmentDir), file);
+      }
+    `;
+    const entries = runtimeExports.map(([subpath]) => packageJson.name + subpath.slice(1));
+    execFileSync(
+      process.execPath,
+      [
+        "--conditions=development",
+        "--input-type=module",
+        "-e",
+        script,
+        DEVELOPMENT_DIR,
+        ...entries,
+      ],
+      { cwd: PACKAGE_ROOT, env: { ...process.env, NODE_OPTIONS: undefined } },
+    );
   });
 
   it("exports copied generated GraphQL assets from dist", () => {
@@ -337,10 +396,23 @@ if (typeof result.module !== "function" || typeof result.module({typescript}).cr
     () => {
       const consumerPath = resolve(PACKAGE_ROOT, "development-types-consumer.ts");
       const consumer = `
-        import { handleShopifyRoutes } from "@shopify/hydrogen";
+        import { createCartServerHandlers, handleShopifyRoutes } from "@shopify/hydrogen";
+        import {
+          createCustomerAccountServerHandlers,
+          createCustomerSession,
+        } from "@shopify/hydrogen/customer-account";
         import { ShopifyScripts as ReactShopifyScripts } from "@shopify/hydrogen/react";
         import { ShopifyScripts as VueShopifyScripts } from "@shopify/hydrogen/vue";
         export type Entries = [typeof ReactShopifyScripts, typeof VueShopifyScripts];
+        const customerSession = createCustomerSession({
+          shopId: "123",
+          customerAccountApiClientId: "client",
+        });
+        const cartServerHandlers = createCartServerHandlers({ customerSession });
+        export const accountHandlers = createCustomerAccountServerHandlers({
+          customerSession,
+          cartServerHandlers,
+        });
         type RouteOptions = Parameters<typeof handleShopifyRoutes>[0];
         export const hasGraphiqlOption: "graphiql" extends keyof RouteOptions ? true : false = true;
       `;
@@ -430,6 +502,24 @@ if (typeof result.module !== "function" || typeof result.module({typescript}).cr
 
     expect(productionShopifyScripts).not.toContain(STANDARD_EVENTS_INSPECTOR_ID);
     expect(developmentShopifyScripts).toContain(STANDARD_EVENTS_INSPECTOR_ID);
+  });
+
+  it("shares cart buyer identity sync between development package exports", () => {
+    execFileSync(
+      process.execPath,
+      [
+        "--conditions=development",
+        "--input-type=module",
+        "-e",
+        `import { createCartServerHandlers } from "@shopify/hydrogen";
+import { createCustomerAccountServerHandlers, createCustomerSession } from "@shopify/hydrogen/customer-account";
+
+const customerSession = createCustomerSession({ shopId: "123", customerAccountApiClientId: "client" });
+const cartServerHandlers = createCartServerHandlers({ customerSession });
+createCustomerAccountServerHandlers({ customerSession, cartServerHandlers });`,
+      ],
+      { cwd: PACKAGE_ROOT, env: { ...process.env, NODE_OPTIONS: undefined } },
+    );
   });
 
   it("only includes the locale checks in the development build", () => {

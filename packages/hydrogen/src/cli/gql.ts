@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, parse, resolve } from "node:path";
+import { dirname, join, parse, resolve, toNamespacedPath } from "node:path";
+import type * as NodePath from "node:path";
 import { parseArgs } from "node:util";
 
 import { createGraphQLPluginConfig } from "../graphql/plugin-config";
@@ -91,6 +92,22 @@ function parseCheckArgs(args: string[]) {
   return values;
 }
 
+type PathApi = Pick<typeof NodePath, "join" | "toNamespacedPath">;
+
+/**
+ * gql.tada tries `new URL(schema)` before it reads the schema from disk. On Windows an absolute
+ * path such as `C:\\pkg\\dist` parses as a URL (protocol `c:`), so gql.tada would fetch the schema
+ * over the network. The namespaced form `\\\\?\\C:\\pkg\\dist` is not a valid URL, and it stays
+ * absolute, so it also works when the project is on another drive. On POSIX the path does not
+ * change.
+ */
+export function getSchemaDirectory(
+  packageRoot: string,
+  pathApi: PathApi = { join, toNamespacedPath },
+): string {
+  return pathApi.toNamespacedPath(pathApi.join(packageRoot, "dist"));
+}
+
 export async function checkGraphQL(options: CheckGraphQLOptions = {}): Promise<void> {
   const cwd = options.cwd ?? process.cwd();
   const packageRoot = options.packageRoot ?? getPackageRoot();
@@ -102,7 +119,7 @@ export async function checkGraphQL(options: CheckGraphQLOptions = {}): Promise<v
     dirname(tsconfigPath),
     `${TEMPORARY_TSCONFIG_PREFIX}${randomUUID()}.json`,
   );
-  const pluginConfig = createGraphQLPluginConfig(join(packageRoot, "dist"));
+  const pluginConfig = createGraphQLPluginConfig(getSchemaDirectory(packageRoot));
 
   writeFileSync(
     temporaryTsconfigPath,

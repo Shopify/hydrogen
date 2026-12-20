@@ -35,6 +35,6 @@ const PredictiveResults = defineComponent({
 </template>
 ```
 
-Use `usePredictiveSearchActions()` for manual search/clear calls, or `usePredictiveSearchForm()` for headless form props and `register("query")` input props. `formProps()` defaults to native `GET /search` submission; override the provider's `searchAction` when the full search page lives elsewhere. Predictive search JSON requests use `predictiveSearchEndpoint` separately. Inside `LocaleProvider`, the provider puts both under the locale's path prefix, so pass them without one.
+Use `usePredictiveSearchActions()` for manual search/clear calls, or `usePredictiveSearchForm()` for headless form props and `register("query")` input props. `formProps()` defaults to native `GET /search` submission; pass `formProps({ onNavigate })` to open the search page with your router and send `shopify:search:update`. For "View all results" and query suggestion links, use `v-bind="getSearchLinkProps(url, { onNavigate })"` on a plain `<a>`. Override the provider's `searchAction` when the full search page lives elsewhere. Predictive search JSON requests use `predictiveSearchEndpoint` separately. Inside `LocaleProvider`, the provider puts both under the locale's path prefix, so pass them without one.
 
 Clear the store when closing an autocomplete overlay or navigating away from predictive results so stale suggestions do not reappear on reopen.

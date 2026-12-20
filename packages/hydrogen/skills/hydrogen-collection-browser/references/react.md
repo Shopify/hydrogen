@@ -435,16 +435,38 @@ Keep this as a generated-type cast scoped to the query variable boundary.
 
 ## Search Pages
 
-Use the same binding with a synthetic handle:
+Pass search data with no handle. The store then owns the `q` term and the provider sends the search update events:
 
 ```tsx
 <CollectionProvider
-  data={{ handle: `search:${term}`, dataSearch }}
+  // `totalCount` is undefined when the loader ran no search, such as for an empty term.
+  data={{ totalCount, dataSearch }}
   urlSearch={searchParams.toString()}
-  onChange={(search, strategy) => navigate({ search }, { replace: strategy === "replace" })}
+  onChange={(search, strategy) =>
+    navigate({ search }, { replace: strategy === "replace", preventScrollReset: true })
+  }
 >
-  <input type="hidden" name="q" value={term} />
+  <SearchPage term={term} />
 </CollectionProvider>
 ```
 
-Use a stable form identity while filters update, so controls keep focus. Use the submitted search term as the key when the form must reset for a new search. Keep that identity unchanged while the shopper types.
+Inside the provider, give the search box `formProps()` and an `<input name="q">`, and keep a hidden `q` in the filter/sort form:
+
+```tsx
+function SearchBox({ term }: { term: string }) {
+  const { formProps } = useCollectionForm();
+  return (
+    <form {...formProps()} method="get" action="/search" role="search">
+      <input type="search" name="q" defaultValue={term} key={term} />
+    </form>
+  );
+}
+
+// In the filter/sort form (see the hidden q rule in SKILL.md):
+function SearchTermInput() {
+  const { query } = useCollection();
+  return query ? <input type="hidden" name="q" value={query} /> : null;
+}
+```
+
+Use a stable form identity while filters update, so controls keep focus.

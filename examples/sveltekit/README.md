@@ -77,4 +77,4 @@ These are calls/patterns that would benefit from a `@shopify/hydrogen` helper as
 
 ## Open questions
 
-- **Framework bindings**: this example intentionally uses core primitives directly. If Svelte bindings are added later, compare them against `src/lib/cart.ts`, `src/lib/collection.ts`, and `src/lib/components/ProductPurchasePanel.svelte`.
+- **Framework bindings**: this example intentionally uses core primitives directly. If Svelte bindings are added later, compare them against `src/lib/cart.ts`, `src/lib/components/CollectionBrowser.svelte`, and `src/lib/components/ProductPurchasePanel.svelte`.

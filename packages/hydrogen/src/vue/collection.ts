@@ -22,13 +22,15 @@ import {
   type CollectionHistoryStrategy,
 } from "../core/collection";
 import type { CollectionState } from "../core/collection";
+import { isSearchData, type SearchCollectionData } from "../core/collection/collection";
 
-export type { CollectionActions, CollectionData };
+export type { CollectionActions, CollectionData, SearchCollectionData };
 
 // The store and the loader data are separate, so store consumers don't depend on the data.
 const CollectionStoreKey: InjectionKey<ShallowRef<CollectionControllerStore>> =
   Symbol("CollectionStore");
-const CollectionDataKey: InjectionKey<() => CollectionData> = Symbol("CollectionData");
+const CollectionDataKey: InjectionKey<() => CollectionData | SearchCollectionData> =
+  Symbol("CollectionData");
 
 /**
  * Shares the customer's filter and sort choices with the collection composables and keeps the choices in sync with the URL.
@@ -37,9 +39,11 @@ const CollectionDataKey: InjectionKey<() => CollectionData> = Symbol("Collection
  *
  * With `id` and `productsCount` in `data`, the provider sends Shopify's `shopify:collection:view` event on mount and for each new handle, and the `shopify:collection:update` event for each filter or sort change. The update promise resolves with the `productsCount` of the new data. A `CollectionView` inside the provider sends the view event in place of the provider. Without `ShopifyScripts`, which registers the view element, the provider sends no view event. The view event uses the `data` at mount and at each new handle, so render the provider after your data arrives.
  *
+ * On a search page, pass `totalCount` in `data` instead of a handle. A submitted `formProps()` form with a `q` field then changes the search term. For each change of the term, the filters, or the sort, the provider sends Shopify's `shopify:search:update` event. Its promise resolves with the new `totalCount` when the results arrive. The provider sends no event when the new term is empty.
+ *
  * The events start at the submitted form while it is on the page, and at the document otherwise. `<KeepAlive>` stops the events while it hides the provider, and starts them again when it shows the provider. See `createCollectionController` for when the promises reject.
  *
- * The `change` event also gives a history strategy. Push a new history entry when the strategy is `push`, and replace the current entry when it is `replace`. The strategy is the `history` option of the collection action when the action sets it. Otherwise, the strategy is `replace` when the URL already has search params, and `push` when it has none. A change back to the current URL, and a navigation again to the latest target after rapid changes, always use `replace`, also with `history: "push"`.
+ * The `change` event also gives a history strategy. Push a new history entry when the strategy is `push`, and replace the current entry when it is `replace`. The strategy is the `history` option of the collection action when the action sets it. Otherwise, the strategy is `push` for a new search term, `replace` when the URL already has search params, and `push` when it has none. A change back to the current URL, and a navigation again to the latest target after rapid changes, always use `replace`, also with `history: "push"`.
  *
  * @example
  * ```vue
@@ -75,7 +79,7 @@ export const CollectionProvider = defineComponent({
   name: "CollectionProvider",
   props: {
     data: {
-      type: Object as PropType<CollectionData>,
+      type: Object as PropType<CollectionData | SearchCollectionData>,
       required: true,
     },
     urlSearch: {
@@ -88,11 +92,13 @@ export const CollectionProvider = defineComponent({
       typeof searchString === "string",
   },
   setup(props, { slots, emit }) {
-    const controller = createCollectionController({
-      data: props.data,
-      urlSearch: props.urlSearch,
-      navigate: (search, strategy) => emit("change", search, strategy),
-    });
+    const create = () =>
+      createCollectionController({
+        data: props.data,
+        urlSearch: props.urlSearch,
+        navigate: (search, strategy) => emit("change", search, strategy),
+      });
+    let controller = create();
     const storeRef = shallowRef(controller.store);
     provide(CollectionStoreKey, storeRef);
     provide(CollectionDataKey, () => props.data);
@@ -114,13 +120,22 @@ export const CollectionProvider = defineComponent({
     // Watch the values, not the `data` object, so a new object with the same values changes nothing.
     watch(
       [
+        () => isSearchData(props.data),
         () => props.urlSearch,
         () => props.data.handle,
         () => props.data.dataSearch,
-        () => props.data.productsCount,
-        () => props.data.id,
+        () => (isSearchData(props.data) ? props.data.totalCount : props.data.productsCount),
+        () => (isSearchData(props.data) ? undefined : props.data.id),
       ],
-      () => update(),
+      ([search], [wasSearch]) => {
+        // Only a switch between a collection and a search page needs a new store.
+        if (search !== wasSearch) {
+          controller.destroy();
+          controller = create();
+          storeRef.value = controller.store;
+        }
+        update();
+      },
     );
 
     onMounted(activate);
@@ -149,7 +164,7 @@ function useRequiredStoreRef(composableName: string): ShallowRef<CollectionContr
  */
 export function useOptionalCollection(): {
   storeRef: ShallowRef<CollectionControllerStore>;
-  getData: () => CollectionData;
+  getData: () => CollectionData | SearchCollectionData;
 } | null {
   const storeRef = inject(CollectionStoreKey, null);
   const getData = inject(CollectionDataKey, null);

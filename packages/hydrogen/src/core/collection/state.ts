@@ -67,9 +67,11 @@ export interface AvailableFilter<
  * Products, product counts, available filters, and the collection ID come from your loader data.
  */
 export interface CollectionState {
-  /** Collection handle, such as `shoes`. */
+  /** Collection handle, such as `shoes`. On a search page, it reads `search`. */
   handle: string;
 
+  /** Search term from the `q` URL param on a search page, without leading and trailing spaces. An empty string on a collection page. */
+  query: string;
   /** Active product filters, matching the `filter.*` URL params. */
   filters: ProductFilter[];
   /** Storefront API sort key, or `undefined` for the collection's default sort. */
@@ -84,12 +86,13 @@ export interface CollectionState {
  * Creates collection state with no filters and the default sort for a collection handle.
  *
  * @param handle - Collection handle, such as `shoes`.
- * @returns A state with no filters, the collection's default sort, an ascending direction, and an idle status.
+ * @returns A state with no search term, no filters, the collection's default sort, an ascending direction, and an idle status.
  * @publicDocs
  */
 export function createInitialCollectionState(handle: string): CollectionState {
   return {
     handle,
+    query: "",
     filters: [],
     sortKey: undefined,
     reverse: false,

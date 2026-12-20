@@ -9,8 +9,8 @@ import {
   type MoneyV2,
   type ProductFilter,
 } from "@shopify/hydrogen";
-import { useCollection, useCollectionForm } from "@shopify/hydrogen/react";
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCollection, useCollectionActions, useCollectionForm } from "@shopify/hydrogen/react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { Link, useFetcher, useLocation } from "react-router";
 
 import { DEFAULT_MONEY_LOCALE, formatPrice } from "~/lib/money";
@@ -122,6 +122,13 @@ function hiddenInputsFromParams(params: URLSearchParams, exclude = new Set<strin
     if (exclude.has(name)) return [];
     return <input key={`${name}-${value}-${index}`} type="hidden" name={name} value={value} />;
   });
+}
+
+// Keeps the term without JavaScript. It follows the store, so a change while a new term loads
+// keeps the new term.
+function SearchTermInput() {
+  const { query } = useCollection();
+  return query ? <input type="hidden" name="q" value={query} /> : null;
 }
 
 function activeFilterParams(state: CollectionState) {
@@ -535,16 +542,16 @@ function FacetBody({
 }
 
 export function Toolbar({
+  action,
   countText,
   defaultSortValue,
   sortOptions,
-  extraHiddenInputs,
   filterDrawerId = FILTER_DRAWER_ID,
 }: {
+  action: string;
   countText: string;
   defaultSortValue: string;
   sortOptions: SortOption[];
-  extraHiddenInputs?: ReactNode;
   filterDrawerId?: string;
 }) {
   const state: CollectionState = useCollection();
@@ -576,9 +583,14 @@ export function Toolbar({
           {countText}
         </span>
       </div>
-      <form {...formProps()} method="get" className="flex min-w-0 items-center gap-2">
+      <form
+        {...formProps()}
+        method="get"
+        action={action}
+        className="flex min-w-0 items-center gap-2"
+      >
+        <SearchTermInput />
         {hiddenInputsFromParams(hiddenParams)}
-        {extraHiddenInputs}
         <label
           htmlFor="sort-by"
           className="text-on-surface-secondary shrink-0 text-sm whitespace-nowrap"
@@ -612,23 +624,25 @@ export function Toolbar({
 }
 
 export function FacetForm({
+  action,
   availableFilters,
   currencyCode,
-  extraHiddenInputs,
 }: {
+  action: string;
   availableFilters: readonly BrowseFilter[];
   currencyCode: string;
-  extraHiddenInputs?: ReactNode;
 }) {
   const state: CollectionState = useCollection();
   const { formProps } = useCollectionForm();
   const sort = currentSortValue(state);
 
   return (
-    <form {...formProps()} method="get">
+    <form {...formProps()} method="get" action={action}>
+      <SearchTermInput />
       {sort ? <input type="hidden" name="sort_by" value={sort} /> : null}
-      {extraHiddenInputs}
-      <div key={state.handle} className="divide-border divide-y">
+      {/* A new collection or a new search term remounts the facets. This cancels a price that
+      the customer typed but did not submit, so it does not apply to the new results. */}
+      <div key={`${state.handle}:${state.query}`} className="divide-border divide-y">
         {availableFilters.map((filter) => (
           <FacetGroup key={filter.id} filter={filter} state={state} currencyCode={currencyCode} />
         ))}
@@ -646,14 +660,14 @@ export function FacetForm({
 }
 
 export function FilterDrawer({
+  action,
   availableFilters,
   currencyCode,
-  extraHiddenInputs,
   id = FILTER_DRAWER_ID,
 }: {
+  action: string;
   availableFilters: readonly BrowseFilter[];
   currencyCode: string;
-  extraHiddenInputs?: ReactNode;
   id?: string;
 }) {
   return (
@@ -681,9 +695,9 @@ export function FilterDrawer({
         </div>
         <div className="flex-1 overflow-y-auto p-4">
           <FacetForm
+            action={action}
             availableFilters={availableFilters}
             currencyCode={currencyCode}
-            extraHiddenInputs={extraHiddenInputs}
           />
         </div>
       </div>
@@ -703,6 +717,7 @@ export function ActiveFilterChips({
   currencyCode: string;
 }) {
   const state: CollectionState = useCollection();
+  const { toggleFilter, reset } = useCollectionActions();
   if (state.filters.length === 0) return null;
 
   const currentParams = serializeCollectionParams(state);
@@ -725,6 +740,7 @@ export function ActiveFilterChips({
             preventScrollReset
             className="chip-filled hover:bg-border min-h-touch-target inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-sm no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current motion-safe:transition-[color,background-color,border-color,transform] motion-safe:active:scale-[0.97]"
             aria-label={`Remove ${label} filter`}
+            onClick={onPlainClick(() => toggleFilter(filter, { history: "push" }))}
           >
             {label}
             <span
@@ -736,11 +752,27 @@ export function ActiveFilterChips({
           </Link>
         );
       })}
-      <Link to={clearAllTo} preventScrollReset className="text-accent text-sm hover:underline">
+      <Link
+        to={clearAllTo}
+        preventScrollReset
+        className="text-accent text-sm hover:underline"
+        onClick={onPlainClick(() => reset({ history: "push" }))}
+      >
         Clear all
       </Link>
     </div>
   );
+}
+
+// A plain left click runs the store action. Other clicks, and no JavaScript, follow the link.
+export function onPlainClick(run: () => void) {
+  return (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    run();
+  };
 }
 
 export function useLoadMore<T>(
@@ -749,17 +781,29 @@ export function useLoadMore<T>(
   dataSearch: string,
 ) {
   const fetcher = useFetcher();
-  const [nodes, setNodes] = useState<readonly T[]>(initialNodes);
-  const [pageInfo, setPageInfo] = useState<BrowsePageInfo>(initialPageInfo);
+  const { reset: resetFetcher } = fetcher;
+  // Only the pages that "load more" appended, and the loader results they extend.
+  const [appended, setAppended] = useState<{
+    base: readonly T[];
+    nodes: readonly T[];
+    pageInfo: BrowsePageInfo;
+  } | null>(null);
   const requestedSearch = useRef<string | null>(null);
   const appendedSearches = useRef(new Set<string>());
 
+  // Derive the products in render, so they never lag behind new loader results: new results drop
+  // the appended pages. Pass this count to CollectionProvider as `productsCount`.
+  const current = appended?.base === initialNodes ? appended : null;
+  const nodes = current ? [...initialNodes, ...current.nodes] : initialNodes;
+  const pageInfo = current?.pageInfo ?? initialPageInfo;
+
   useEffect(() => {
-    setNodes(initialNodes);
-    setPageInfo(initialPageInfo);
     requestedSearch.current = null;
     appendedSearches.current.clear();
-  }, [dataSearch, initialNodes, initialPageInfo]);
+    // New results, such as another collection or a Back navigation, start a new list, so stop a
+    // "Load more" request for the old one. Otherwise "Load more" stays loading until it ends.
+    resetFetcher();
+  }, [dataSearch, initialNodes, initialPageInfo, resetFetcher]);
 
   useEffect(() => {
     const data = fetcher.data as LoadMoreResponse<T> | undefined;
@@ -768,9 +812,13 @@ export function useLoadMore<T>(
 
     appendedSearches.current.add(data.dataSearch);
     requestedSearch.current = null;
-    setNodes((current) => [...current, ...data.products]);
-    setPageInfo(data.pageInfo);
-  }, [fetcher.data]);
+    setAppended((previous) => ({
+      base: initialNodes,
+      nodes: [...(previous?.base === initialNodes ? previous.nodes : []), ...data.products],
+      pageInfo: data.pageInfo,
+    }));
+    // New results reset `requestedSearch` in the effect above, so a stale response is not appended.
+  }, [fetcher.data, initialNodes]);
 
   return {
     nodes,
