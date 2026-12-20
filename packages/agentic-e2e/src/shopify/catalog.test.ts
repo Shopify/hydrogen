@@ -1,14 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  collectionUrl,
+  FILTER_CHECK_LIMIT,
+  homeUrl,
+  normalizeSearchText,
   PAGE_LIMIT,
+  pinCollectionFilter,
+  pinCollectionProduct,
   pinNonDefaultVariant,
+  pinSearchProduct,
   pinVariant,
   pinVariantWithTwoUnits,
   productUrl,
   STOCK_CHECK_LIMIT,
 } from "./catalog.ts";
 import { fakeFetch, type FakeResponse } from "./fake-fetch.ts";
+import { MAX_STRING } from "./standard-events.ts";
 import type { StorefrontLocale } from "./storefront.ts";
 
 // Every test runs the real Hydrogen public client. Only `fetch` is fake.
@@ -585,5 +593,629 @@ describe("productUrl", () => {
     expect(productUrl(new URL("https://shop.example"), "a/b c").href).toBe(
       "https://shop.example/products/a%2Fb%20c",
     );
+  });
+});
+
+type CollectionProduct = { handle: string; title: string; availableForSale: boolean };
+
+function collectionProduct(handle: string, fields: Partial<CollectionProduct> = {}) {
+  return { handle, title: `Title ${handle}`, availableForSale: true, ...fields };
+}
+
+function collection(handle: string, products: CollectionProduct[]) {
+  return { handle, products: { nodes: products } };
+}
+
+function collectionsAnswer(nodes: unknown[]) {
+  return { body: { data: { collections: { nodes } } } };
+}
+
+describe("pinCollectionProduct", () => {
+  it("sends the collection and product counts and the discovered context with an explicit @inContext", async () => {
+    const requests = stubFetch([
+      collectionsAnswer([collection("frontpage", [collectionProduct("board")])]),
+    ]);
+
+    await pinCollectionProduct(STOREFRONT_URL, { country: "CA", language: "LA" }, signal);
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toMatch(/^https:\/\/shop\.example\/api\/[^/]+\/graphql\.json$/);
+    expect(requests[0]?.query).toContain("query AgenticE2ECollectionProduct(");
+    expect(requests[0]?.query).toContain(
+      "@inContext(country: $storefrontCountry, language: $storefrontLanguage)",
+    );
+    expect(requests[0]?.query).toContain("collections(first: $collections)");
+    // No filter and no sort key: the collection's default order.
+    expect(requests[0]?.query).toContain("products(first: $products) {");
+    expect(requests[0]?.variables).toEqual({
+      collections: 20,
+      products: 50,
+      storefrontCountry: "CA",
+      storefrontLanguage: "LA",
+    });
+  });
+
+  it("pins the first eligible product of the first collection that has one", async () => {
+    stubFetch([
+      collectionsAnswer([
+        collection("empty", []),
+        collection("frontpage", [
+          collectionProduct("sold-out", { availableForSale: false }),
+          collectionProduct("board"),
+          collectionProduct("tee"),
+        ]),
+        collection("later", [collectionProduct("mug")]),
+      ]),
+    ]);
+
+    await expect(pinCollectionProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "pinned",
+      pinned: {
+        collectionHandle: "frontpage",
+        productHandle: "board",
+        productTitle: "Title board",
+      },
+    });
+  });
+
+  it("passes over a collection whose only available product has a duplicate title", async () => {
+    stubFetch([
+      collectionsAnswer([
+        collection("duplicates", [
+          collectionProduct("board", { title: "Board" }),
+          // The duplicate is not available, but its title still makes "Board" ambiguous.
+          collectionProduct("board-old", { title: "Board", availableForSale: false }),
+        ]),
+        collection("frontpage", [collectionProduct("tee")]),
+      ]),
+    ]);
+
+    await expect(pinCollectionProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "pinned",
+      pinned: { collectionHandle: "frontpage", productHandle: "tee", productTitle: "Title tee" },
+    });
+  });
+
+  it("passes over products with a duplicate title within the same collection", async () => {
+    stubFetch([
+      collectionsAnswer([
+        collection("frontpage", [
+          collectionProduct("board", { title: "Board" }),
+          collectionProduct("board-2", { title: "Board" }),
+          collectionProduct("tee"),
+        ]),
+      ]),
+    ]);
+
+    const pin = await pinCollectionProduct(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "pinned" && pin.pinned.productHandle).toBe("tee");
+  });
+
+  it("skips with the number of searched collections when no collection is eligible", async () => {
+    stubFetch([
+      collectionsAnswer([
+        collection("sold-out", [collectionProduct("board", { availableForSale: false })]),
+        collection("empty", []),
+        collection("duplicates", [
+          collectionProduct("a", { title: "Same" }),
+          collectionProduct("b", { title: "Same" }),
+        ]),
+      ]),
+    ]);
+
+    await expect(pinCollectionProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "skipped",
+      reason:
+        "No collection has a product that is available for sale and has a unique title among its first 50 products (3 collections searched).",
+    });
+  });
+
+  it.each([
+    { nodes: [], searched: "0 collections searched" },
+    { nodes: [collection("empty", [])], searched: "1 collection searched" },
+  ])("skips with $searched", async ({ nodes, searched }) => {
+    stubFetch([collectionsAnswer(nodes)]);
+
+    await expect(pinCollectionProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "skipped",
+      reason: `No collection has a product that is available for sale and has a unique title among its first 50 products (${searched}).`,
+    });
+  });
+
+  it("throws on GraphQL errors", async () => {
+    stubFetch([{ body: { data: null, errors: [{ message: "Bad country" }] } }]);
+
+    await expect(pinCollectionProduct(STOREFRONT_URL, CA_FR, signal)).rejects.toThrow(
+      "GraphQL errors: Bad country",
+    );
+  });
+
+  it("throws on a bad shape", async () => {
+    const { availableForSale: _dropped, ...withoutAvailability } = collectionProduct("board");
+    stubFetch([
+      collectionsAnswer([{ handle: "frontpage", products: { nodes: [withoutAvailability] } }]),
+    ]);
+
+    await expect(pinCollectionProduct(STOREFRONT_URL, CA_FR, signal)).rejects.toThrow(
+      "Invalid response data: collections.nodes.0.products.nodes.0.availableForSale: ",
+    );
+  });
+});
+
+type FilterValue = { label: string; count: number; input: string };
+type Filter = { label: string; type: string; values: FilterValue[] };
+
+function filterValue(label: string, count: number, input: unknown = { tag: label }): FilterValue {
+  return { label, count, input: typeof input === "string" ? input : JSON.stringify(input) };
+}
+
+function listFilter(label: string, values: FilterValue[], type = "LIST"): Filter {
+  return { label, type, values };
+}
+
+/** A collection with `products` product IDs and `filters`. */
+function filteredCollection(handle: string, products: number, filters: Filter[]) {
+  return {
+    handle,
+    products: {
+      nodes: Array.from({ length: products }, (_, index) => ({
+        id: `gid://shopify/Product/${index}`,
+      })),
+      filters,
+    },
+  };
+}
+
+/** The answer of the filtered product check: `nodes` products, and a next page or not. */
+function checkAnswer(nodes: number, hasNextPage = false) {
+  return {
+    body: {
+      data: {
+        collection: {
+          products: {
+            pageInfo: { hasNextPage },
+            nodes: Array.from({ length: nodes }, (_, index) => ({
+              id: `gid://shopify/Product/${index}`,
+            })),
+          },
+        },
+      },
+    },
+  };
+}
+
+describe("pinCollectionFilter", () => {
+  it("reads the collection filters, then checks the candidate with a filtered product query, in the discovered context", async () => {
+    const input = { variantOption: { name: "color", value: "Blue" } };
+    const requests = stubFetch([
+      collectionsAnswer([
+        filteredCollection("frontpage", 5, [listFilter("Color", [filterValue("Blue", 2, input)])]),
+      ]),
+      checkAnswer(2),
+    ]);
+
+    await expect(pinCollectionFilter(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "pinned",
+      pinned: {
+        collectionHandle: "frontpage",
+        filterLabel: "Color",
+        valueLabel: "Blue",
+        productFilter: input,
+        count: 2,
+      },
+    });
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request.query).toContain(
+        "@inContext(country: $storefrontCountry, language: $storefrontLanguage)",
+      );
+    }
+    expect(requests[0]?.variables).toEqual({
+      collections: 20,
+      products: 50,
+      storefrontCountry: "CA",
+      storefrontLanguage: "FR",
+    });
+    expect(requests[1]?.query).toContain("products(first: $first, filters: $filters)");
+    expect(requests[1]?.variables).toEqual({
+      handle: "frontpage",
+      first: 3,
+      filters: [input],
+      storefrontCountry: "CA",
+      storefrontLanguage: "FR",
+    });
+  });
+
+  // Each row adds one value with count 1 that is not eligible next to an eligible value with
+  // count 2: the pin is the eligible value.
+  it.each([
+    [
+      "availability",
+      [listFilter("Availability", [filterValue("In stock", 1, { available: true })])],
+    ],
+    [
+      "a BOOLEAN filter",
+      [
+        listFilter(
+          "No tax",
+          [
+            filterValue("Yes", 1, {
+              variantMetafield: { namespace: "f", key: "no_tax", value: "true" },
+            }),
+          ],
+          "BOOLEAN",
+        ),
+      ],
+    ],
+    [
+      "a taxonomy metafield",
+      [
+        listFilter("Fabric", [
+          filterValue("Cotton", 1, {
+            taxonomyMetafield: { namespace: "shopify", key: "fabric", value: "gid://x" },
+          }),
+        ]),
+      ],
+    ],
+    ["an input that is not JSON", [listFilter("Broken", [filterValue("Value", 1, "{")])]],
+    [
+      "a filter string longer than the recorder keeps",
+      [listFilter("Long", [filterValue("Value", 1, { tag: "x".repeat(MAX_STRING + 1) })])],
+    ],
+    ["a count of 0", [listFilter("Empty", [filterValue("None", 0)])]],
+    [
+      "a duplicate value label",
+      [listFilter("Twice", [filterValue("Same", 1), filterValue("Same", 1)])],
+    ],
+    ["an empty value label", [listFilter("Blank", [filterValue(" ", 1)])]],
+    [
+      "a duplicate filter label",
+      [listFilter("Shared", [filterValue("A", 1)]), listFilter("Shared", [filterValue("B", 1)])],
+    ],
+    ["an empty filter label", [listFilter("", [filterValue("A", 1)])]],
+  ])("does not pin %s", async (_case, filters) => {
+    const requests = stubFetch([
+      collectionsAnswer([
+        filteredCollection("frontpage", 5, [
+          ...filters,
+          listFilter("Tag", [filterValue("Sale", 2)]),
+        ]),
+      ]),
+      checkAnswer(2),
+    ]);
+
+    const pin = await pinCollectionFilter(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "pinned" && pin.pinned.valueLabel).toBe("Sale");
+    expect(requests).toHaveLength(2);
+  });
+
+  it("pins the smallest count among all collections, the first in API order for the same count", async () => {
+    stubFetch([
+      collectionsAnswer([
+        filteredCollection("first", 5, [listFilter("Tag", [filterValue("Two", 2)])]),
+        filteredCollection("second", 5, [
+          listFilter("Vendor", [filterValue("One", 1, { productVendor: "One" })]),
+          listFilter("Type", [filterValue("Also one", 1, { productType: "Also one" })]),
+        ]),
+      ]),
+      checkAnswer(1),
+    ]);
+
+    const pin = await pinCollectionFilter(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin).toMatchObject({
+      status: "pinned",
+      pinned: { collectionHandle: "second", valueLabel: "One", count: 1 },
+    });
+  });
+
+  it.each([
+    { case: "fewer products than the count", answer: checkAnswer(1) },
+    { case: "more products than the count", answer: checkAnswer(3) },
+    { case: "a next page", answer: checkAnswer(2, true) },
+    { case: "no collection", answer: { body: { data: { collection: null } } } },
+  ])("checks the next candidate when the check returns $case", async ({ answer }) => {
+    const requests = stubFetch([
+      collectionsAnswer([
+        filteredCollection("frontpage", 5, [
+          listFilter("Tag", [filterValue("First", 2), filterValue("Second", 3)]),
+        ]),
+      ]),
+      answer,
+      checkAnswer(3),
+    ]);
+
+    const pin = await pinCollectionFilter(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "pinned" && pin.pinned.valueLabel).toBe("Second");
+    expect(requests[2]?.variables).toMatchObject({ first: 4, filters: [{ tag: "Second" }] });
+  });
+
+  it("skips after the check limit when no checked value has its count", async () => {
+    const values = Array.from({ length: FILTER_CHECK_LIMIT + 1 }, (_, index) =>
+      filterValue(`Value ${index}`, 1),
+    );
+    const requests = stubFetch([
+      collectionsAnswer([filteredCollection("frontpage", 5, [listFilter("Tag", values)])]),
+      ...values.map(() => checkAnswer(0)),
+    ]);
+
+    await expect(pinCollectionFilter(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "skipped",
+      reason:
+        "No filter value returned exactly its count of products in a filtered product query (5 values checked): the 5-value check limit was reached.",
+    });
+    expect(requests).toHaveLength(1 + FILTER_CHECK_LIMIT);
+  });
+
+  it("skips with the number of searched collections when no value is eligible, with no check", async () => {
+    const requests = stubFetch([
+      collectionsAnswer([
+        // mock.shop collections have no filters.
+        filteredCollection("frontpage", 5, []),
+        // The value matches every product read: it removes none.
+        filteredCollection("all", 5, [listFilter("Tag", [filterValue("Every", 5)])]),
+      ]),
+    ]);
+
+    await expect(pinCollectionFilter(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "skipped",
+      reason:
+        "No collection has a LIST filter value that removes some of its first 50 products and has unique labels (2 collections searched).",
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("throws on GraphQL errors of the check, and checks no other candidate", async () => {
+    const requests = stubFetch([
+      collectionsAnswer([
+        filteredCollection("frontpage", 5, [
+          listFilter("Tag", [filterValue("First", 1), filterValue("Second", 2)]),
+        ]),
+      ]),
+      { body: { data: null, errors: [{ message: "Throttled" }] } },
+    ]);
+
+    await expect(pinCollectionFilter(STOREFRONT_URL, CA_FR, signal)).rejects.toThrow(
+      "GraphQL errors: Throttled",
+    );
+    expect(requests).toHaveLength(2);
+  });
+});
+
+describe("collectionUrl", () => {
+  it.each([
+    ["https://shop.example/?q=1#top", "https://shop.example/collections/frontpage"],
+    ["http://127.0.0.1:3000", "http://127.0.0.1:3000/collections/frontpage"],
+  ])("builds the collection URL for %s", (input, expected) => {
+    expect(collectionUrl(new URL(input), "frontpage").href).toBe(expected);
+  });
+
+  it("encodes the handle", () => {
+    expect(collectionUrl(new URL("https://shop.example"), "a/b c").href).toBe(
+      "https://shop.example/collections/a%2Fb%20c",
+    );
+  });
+});
+
+function candidatesAnswer(nodes: Array<{ handle: string; title: string }>) {
+  return { body: { data: { products: { nodes } } } };
+}
+
+function searchAnswer(nodes: Array<{ handle: string; title: string }>) {
+  return { body: { data: { search: { nodes } } } };
+}
+
+/** A search result or candidate product with a title of `Title <handle>` unless given. */
+function found(handle: string, title = `Title ${handle}`) {
+  return { handle, title };
+}
+
+describe("pinSearchProduct", () => {
+  it("reads the candidates, then searches for a title like the template, both in the discovered context", async () => {
+    const requests = stubFetch([
+      candidatesAnswer([found("board")]),
+      searchAnswer([found("board")]),
+    ]);
+
+    await pinSearchProduct(STOREFRONT_URL, { country: "CA", language: "LA" }, signal);
+
+    expect(requests).toHaveLength(2);
+    const [candidates, search] = requests;
+    expect(candidates?.url).toMatch(/^https:\/\/shop\.example\/api\/[^/]+\/graphql\.json$/);
+    expect(candidates?.query).toContain("query AgenticE2ESearchCandidates(");
+    expect(candidates?.query).toContain(
+      "@inContext(country: $storefrontCountry, language: $storefrontLanguage)",
+    );
+    expect(candidates?.query).toContain(
+      'products(first: $first, sortKey: ID, query: "available_for_sale:true")',
+    );
+    expect(candidates?.variables).toEqual({
+      first: 10,
+      storefrontCountry: "CA",
+      storefrontLanguage: "LA",
+    });
+    expect(search?.query).toContain("query AgenticE2ESearchCheck(");
+    expect(search?.query).toContain(
+      "@inContext(country: $storefrontCountry, language: $storefrontLanguage)",
+    );
+    // Only products, by relevance, with no filter and no `unavailableProducts`: as the template.
+    expect(search?.query).toContain(
+      "search(query: $term, types: [PRODUCT], sortKey: RELEVANCE, first: $first)",
+    );
+    expect(search?.query).not.toContain("unavailableProducts");
+    expect(search?.query).not.toContain("productFilters");
+    expect(search?.variables).toEqual({
+      term: "Title board",
+      first: 10,
+      storefrontCountry: "CA",
+      storefrontLanguage: "LA",
+    });
+  });
+
+  it.each([1, 2, 3])("pins a product that is result %i of its search", async (position) => {
+    const others = [found("a"), found("b"), found("c")];
+    others.splice(position - 1, 0, found("board"));
+    stubFetch([candidatesAnswer([found("board")]), searchAnswer(others)]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "pinned",
+      pinned: { productHandle: "board", productTitle: "Title board" },
+    });
+  });
+
+  it("passes over a product that is not in the first 3 results, and searches for the next title", async () => {
+    const requests = stubFetch([
+      candidatesAnswer([found("board"), found("tee")]),
+      searchAnswer([found("a"), found("b"), found("c"), found("board")]),
+      searchAnswer([found("tee")]),
+    ]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "pinned",
+      pinned: { productHandle: "tee", productTitle: "Title tee" },
+    });
+    expect(requests.map((request) => request.variables.term)).toEqual([
+      undefined,
+      "Title board",
+      "Title tee",
+    ]);
+  });
+
+  it.each([
+    { case: "the same title", title: "Desk Lamp" },
+    { case: "the same title in another case", title: "desk lamp" },
+    { case: "the same title with other whitespace", title: " Desk   Lamp " },
+  ])("passes over a product when another result has $case", async ({ title }) => {
+    stubFetch([
+      candidatesAnswer([found("lamp", "Desk Lamp"), found("tee")]),
+      // The other result is after the first 3, but every returned result counts.
+      searchAnswer([found("lamp", "Desk Lamp"), found("a"), found("b"), found("lamp-2", title)]),
+      searchAnswer([found("tee")]),
+    ]);
+
+    const pin = await pinSearchProduct(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "pinned" && pin.pinned.productHandle).toBe("tee");
+  });
+
+  it("compares a decomposed title with its composed form", async () => {
+    stubFetch([
+      candidatesAnswer([found("cafe", "Cafe\u0301 Mug"), found("tee")]),
+      searchAnswer([found("cafe", "Cafe\u0301 Mug"), found("cafe-2", "Caf\u00e9 mug")]),
+      searchAnswer([found("tee")]),
+    ]);
+
+    const pin = await pinSearchProduct(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "pinned" && pin.pinned.productHandle).toBe("tee");
+  });
+
+  it.each([
+    { case: "an empty title", title: "" },
+    { case: "a title with a leading space", title: " Board" },
+    { case: "a title with a trailing newline", title: "Board\n" },
+    { case: "a 201-character title", title: "b".repeat(201) },
+  ])("does not search for $case", async ({ title }) => {
+    const requests = stubFetch([
+      candidatesAnswer([found("board", title), found("tee")]),
+      searchAnswer([found("tee")]),
+    ]);
+
+    const pin = await pinSearchProduct(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "pinned" && pin.pinned.productHandle).toBe("tee");
+    expect(requests.map((request) => request.variables.term)).toEqual([undefined, "Title tee"]);
+  });
+
+  it("searches for a 200-character title", async () => {
+    const title = "b".repeat(200);
+    stubFetch([candidatesAnswer([found("board", title)]), searchAnswer([found("board", title)])]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "pinned",
+      pinned: { productHandle: "board", productTitle: title },
+    });
+  });
+
+  it("skips with the number of searched titles, and sends at most 11 requests", async () => {
+    const products = Array.from({ length: 10 }, (_, index) => found(`p${index}`));
+    const requests = stubFetch([
+      candidatesAnswer(products),
+      ...products.map(() => searchAnswer([found("a"), found("b"), found("c")])),
+    ]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).resolves.toEqual({
+      status: "skipped",
+      reason:
+        "No product available for sale is found by a search for its title: among the first 10 products, none has a title of 1 to 200 characters, without leading or trailing spaces, whose product search shows it in the first 3 results and no other result with the same title (10 titles searched).",
+    });
+    expect(requests).toHaveLength(11);
+  });
+
+  it.each([
+    { products: [], searched: "0 titles searched" },
+    { products: [found("board", " Board")], searched: "0 titles searched" },
+    { products: [found("board")], searched: "1 title searched" },
+  ])("skips with $searched", async ({ products, searched }) => {
+    stubFetch([candidatesAnswer(products), searchAnswer([])]);
+
+    const pin = await pinSearchProduct(STOREFRONT_URL, CA_FR, signal);
+
+    expect(pin.status === "skipped" && pin.reason).toMatch(new RegExp(`\\(${searched}\\)\\.$`));
+  });
+
+  it("throws on GraphQL errors", async () => {
+    stubFetch([
+      candidatesAnswer([found("board")]),
+      { body: { data: null, errors: [{ message: "Bad term" }] } },
+    ]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).rejects.toThrow(
+      "GraphQL errors: Bad term",
+    );
+  });
+
+  it("throws on a bad search shape", async () => {
+    stubFetch([candidatesAnswer([found("board")]), searchAnswer([{ handle: "board" } as never])]);
+
+    await expect(pinSearchProduct(STOREFRONT_URL, CA_FR, signal)).rejects.toThrow(
+      "Invalid response data: search.nodes.0.title: ",
+    );
+  });
+
+  it("passes the caller's signal to each request", async () => {
+    const controller = new AbortController();
+    const requests = stubFetch([
+      candidatesAnswer([found("board")]),
+      searchAnswer([found("board")]),
+    ]);
+
+    await pinSearchProduct(STOREFRONT_URL, CA_FR, controller.signal);
+
+    controller.abort();
+    expect(requests.map((request) => request.signal?.aborted)).toEqual([true, true]);
+  });
+});
+
+describe("normalizeSearchText", () => {
+  it.each([
+    ["Desk Lamp", "desk lamp"],
+    ["  Desk \t\n Lamp  ", "desk lamp"],
+    ["Cafe\u0301", "caf\u00e9"],
+    ["DESK\u00a0LAMP", "desk lamp"],
+  ])("normalizes %j to %j", (input, expected) => {
+    expect(normalizeSearchText(input)).toBe(expected);
+  });
+});
+
+describe("homeUrl", () => {
+  it.each([
+    ["https://shop.example/?q=1#top", "https://shop.example/"],
+    ["http://127.0.0.1:3000", "http://127.0.0.1:3000/"],
+  ])("builds the home page URL for %s", (input, expected) => {
+    expect(homeUrl(new URL(input)).href).toBe(expected);
   });
 });

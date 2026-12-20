@@ -1,5 +1,5 @@
 import { buildStandardRouteTarget } from "./build";
-import { DEFAULT_STANDARD_ROUTES } from "./defaults";
+import { DEFAULT_STANDARD_ROUTES, getCustomRouteTemplate } from "./defaults";
 import { matchStandardRouteTemplates } from "./match";
 import { isAbsoluteUrl, parseSameOriginUrl, stripTrailingSlash } from "./path";
 import type { ShopifyRouteTemplates } from "./types";
@@ -9,7 +9,8 @@ import type { ShopifyRouteTemplates } from "./types";
  *
  * This is used by server redirects: it only matches Shopify's default route shape when the app
  * configured a custom template for that same resource, so standard `/products/...` requests do not
- * redirect unless the app opted into a non-standard product route.
+ * redirect unless the app opted into a non-standard product route. A template that equals Shopify's
+ * default, such as the one `defineShopifyRouteTemplates` fills in, is not a custom template.
  */
 export function getStandardRouteTarget({
   pathname,
@@ -21,12 +22,12 @@ export function getStandardRouteTarget({
   routeTemplates: ShopifyRouteTemplates;
 }): string | null {
   const match = matchStandardRouteTemplates(pathname, pathPrefix, (route) =>
-    routeTemplates[route] ? DEFAULT_STANDARD_ROUTES[route] : [],
+    getCustomRouteTemplate(routeTemplates, route) ? DEFAULT_STANDARD_ROUTES[route] : [],
   );
 
   if (!match) return null;
 
-  const target = routeTemplates[match.route];
+  const target = getCustomRouteTemplate(routeTemplates, match.route);
   if (!target) return null;
 
   return buildStandardRouteTarget(target, match.params, pathPrefix);

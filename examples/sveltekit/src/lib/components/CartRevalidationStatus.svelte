@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { cartState } from '$lib/cart';
+	import { cartState } from '#lib/cart.ts';
 
 	const isPending = cartState((state) => state.pending.cost === true || state.revalidating === true);
 	const hasNetworkErrors = cartState((state) => state.errors.network.length > 0);

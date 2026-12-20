@@ -9,4 +9,10 @@ export {
   resolveStandardRouteUrl,
 } from "./redirects";
 export { matchStandardRouteUrl } from "./match";
-export type { ShopifyRouteTemplates, ShopifyStandardRouteMatch } from "./types";
+export type {
+  ShopifyRouteTemplates,
+  ShopifyStandardRouteMatch,
+  StandardRouteHandles,
+  StandardRouteName,
+  StandardRouteOptions,
+} from "./types";

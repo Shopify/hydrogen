@@ -1,3 +1,4 @@
+import { HYDROGEN_USER_AGENT } from "../../constants";
 import { UCP_RE } from "../../url";
 import type { HydrogenRouteInterceptor } from "../route-types";
 import { createProxyInterceptor } from "./proxy";
@@ -22,6 +23,7 @@ const proxyUcpProfileRequest = createProxyInterceptor({
     applyStorefrontHeaders: false,
     prepare: (headers) => {
       headers.set("accept", "application/json");
+      headers.set("user-agent", HYDROGEN_USER_AGENT);
     },
   },
   responseHeaders: {

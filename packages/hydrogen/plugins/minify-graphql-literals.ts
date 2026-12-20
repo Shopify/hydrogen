@@ -1,7 +1,9 @@
 import { stripIgnoredCharacters } from "graphql";
 import MagicString, { type SourceMap } from "magic-string";
-import { parseSync, type Comment, type Node } from "oxc-parser";
-import { walk } from "oxc-walker";
+import { parseSync, type Comment } from "oxc-parser";
+import { walk, type WalkerEnter } from "oxc-walker";
+
+type Node = Parameters<WalkerEnter>[0];
 
 type MinifyGraphQLLiteralsOptions = {
   /**

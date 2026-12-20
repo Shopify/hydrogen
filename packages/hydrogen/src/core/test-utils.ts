@@ -1,4 +1,4 @@
-import { expect, vi } from "vitest";
+import { expect, vi, type Mock } from "vitest";
 
 import type { LogSeverity } from "./logging";
 
@@ -22,7 +22,10 @@ export function createOpaqueResponse(type: "opaque" | "opaqueredirect"): Respons
  * Minimal `window.Shopify.actions`, so connecting a cart store in tests that aren't about Standard
  * Actions doesn't fail its setup.
  */
-export function createStandardActionsStub() {
+export function createStandardActionsStub(): {
+  updateCart: Mock & { configure: Mock<() => boolean>; isDefault: Mock<() => boolean> };
+  getCart: Mock;
+} {
   return {
     updateCart: Object.assign(vi.fn(), {
       configure: vi.fn(() => true),
@@ -32,7 +35,7 @@ export function createStandardActionsStub() {
   };
 }
 
-type TestLogger = Record<LogSeverity, ReturnType<typeof vi.fn>>;
+type TestLogger = Record<LogSeverity, Mock>;
 
 export function createTestLogger(): TestLogger {
   return {

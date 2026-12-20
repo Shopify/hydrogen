@@ -22,3 +22,8 @@ export function shopifyProxyModel(env: NodeJS.ProcessEnv): ModelConfig {
     headers: { "Shopify-Usage-Tag": "agentic-e2e" },
   };
 }
+
+/** `text` with every copy of `apiKey` replaced by `[redacted]`. No change for an empty key. */
+export function redactKey(text: string, apiKey: string | undefined): string {
+  return apiKey === undefined || apiKey === "" ? text : text.replaceAll(apiKey, "[redacted]");
+}

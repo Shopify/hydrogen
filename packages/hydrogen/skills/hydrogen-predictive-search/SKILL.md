@@ -118,6 +118,7 @@ Import the handlers with `import type` so server code stays out of the client bu
 - Use the packaged route handler as the default browser transport.
 - **Degrade to a normal search without JavaScript.** The search entry point must be a real `/search` link or a `role="search"` GET form, and the predictive modal's form must submit `GET /search` natively (`formProps()` defaults to this). Predictive autocomplete is an enhancement layered on top — never the only way to reach search results. With JS off, the trigger navigates to `/search` (or submits the term to it) and the full search page renders results server-side.
 - Keep UI rendering and layout app-owned.
+- Open the search page with `formProps({ onNavigate })`, and give "View all results" and query suggestion links `getSearchLinkProps(url, { onNavigate })`, so the search sends `shopify:search:update`. See the search forms item of `hydrogen-analytics`.
 - Preserve `trackingParameters` on every predictive result link.
 - Use `q` for the search term so predictive and full search URLs align.
 - Use the local `hydrogen-routing` skill for result URLs when the app uses custom Shopify resource paths.

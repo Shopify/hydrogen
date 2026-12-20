@@ -8,6 +8,8 @@ export type {
   PredictiveSearchFormRegister,
   PredictiveSearchQueryInputAttributes,
 } from "./form";
+export { getSearchLinkProps } from "./navigate";
+export type { SearchLinkProps } from "./navigate";
 export { makePredictiveSearchQueries, predictiveSearchQueries } from "./queries";
 export type { CreatePredictiveSearchQueriesOptions, PredictiveSearchFragments } from "./queries";
 export {

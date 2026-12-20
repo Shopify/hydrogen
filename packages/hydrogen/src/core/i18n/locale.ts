@@ -2,6 +2,7 @@ import type {
   ShopifyDomainLocale,
   ShopifyLanguageCode,
   ShopifyLocale,
+  ShopifyLocaleTag,
   ShopifyMatchedLocale,
   ShopifyPathnameLocale,
 } from "./types";
@@ -27,10 +28,21 @@ const HTML_LANG_SCRIPT_TAGS: Partial<Record<ShopifyLanguageCode, string>> = {
  * @publicDocs
  */
 export function getHtmlLang(language: ShopifyLanguageCode): string {
-  return (
-    HTML_LANG_SCRIPT_TAGS[language] ??
-    language.toLowerCase().replace(/_(\w+)$/, (_, region: string) => `-${region.toUpperCase()}`)
-  );
+  return HTML_LANG_SCRIPT_TAGS[language] ?? getShopifyLocaleTag(language);
+}
+
+/**
+ * Converts a Shopify language code into the tag that Liquid storefronts write to
+ * `window.Shopify.locale`: `EN` → `en`, `PT_BR` → `pt-BR`, `ZH_TW` → `zh-TW`.
+ *
+ * Unlike `getHtmlLang`, Chinese codes keep their region subtag: Shopify's browser scripts read the
+ * Storefront API language code back from this tag, and `zh-Hant` has no region to read.
+ */
+export function getShopifyLocaleTag(language: ShopifyLanguageCode): ShopifyLocaleTag;
+export function getShopifyLocaleTag(language: string): string {
+  return language
+    .toLowerCase()
+    .replace(/_(\w+)$/, (_, region: string) => `-${region.toUpperCase()}`);
 }
 
 export function isSameLocale(a: ShopifyLocale, b: ShopifyLocale): boolean {

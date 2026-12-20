@@ -1,5 +1,6 @@
 import type { ShopifyGlobal } from "../../globals";
-import type { ShopifyCountryCode, ShopifyLanguageCode } from "../i18n/types";
+import { getShopifyLocaleTag } from "../i18n/locale";
+import type { ShopifyCountryCode, ShopifyLanguageCode, ShopifyLocaleTag } from "../i18n/types";
 import {
   matchStandardRouteUrl,
   resolveStandardRouteUrl,
@@ -16,7 +17,7 @@ export type ShopifyGlobalConfig = {
   application: ShopifyGlobal["application"];
   country: ShopifyCountryCode;
   currency?: NonNullable<ShopifyGlobal["currency"]>;
-  locale: Lowercase<ShopifyLanguageCode>;
+  locale: ShopifyLocaleTag;
   customerPrivacy: {
     config: NonNullable<ShopifyGlobal["customerPrivacy"]["config"]> & {
       /** Temporary diagnostic metadata for instrumentation; does not change consent or token behavior. */
@@ -48,7 +49,7 @@ export type IncompleteShopifyGlobal = Partial<Omit<ShopifyGlobal, "customerPriva
 };
 
 const DEFAULT_COUNTRY: ShopifyGlobalConfig["country"] = "US";
-const DEFAULT_LOCALE: ShopifyGlobalConfig["locale"] = "en";
+const DEFAULT_LANGUAGE: ShopifyLanguageCode = "EN";
 const DEFAULT_ROUTES_ROOT: ShopifyGlobalConfig["routes"]["root"] = "/";
 
 /**
@@ -140,10 +141,7 @@ export function getShopifyGlobalConfig({
     application: { name: "hydrogen", version: __HYDROGEN_VERSION__ },
     country: i18n?.country ?? DEFAULT_COUNTRY,
     ...(i18n?.currency !== undefined ? { currency: { active: i18n.currency.toUpperCase() } } : {}),
-    // oxlint-disable-next-line typescript/consistent-type-assertions
-    locale: (i18n?.language ?? DEFAULT_LOCALE).toLowerCase() as Lowercase<
-      ShopifyGlobalConfig["locale"]
-    >,
+    locale: getShopifyLocaleTag(i18n?.language ?? DEFAULT_LANGUAGE),
     routes: {
       root: getShopifyRoutesRoot(i18n?.pathPrefix),
       apiProxyPrefix: SHOPIFY_API_PROXY_PREFIX,

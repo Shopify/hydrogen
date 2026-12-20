@@ -17,7 +17,12 @@ export {
   useCollectionActions,
   useCollectionForm,
 } from "./collection";
-export type { CollectionActions, CollectionProviderProps, CollectionData } from "./collection";
+export type {
+  CollectionActions,
+  CollectionProviderProps,
+  CollectionData,
+  SearchCollectionData,
+} from "./collection";
 export { LocaleProvider, useLocale } from "./locale";
 export type { LocaleProviderProps } from "./locale";
 export {
@@ -28,6 +33,7 @@ export {
 } from "./predictive-search";
 export type {
   PredictiveSearchActions,
+  PredictiveSearchFormNavigateOptions,
   PredictiveSearchFormPropsOptions,
   PredictiveSearchFormRegister,
   PredictiveSearchFormResult,
@@ -52,6 +58,10 @@ export type {
   ProductQuantityDefaultProps,
   ProductQuantityProps,
 } from "../core/product";
+export { CollectionView } from "./collection-view";
+export type { CollectionViewProps } from "./collection-view";
+export { ProductView } from "./product-view";
+export type { ProductViewProps } from "./product-view";
 export { ShopPayButton } from "./shop-pay";
 export type { ShopPayButtonProps } from "./shop-pay";
 export { ShopifyScripts } from "./shopify-scripts";

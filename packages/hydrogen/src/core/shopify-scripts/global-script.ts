@@ -15,7 +15,8 @@ export default function initializeShopifyGlobal(config: ShopifyGlobalConfig) {
       config: {
         storeDomain: window.location.origin,
         country: config.country,
-        language: config.locale,
+        // Storefront web components read the lowercase code with an underscore: `pt-BR` → `pt_br`.
+        language: config.locale.toLowerCase().replace("-", "_"),
       },
     },
   });

@@ -1,50 +1,33 @@
 <script setup lang="ts">
-import type { AvailableFilter } from "@shopify/hydrogen";
-import { normalizeCollectionSearch } from "@shopify/hydrogen";
+import type { AvailableFilter, CollectionHistoryStrategy } from "@shopify/hydrogen";
 
 import type { ProductCardData } from "~/components/ProductCard.vue";
 import { CollectionProvider } from "~/storefront/collection";
-import { collectionRouteSearch } from "~/utils/collection-route-search";
 
 const props = defineProps<{
   title: string;
   description: string | null;
+  id: string;
   handle: string;
   dataSearch: string;
+  urlSearch: string;
   products: ProductCardData[];
   availableFilters: AvailableFilter[];
-  refreshCollection: (search: string) => Promise<void>;
-  setQueryWatchSuppressed: (value: boolean) => void;
 }>();
 
 const route = useRoute();
 
-// CollectionProvider settles when dataSearch === urlSearch. Pin urlSearch to the
-// target we're navigating to — collectionRouteSearch(route) can lag behind the
-// address bar for a tick after navigateTo, which leaves filters stuck loading.
-const urlSearchOverride = ref<string | null>(null);
-
-const urlSearch = computed(() => urlSearchOverride.value ?? collectionRouteSearch(route));
-
+// The count comes from the same data as the product grid, so the update event reports the shown count.
 const collectionData = computed(() => ({
+  id: props.id,
   handle: props.handle,
+  productsCount: props.products.length,
   dataSearch: props.dataSearch,
 }));
 
-async function handleChange(search: string) {
-  // Use the kit's search string in the URL bar — not router { query } (dots nest in route.query).
-  const normalizedSearch = normalizeCollectionSearch(search);
-  // Overrides + suppress keep dataSearch/urlSearch aligned and avoid a second
-  // useAsyncData refetch while navigateTo + refresh() are in flight (see page).
-  props.setQueryWatchSuppressed(true);
-  urlSearchOverride.value = normalizedSearch;
-  try {
-    await navigateTo(`${route.path}${search}`, { replace: urlSearch.value.length > 0 });
-    await props.refreshCollection(search);
-  } finally {
-    urlSearchOverride.value = null;
-    props.setQueryWatchSuppressed(false);
-  }
+function handleChange(search: string, strategy: CollectionHistoryStrategy) {
+  // Use the search string as it is, not router { query }: Vue Router nests keys that contain dots.
+  void navigateTo(`${route.path}${search}`, { replace: strategy === "replace" });
 }
 </script>
 

@@ -1,6 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 
 import type { ProductFilter } from "../../../../vendor/standard-events";
+import type { ProductCollectionSortKeys } from "../../../graphql/generated/storefront-api-types";
 import {
   parseCollectionParams,
   parseSortByValue,
@@ -130,6 +131,18 @@ describe("parseCollectionParams", () => {
       ]);
     });
 
+    it("parses category filters", () => {
+      const result = parseCollectionParams(
+        params(
+          "filter.p.category=gid%3A%2F%2Fshopify%2FTaxonomyCategory%2F1&filter.p.category=gid%3A%2F%2Fshopify%2FTaxonomyCategory%2F2",
+        ),
+      );
+      expect(result.filters).toEqual([
+        { category: { id: "gid://shopify/TaxonomyCategory/1" } },
+        { category: { id: "gid://shopify/TaxonomyCategory/2" } },
+      ]);
+    });
+
     it("parses combined filters", () => {
       const result = parseCollectionParams(
         params(
@@ -194,6 +207,28 @@ describe("parseCollectionParams", () => {
       expect(result.reverse).toBe(false);
     });
 
+    it.each([
+      ["collection-default", "COLLECTION_DEFAULT", false],
+      ["id-ascending", "ID", false],
+      ["id-descending", "ID", true],
+      ["relevance", "RELEVANCE", false],
+    ] as const)("parses %s", (sortBy, sortKey, reverse) => {
+      const result = parseCollectionParams(params(`sort_by=${sortBy}`));
+      expect(result.sortKey).toBe(sortKey);
+      expect(result.reverse).toBe(reverse);
+    });
+
+    it.each([
+      ["best-selling-descending", "BEST_SELLING"],
+      ["relevance-descending", "RELEVANCE"],
+      ["manual-descending", "MANUAL"],
+      ["collection-default-descending", "COLLECTION_DEFAULT"],
+    ] as const)("parses %s as reverse false (no direction)", (sortBy, sortKey) => {
+      const result = parseCollectionParams(params(`sort_by=${sortBy}`));
+      expect(result.sortKey).toBe(sortKey);
+      expect(result.reverse).toBe(false);
+    });
+
     it("returns undefined sortKey when sort_by is missing", () => {
       const result = parseCollectionParams(params("filter.p.tag=men"));
       expect(result.sortKey).toBeUndefined();
@@ -202,6 +237,18 @@ describe("parseCollectionParams", () => {
 
     it("returns undefined sortKey for unrecognized sort_by value", () => {
       const result = parseCollectionParams(params("sort_by=unknown-value"));
+      expect(result.sortKey).toBeUndefined();
+      expect(result.reverse).toBe(false);
+    });
+
+    it("returns undefined sortKey for a sort_by value that names an Object.prototype property", () => {
+      const result = parseCollectionParams(params("sort_by=constructor-descending"));
+      expect(result.sortKey).toBeUndefined();
+      expect(result.reverse).toBe(false);
+    });
+
+    it("returns reverse false for an unrecognized -descending sort_by value", () => {
+      const result = parseCollectionParams(params("sort_by=foo-descending"));
       expect(result.sortKey).toBeUndefined();
       expect(result.reverse).toBe(false);
     });
@@ -368,6 +415,49 @@ describe("serializeCollectionParams", () => {
       reverse: false,
     });
     expect(result.get("filter.p.vendor")).toBe("Nike");
+  });
+});
+
+describe("round-trip: serialize → parse", () => {
+  const SORT_KEYS: Record<ProductCollectionSortKeys, true> = {
+    BEST_SELLING: true,
+    COLLECTION_DEFAULT: true,
+    CREATED: true,
+    ID: true,
+    MANUAL: true,
+    PRICE: true,
+    RELEVANCE: true,
+    TITLE: true,
+  };
+  const DIRECTIONAL_SORT_KEYS: ReadonlySet<string> = new Set(["CREATED", "ID", "PRICE", "TITLE"]);
+
+  // One filter of every type, in the order parseCollectionParams returns them.
+  const ALL_FILTERS: ProductFilter[] = [
+    { price: { min: 10.5, max: 200 } },
+    { available: true },
+    { productType: "Sneakers" },
+    { productVendor: "Nike" },
+    { tag: "men" },
+    { category: { id: "gid://shopify/TaxonomyCategory/1" } },
+    { variantOption: { name: "Shoe size", value: "10.5" } },
+    { productMetafield: { namespace: "custom", key: "material", value: "leather" } },
+    { variantMetafield: { namespace: "custom", key: "weight", value: "100g" } },
+    { taxonomyMetafield: { key: "shopify.color-pattern", value: "gid://shopify/Value/1" } },
+  ];
+
+  const cases = (Object.keys(SORT_KEYS) as ProductCollectionSortKeys[]).flatMap((sortKey) =>
+    [false, true].map((reverse) => ({ sortKey, reverse })),
+  );
+
+  it.each(cases)("round-trips sortKey $sortKey with reverse $reverse", ({ sortKey, reverse }) => {
+    const state = { filters: ALL_FILTERS, sortKey, reverse };
+
+    expect(parseCollectionParams(serializeCollectionParams(state))).toEqual({
+      filters: ALL_FILTERS,
+      sortKey,
+      // Only directional sort keys write a direction suffix.
+      reverse: DIRECTIONAL_SORT_KEYS.has(sortKey) && reverse,
+    });
   });
 });
 
@@ -672,8 +762,24 @@ describe("parseSortByValue", () => {
     });
   });
 
+  it.each([
+    ["best-selling-descending", "BEST_SELLING"],
+    ["relevance-descending", "RELEVANCE"],
+    ["manual-descending", "MANUAL"],
+    ["collection-default-descending", "COLLECTION_DEFAULT"],
+  ] as const)("parses %s as reverse false (no direction)", (value, sortKey) => {
+    expect(parseSortByValue(value)).toEqual({ sortKey, reverse: false });
+  });
+
   it("returns undefined sortKey for unrecognized value", () => {
     expect(parseSortByValue("unknown")).toEqual({
+      sortKey: undefined,
+      reverse: false,
+    });
+  });
+
+  it("returns reverse false for an unrecognized -descending value", () => {
+    expect(parseSortByValue("foo-descending")).toEqual({
       sortKey: undefined,
       reverse: false,
     });
@@ -720,6 +826,7 @@ describe("collectionSearchEqual", () => {
       collectionSearchEqual(
         "filter.p.tag=sale&sort_by=price-ascending",
         "sort_by=price-ascending&filter.p.tag=sale",
+        false,
       ),
     ).toBe(true);
   });
@@ -731,11 +838,15 @@ describe("mergeCollectionParams", () => {
       "grid=3&filter.p.tag=men&filter.v.availability=1&sort_by=price-ascending",
     );
 
-    const merged = mergeCollectionParams(existing, {
-      filters: [{ tag: "women" }],
-      sortKey: "TITLE",
-      reverse: true,
-    });
+    const merged = mergeCollectionParams(
+      existing,
+      {
+        filters: [{ tag: "women" }],
+        sortKey: "TITLE",
+        reverse: true,
+      },
+      false,
+    );
 
     expect(merged.get("grid")).toBe("3");
     expect(merged.has("filter.v.availability")).toBe(false);
@@ -745,11 +856,15 @@ describe("mergeCollectionParams", () => {
   });
 
   it("clears the forward cursor when filters change", () => {
-    const merged = mergeCollectionParams(new URLSearchParams("after=next&grid=3"), {
-      filters: [{ tag: "women" }],
-      sortKey: undefined,
-      reverse: false,
-    });
+    const merged = mergeCollectionParams(
+      new URLSearchParams("after=next&grid=3"),
+      {
+        filters: [{ tag: "women" }],
+        sortKey: undefined,
+        reverse: false,
+      },
+      false,
+    );
 
     expect(merged.get("grid")).toBe("3");
     expect(merged.get("filter.p.tag")).toBe("women");
@@ -757,11 +872,15 @@ describe("mergeCollectionParams", () => {
   });
 
   it("clears the backward cursor when sorting changes", () => {
-    const merged = mergeCollectionParams(new URLSearchParams("before=previous&grid=3"), {
-      filters: [],
-      sortKey: "TITLE",
-      reverse: true,
-    });
+    const merged = mergeCollectionParams(
+      new URLSearchParams("before=previous&grid=3"),
+      {
+        filters: [],
+        sortKey: "TITLE",
+        reverse: true,
+      },
+      false,
+    );
 
     expect(merged.get("grid")).toBe("3");
     expect(merged.get("sort_by")).toBe("title-descending");
@@ -813,28 +932,28 @@ describe("collectionParamsMatchState", () => {
     const state = { filters: [{ tag: "men" }], sortKey: "PRICE" as const, reverse: false };
     const searchParams = params("filter.p.tag=men&sort_by=price-ascending");
 
-    expect(collectionParamsMatchState(searchParams, state)).toBe(true);
+    expect(collectionParamsMatchState(searchParams, state, false)).toBe(true);
   });
 
   it("returns false when sort keys differ", () => {
     const state = { filters: [], sortKey: "PRICE" as const, reverse: false };
     const searchParams = params("sort_by=title-ascending");
 
-    expect(collectionParamsMatchState(searchParams, state)).toBe(false);
+    expect(collectionParamsMatchState(searchParams, state, false)).toBe(false);
   });
 
   it("returns false when reverse differs", () => {
     const state = { filters: [], sortKey: "PRICE" as const, reverse: true };
     const searchParams = params("sort_by=price-ascending");
 
-    expect(collectionParamsMatchState(searchParams, state)).toBe(false);
+    expect(collectionParamsMatchState(searchParams, state, false)).toBe(false);
   });
 
   it("returns false when filters differ", () => {
     const state = { filters: [{ tag: "men" }], sortKey: undefined, reverse: false };
     const searchParams = params("filter.p.tag=women");
 
-    expect(collectionParamsMatchState(searchParams, state)).toBe(false);
+    expect(collectionParamsMatchState(searchParams, state, false)).toBe(false);
   });
 
   it("matches filters regardless of order", () => {
@@ -845,12 +964,12 @@ describe("collectionParamsMatchState", () => {
     };
     const searchParams = params("filter.p.tag=men&filter.p.tag=women");
 
-    expect(collectionParamsMatchState(searchParams, state)).toBe(true);
+    expect(collectionParamsMatchState(searchParams, state, false)).toBe(true);
   });
 
   it("returns true for empty state and empty params", () => {
     const state = { filters: [], sortKey: undefined, reverse: false };
-    expect(collectionParamsMatchState(params(""), state)).toBe(true);
+    expect(collectionParamsMatchState(params(""), state, false)).toBe(true);
   });
 });
 
@@ -940,12 +1059,12 @@ describe("price bounds", () => {
     };
 
     expect(parseCollectionParams(serializeCollectionParams(state)).filters).toEqual(state.filters);
-    expect(collectionParamsMatchState(serializeCollectionParams(state), state)).toBe(true);
+    expect(collectionParamsMatchState(serializeCollectionParams(state), state, false)).toBe(true);
   });
 
   const mixedQuery = "filter.v.price.gte=12.5&filter.v.price.lte=1.234,50";
 
-  it.each(["en", "fr", "de", "nl", "tr", "pt_br", "x_bogus!"])(
+  it.each(["en", "fr", "de", "nl", "tr", "pt-BR", "zh-TW", "pt_br", "x_bogus!"])(
     "reads price bounds the same under window.Shopify.locale %s as with no window",
     (locale) => {
       expect(typeof window).toBe("undefined");

@@ -5,6 +5,7 @@ import { warnOnLocaleChangingNavigation } from "./locale-checks";
 import { initializeShopifyPageViewEvents } from "./page-view";
 import type { InitializeShopifyScriptsOptions } from "./types";
 import { observeNavigation } from "./utils/navigation";
+import { defineViewEventElement } from "./view-event-element";
 import { loadShopifyWebMcpTools } from "./webmcp";
 
 const log = getLogger("consent");
@@ -13,8 +14,11 @@ const log = getLogger("consent");
  * Starts Shopify's scripts in the browser for frameworks without a Hydrogen binding. Call it after
  * hydration, with the consent configuration that you passed to `getShopifyScriptTags`.
  *
- * The function sets up `window.Shopify.routes`, and sends a page view event on load and after each
- * navigation that changes the path or query. In the custom banner consent mode, Hydrogen calls your
+ * The function sets up `window.Shopify.routes`, registers the `VIEW_EVENT_TAG_NAME` element, and
+ * sends a page view event on load and after each navigation to another page. On a path that
+ * `window.Shopify.routes` matches, the path names the page, and on search also the `q` term, so a
+ * query change such as a selected variant, a filter or a sort doesn't send one. On another path, each
+ * change of the path or query sends one. In the custom banner consent mode, Hydrogen calls your
  * setup callback after the Customer Privacy API loads. A custom banner configuration without a
  * setup callback logs a warning, and analytics events stay blocked. When the browser supports
  * WebMCP, the function also loads Shopify's WebMCP tools. Set `webMcp` to `false` to skip them.
@@ -33,6 +37,7 @@ export function initializeShopifyScripts({
 }: InitializeShopifyScriptsOptions): Promise<boolean | void> {
   configureShopifyRouting({ navigate, routes });
   initializeShopifyPageViewEvents();
+  defineViewEventElement();
   if (__DEV__) observeNavigation(warnOnLocaleChangingNavigation);
 
   if (consent?.mode === "custom-banner") {

@@ -57,19 +57,44 @@ describe("BUY_PERMALINK_RE", () => {
 });
 
 describe("isHydrogenServerHandoffPath", () => {
-  it.each(["/checkout", "/cart/123:1", "/buy/123:1", "/account/login"])(
-    "hands %s off to the server",
-    (pathname) => {
-      expect(isHydrogenServerHandoffPath(pathname)).toBe(true);
-    },
-  );
+  it.each([
+    "/checkout",
+    "/cart/123:1",
+    "/buy/123:1",
+    "/discount/SUMMER20",
+    "/discount/SUMMER20/",
+    "/Discount/SUMMER20",
+    "/account/login",
+  ])("hands %s off to the server", (pathname) => {
+    expect(isHydrogenServerHandoffPath(pathname)).toBe(true);
+  });
 
-  it.each(["/cart", "/buy", "/account", "/account/widget-data", "/products/snowboard"])(
-    "keeps %s with the app",
-    (pathname) => {
-      expect(isHydrogenServerHandoffPath(pathname)).toBe(false);
-    },
-  );
+  it.each([
+    "/cart",
+    "/buy",
+    "/discount",
+    "/discount/",
+    "/discount//",
+    "/discount/a/b",
+    "/account",
+    "/account/widget-data",
+    "/products/snowboard",
+  ])("keeps %s with the app", (pathname) => {
+    expect(isHydrogenServerHandoffPath(pathname)).toBe(false);
+  });
+
+  // The client can't list the locales, and a locale prefix can have more than one segment.
+  it.each([
+    ["/fr-ca/discount/SUMMER20", true],
+    ["/FR-CA/discount/SUMMER20", true],
+    ["/en-ca/discount/SUMMER20/", true],
+    ["/ca/fr/discount/SUMMER20", true],
+    ["/fr-ca/discount", false],
+    ["/fr-ca/discount/a/b", false],
+    ["/ca/fr/discount", false],
+  ])("hands the discount link %s off: %s", (pathname, expected) => {
+    expect(isHydrogenServerHandoffPath(pathname)).toBe(expected);
+  });
 });
 describe("normalizeStoreDomain", () => {
   it("prepends https:// when missing", () => {
@@ -123,6 +148,9 @@ describe("getSameOriginPath", () => {
     ["/x/..//evil.example/p"],
     ["/x/../\\evil.example/p"],
     ["/./\t/evil.example/p"],
+    // A `blob:` URL reports the origin of the URL it wraps, and its path is that whole URL.
+    [`blob:${origin}/p`],
+    ["https://user@shop.example/p"],
   ])("rejects %s", (target) => {
     expect(getSameOriginPath(target, origin)).toBeUndefined();
   });

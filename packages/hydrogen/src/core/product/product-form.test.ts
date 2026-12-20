@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, type Mock } from "vitest";
 
 import type { CartStore } from "../cart/cart";
 import {
@@ -1871,9 +1871,7 @@ describe("createProductFormStore", () => {
 
     it("re-throws errors from cartStore.handleFormSubmit", async () => {
       const cartStore = createMockCartStore();
-      (cartStore.handleFormSubmit as ReturnType<typeof vi.fn>).mockRejectedValue(
-        new Error("network error"),
-      );
+      (cartStore.handleFormSubmit as Mock).mockRejectedValue(new Error("network error"));
       const store = createStore(makeSingleOptionProduct(RED), cartStore);
 
       await expect(store.handleFormSubmit(new Event("submit") as SubmitEvent)).rejects.toThrow(

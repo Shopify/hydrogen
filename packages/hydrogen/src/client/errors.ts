@@ -1,4 +1,4 @@
-interface StorefrontApiErrorOptions {
+export interface StorefrontApiErrorOptions {
   requestId?: string;
   status?: number;
   retryAfter?: string;

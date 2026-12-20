@@ -12,6 +12,7 @@ import type {
 import type { AnyStorefrontQueryString, SourceOf, StorefrontQueryString } from "../graphql";
 import type { InferResult, InferVariables } from "../graphql";
 import type { introspection } from "../graphql/generated/graphql-env";
+import type { InferDeferRuleViolation } from "../graphql/type-resolver";
 import type {
   InferOperationKind,
   InferVariableNamesByEnumValue,
@@ -39,9 +40,19 @@ type OperationKindOfDoc<Doc> = [SourceText<Doc>] extends [never]
   : string extends SourceText<Doc>
     ? "unknown"
     : InferOperationKind<SourceText<Doc>>;
-/** Offers the `cache` option only for documents that TypeScript recognizes as queries. */
+/** Resolves to `true` when the query text contains `@defer`, even in a comment, which only takes away the `cache` option. */
+type IsDeferredDoc<Doc> = SourceText<Doc> extends `${string}@defer${string}` ? true : false;
+/** Offers the `cache` option only for queries that TypeScript recognizes and that don't use `@defer`. */
 type GraphqlExtraOptionsForDoc<Doc, Extra extends Record<string, unknown>> =
-  OperationKindOfDoc<Doc> extends "query" ? Extra : Omit<Extra, "cache">;
+  OperationKindOfDoc<Doc> extends "query"
+    ? IsDeferredDoc<Doc> extends true
+      ? Omit<Extra, "cache">
+      : Extra
+    : Omit<Extra, "cache">;
+/** Rejects a document with a `@defer` that the client can't stream, and names the rule it breaks. */
+type DeferRuleGuard<Doc> = [InferDeferRuleViolation<SourceText<Doc>>] extends [never]
+  ? unknown
+  : { readonly "@defer": InferDeferRuleViolation<SourceText<Doc>> };
 /** The result type of a `gql` document or a `gql`.tada document node. */
 type ResultOfDoc<Doc> =
   Doc extends StorefrontQueryString<infer Result, infer _Variables, string>
@@ -250,6 +261,20 @@ export type GqlRestParam<Doc extends DocLike, Extra extends Record<string, unkno
     : [options: MergedOptions<Doc, GraphqlExtraOptionsForDoc<Doc, Extra>>];
 
 /**
+ * The result of a deferred field. The Storefront API sends each deferred fragment in a later part of
+ * the response, with its own GraphQL errors.
+ *
+ * Without errors, `data` holds the field's value. With errors, `data` is `null` when the whole
+ * fragment failed. Otherwise, `data` holds a partial value, and `null` replaces each failed field or
+ * its nearest nullable parent.
+ *
+ * @publicDocs
+ */
+export type StorefrontDeferredResult<T> =
+  | { data: T; errors?: undefined }
+  | { data: T | null; errors: GraphQLFormattedError[] };
+
+/**
  * The result of a GraphQL call, with the data, any GraphQL errors, and the response headers. Check
  * `errors` before you read `data`.
  *
@@ -273,7 +298,7 @@ export type StorefrontGraphql =
    * @returns The response data, any GraphQL errors, and the response headers.
    */
   <const Doc extends DocLike | string>(
-    doc: Doc,
+    doc: Doc & DeferRuleGuard<Doc>,
     ...options: GqlRestParam<ResolveDoc<Doc>>
   ) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>;
 
@@ -318,9 +343,18 @@ export type StorefrontClient<
    * or when the strategy uses `private` mode. A catch block for `StorefrontApiError` doesn't catch
    * this configuration error. To cache customer-specific data, use `createRunWithCache` with a key
    * unique to the customer.
+   *
+   * With `@defer`, the method resolves as soon as the first part of the response arrives. Each
+   * deferred fragment selects exactly one field, and that field holds a promise of a
+   * `StorefrontDeferredResult` that resolves when its part arrives. Return the promise from a loader
+   * to stream it to the page. The promise rejects with the error that the method would throw when
+   * the request fails or times out before the part arrives, and with a `StorefrontApiError` when
+   * the response ends without it. The timeout covers the whole response. A query with `@defer`
+   * can't pass a `cache` strategy. The method throws before it sends a `@defer` that the client
+   * can't stream, and a catch block for `StorefrontApiError` doesn't catch that error either.
    */
   graphql: <const Doc extends DocLike | string>(
-    doc: Doc,
+    doc: Doc & DeferRuleGuard<Doc>,
     ...options: GqlRestParam<ResolveDoc<Doc>, Extra>
   ) => Promise<StorefrontGraphqlResult<ResolveDoc<Doc>>>;
   /** The Storefront API GraphQL endpoint that the client calls. */

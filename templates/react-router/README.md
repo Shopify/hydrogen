@@ -18,6 +18,11 @@ analytics, and a consent banner wired up.
   predictive search drawer)
 - `/cart` — cart with Shop Pay (also the no-JS fallback for the cart drawer)
 - `/account` — Customer Account sign-in, log out, and order history
+- `/robots.txt` — crawler rules, with a `Sitemap:` line pointing at `/sitemap.xml`
+- `/sitemap.xml` — sitemap index of the home page, `/collections`, and every product and
+  collection, read from the Storefront API. When you add a page type (such as `/pages/:handle`
+  or a blog), add it to `SITEMAP_TYPES` in `app/lib/sitemap.ts` and add its route file,
+  `app/routes/sitemap-<name>[.xml].ts`, so the sitemap stays complete
 
 ## What it demonstrates
 
@@ -54,9 +59,8 @@ npm run dev
 ```
 
 `mock.shop` is a catalog of fictional stores, each on its own host. The default at
-`mock.shop` sells apparel basics; the directory at
-[mock.shop/llms.txt](https://mock.shop/llms.txt) lists every other store with what it
-sells. To build against one of them, set `PUBLIC_STORE_DOMAIN` to its host (for
+`mock.shop` sells apparel basics. Use the search example at
+[mock.shop/llms.txt](https://mock.shop/llms.txt) to find other stores by what they sell. To build against one of them, set `PUBLIC_STORE_DOMAIN` to its host (for
 example `pets.mock.shop`) and leave the token empty.
 
 **Against a real store** — link a Hydrogen storefront and pull its environment

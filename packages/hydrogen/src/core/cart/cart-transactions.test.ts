@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import {
   configureCartEndpoint,
@@ -149,7 +149,7 @@ describe("transaction cart store", () => {
   let transportDeferreds: Array<Deferred<unknown>>;
   let transportSignals: AbortSignal[];
   let dispatchEventsSynchronously: boolean;
-  let getCart: ReturnType<typeof vi.fn>;
+  let getCart: Mock;
 
   beforeEach(() => {
     transportDeferreds = [];

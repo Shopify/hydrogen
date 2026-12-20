@@ -24,6 +24,8 @@ export default defineConfig({
     "**/.react-router/**",
     "**/.last-run.json",
     "pnpm-lock.yaml",
+    // Kept in the layout its own linter requires.
+    "slices.yml",
     "patches/**",
     // MiniOxygen keeps its existing formatting instead of being reformatted.
     "packages/mini-oxygen/**",

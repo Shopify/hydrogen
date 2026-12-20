@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CONSENT_MANAGEMENT_HEADER } from "../headers";
 import { createShopifyRequestContext } from "../request-context";
+import { getShopifyScriptTags } from "../shopify-scripts/index";
 import { assert } from "../test-utils";
 import { createContentSecurityPolicy, getShopifyCspDirectives } from "./index";
 import type { ContentSecurityPolicyDirectives } from "./types";
@@ -57,11 +58,37 @@ describe("createContentSecurityPolicy", () => {
     expect(directive(first.header, "script-src")).toBe(
       `script-src 'self' https://cdn.shopify.com 'nonce-${first.nonce}'`,
     );
-    expect(first.header).toContain("default-src 'self';");
+    expect(directive(first.header, "default-src")).toBe(
+      ["default-src", ...getShopifyCspDirectives().defaultSrc].join(" "),
+    );
     expect(first.header).toContain("object-src 'none';");
     expect(first.header).toContain("script-src-attr 'none';");
     expect(directive(first.header, "script-src")).not.toMatch(/unsafe-inline|unsafe-eval/);
     expect(Object.isFrozen(first)).toBe(true);
+  });
+
+  it("allows each prefetched script by exact URL, not the whole origin, in default-src", () => {
+    const { defaultSrc } = getShopifyCspDirectives();
+    const prefetches = getShopifyScriptTags({
+      shop: { shopId: "42", storefrontId: "sub-1", myshopifyDomain: "test-shop.myshopify.com" },
+    }).links.filter(({ attributes }) => attributes.rel === "prefetch");
+
+    expect(prefetches).not.toHaveLength(0);
+    for (const { attributes } of prefetches) {
+      assert(attributes.href, "expected a prefetch link with an href");
+      // Firefox checks a prefetch against default-src, not script-src.
+      expect(defaultSrc).toContain(attributes.href);
+      // Omitting another directive with `null` falls back to default-src, so avoid granting the whole origin.
+      expect(defaultSrc).not.toContain(new URL(attributes.href).origin);
+    }
+  });
+
+  it("merges a custom defaultSrc with the default sources", () => {
+    const custom = "https://assets.example";
+    const { defaultSrc } = getShopifyCspDirectives();
+    const { header } = createContentSecurityPolicy({ directives: { defaultSrc: [custom] } });
+    expect(directive(header, "default-src")).toBe(["default-src", custom, ...defaultSrc].join(" "));
+    expect(getShopifyCspDirectives().defaultSrc).not.toContain(custom);
   });
 
   it("allows Shopify service subdomains only for connections", () => {
@@ -274,7 +301,9 @@ describe("createContentSecurityPolicy", () => {
       shop: { storeDomain: "shop.example", checkoutDomain: "https://shop.example" },
       directives: { defaultSrc: undefined, upgradeInsecureRequests: false },
     });
-    expect(header).toContain("default-src 'self';");
+    expect(directive(header, "default-src")).toBe(
+      ["default-src", ...getShopifyCspDirectives().defaultSrc].join(" "),
+    );
     expect(header).not.toContain("upgrade-insecure-requests");
     expect(directive(header, "connect-src")?.match(/https:\/\/shop.example/g)).toHaveLength(1);
   });

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { defineComponent, h, onMounted, type PropType, type VNode } from "vue";
 
 import { configureCartEndpoint, resetStandardActionsForTests } from "../core/cart/cart";
@@ -16,7 +16,7 @@ const FR_CA = { language: "FR", country: "CA", pathPrefix: "/fr-ca" } as const;
 const EN_CA = { language: "EN", country: "CA", pathPrefix: "/en-ca" } as const;
 const CART: CartData = { ...EMPTY_CART_DATA, id: "gid://shopify/Cart/123", totalQuantity: 1 };
 
-let fetchMock: ReturnType<typeof vi.fn>;
+let fetchMock: Mock;
 
 function requestedUrls(): unknown[] {
   return fetchMock.mock.calls.map(([url]) => url);

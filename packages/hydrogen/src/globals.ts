@@ -1,6 +1,6 @@
 import type { ShopifyStandardActions } from "../vendor/standard-actions";
 import type { StorefrontAnalytics } from "./core/analytics/types";
-import type { ShopifyCountryCode, ShopifyLanguageCode } from "./core/i18n/types";
+import type { ShopifyCountryCode, ShopifyLocaleTag } from "./core/i18n/types";
 import type { ShopifyStandardRouteMatch } from "./core/standard-routes/index";
 
 /**
@@ -24,6 +24,7 @@ export type ShopifyGlobal = {
       publicAccessToken?: string;
       apiVersion?: string;
       country?: string;
+      /** The customer's language code in lowercase, such as `en` or `pt_br`. */
       language?: string;
     };
   };
@@ -52,8 +53,11 @@ export type ShopifyGlobal = {
     shouldShowBanner: () => boolean;
     shouldShowGDPRBanner: () => boolean;
   };
-  /** The customer's language code, in lowercase. Defaults to `en`. */
-  locale: Lowercase<ShopifyLanguageCode> | string;
+  /**
+   * The customer's language, as the BCP 47 tag that Liquid storefronts use: `en`, `fr`, `pt-BR`,
+   * `zh-TW`. Defaults to `en`.
+   */
+  locale: ShopifyLocaleTag | string;
   /**
    * Navigates to a storefront URL.
    * @deprecated Use `Shopify.routes.navigate` instead.

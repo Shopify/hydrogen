@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi, type Mock } from "vitest";
 
 import { SHOPIFY_STOREFRONT_ORIGIN_HEADER } from "../../headers";
 import { configureLogging } from "../../logging";
@@ -57,7 +57,7 @@ function createTestSessionManager(request: Request) {
 }
 
 describe("handleMcpProxy", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
   afterEach(() => {
     configureLogging({});
   });

@@ -1,13 +1,19 @@
-import { getPredictiveSearchItemUrl, getSearchResultUrl } from "@shopify/hydrogen";
+import {
+  getPredictiveSearchItemUrl,
+  getSearchLinkProps,
+  getSearchResultUrl,
+} from "@shopify/hydrogen";
 import type { PredictiveSearchProductItem, PredictiveSearchState } from "@shopify/hydrogen";
 import {
   PredictiveSearchProvider,
   usePredictiveSearch,
   usePredictiveSearchActions,
   usePredictiveSearchForm,
+  ProductView,
 } from "@shopify/hydrogen/react";
 import { useRef } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, createPath, useLocation, useNavigate, useResolvedPath } from "react-router";
+import type { NavigateOptions } from "react-router";
 
 import { SEARCH_DRAWER_ID, closeSearchDrawer } from "~/lib/cart-drawer";
 import { formatPrice } from "~/lib/money";
@@ -27,8 +33,17 @@ export function SearchDrawer() {
   );
 }
 
-function SearchDialog() {
+/** Closes the drawer and opens the search page with the router. */
+function useOpenSearchPage() {
   const navigate = useNavigate();
+  return (url: string, options?: NavigateOptions) => {
+    closeSearchDrawer();
+    return navigate(url, options);
+  };
+}
+
+function SearchDialog() {
+  const openSearchPage = useOpenSearchPage();
   const { clear } = usePredictiveSearchActions();
   const { formProps, register } = usePredictiveSearchForm();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -57,11 +72,7 @@ function SearchDialog() {
             {...formProps({
               className: "relative flex-1",
               "aria-labelledby": TITLE_ID,
-              onSubmit: (event, term) => {
-                event.preventDefault();
-                closeSearchDrawer();
-                void navigate(getSearchResultUrl({ baseUrl: SEARCH_PAGE_PATH, term }));
-              },
+              onNavigate: openSearchPage,
             })}
           >
             <label htmlFor={INPUT_ID} className="sr-only">
@@ -108,8 +119,15 @@ function SearchDialog() {
 }
 
 function SearchSuggestions() {
+  const openSearchPage = useOpenSearchPage();
   const state = usePredictiveSearch();
   const { status, result, term } = state;
+  const location = useLocation();
+  const resultsUrl = getSearchResultUrl({ baseUrl: SEARCH_PAGE_PATH, term });
+  const resultsPath = useResolvedPath(resultsUrl);
+  // As a router Link does, replace the history entry for a link to the current URL, so Back
+  // does not show the same results again.
+  const replace = createPath(location) === createPath(resultsPath);
 
   return (
     <div id={RESULTS_ID} className="flex-1 overflow-y-auto p-4" aria-busy={status === "loading"}>
@@ -118,13 +136,14 @@ function SearchSuggestions() {
       </p>
       <SuggestionsBody status={status} result={result} />
       {term.length > 0 ? (
-        <Link
-          to={getSearchResultUrl({ baseUrl: SEARCH_PAGE_PATH, term })}
+        <a
+          {...getSearchLinkProps(resultsUrl, {
+            onNavigate: (url) => openSearchPage(url, { replace }),
+          })}
           className="text-on-surface focus-visible:outline-accent mt-4 inline-flex min-h-11 items-center text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-          onClick={() => closeSearchDrawer()}
         >
           View all results for “{term}”
-        </Link>
+        </a>
       ) : null}
     </div>
   );
@@ -166,7 +185,9 @@ function SuggestionList({ products, term, stale = false }: SuggestionListProps) 
     <ul role="list" className={stale ? "grid gap-1 opacity-60" : "grid gap-1"}>
       {products.map((product) => (
         <li key={product.id}>
-          <SuggestionLink product={product} term={term} />
+          <ProductView product={product} context="search" className="block">
+            <SuggestionLink product={product} term={term} />
+          </ProductView>
         </li>
       ))}
     </ul>

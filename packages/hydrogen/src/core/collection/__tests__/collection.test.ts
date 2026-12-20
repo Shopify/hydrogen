@@ -262,6 +262,32 @@ describe("syncFromParams", () => {
 
     expect(store.getState().reverse).toBe(false);
   });
+
+  it("matches the URL after syncing a non-directional -descending sort", () => {
+    store = createTestStore();
+    const url = new URLSearchParams("sort_by=best-selling-descending");
+
+    store.syncFromParams(url);
+
+    expect(store.matchesParams(url)).toBe(true);
+  });
+
+  it.each([
+    ["COLLECTION_DEFAULT", false],
+    ["ID", true],
+    ["RELEVANCE", false],
+  ] as const)("keeps the %s sort and category filters after the URL syncs", (sortKey, reverse) => {
+    store = createTestStore();
+    const filters = [{ category: { id: "gid://shopify/TaxonomyCategory/1" } }];
+    store.setFilters(filters);
+    store.setSortKey(sortKey, reverse);
+
+    const url = store.serializeToParams();
+    store.syncFromParams(url);
+
+    expect(store.matchesParams(url)).toBe(true);
+    expect(store.getState()).toMatchObject({ filters, sortKey, reverse });
+  });
 });
 
 describe("handleFormSubmit", () => {
@@ -560,6 +586,33 @@ describe("onBrowseChange", () => {
     store.setFilters([{ tag: "women" }]);
 
     expect(callback).not.toHaveBeenCalled();
+  });
+
+  it("toggleFilter passes its options to the callback", () => {
+    const callback = vi.fn();
+    store = createCollectionStore({ data: testData(), onBrowseChange: callback });
+
+    store.toggleFilter({ tag: "sale" }, { history: "push" });
+
+    expect(callback).toHaveBeenCalledExactlyOnceWith({ history: "push" });
+  });
+
+  it("reset passes its options to the callback", () => {
+    const callback = vi.fn();
+    store = createCollectionStore({ data: testData(), onBrowseChange: callback });
+
+    store.reset({ history: "push" });
+
+    expect(callback).toHaveBeenCalledExactlyOnceWith({ history: "push" });
+  });
+
+  it("passes an empty object for an action without options", () => {
+    const callback = vi.fn();
+    store = createCollectionStore({ data: testData(), onBrowseChange: callback });
+
+    store.setSortKey("PRICE", true);
+
+    expect(callback).toHaveBeenCalledExactlyOnceWith({});
   });
 });
 

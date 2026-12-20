@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
+import { HYDROGEN_USER_AGENT } from "../../constants";
 import { configureLogging } from "../../logging";
 import { createShopifyRequestContext } from "../../request-context";
 import { assert, createTestLogger } from "../../test-utils";
@@ -43,7 +44,7 @@ function getResponse(result: Awaited<ReturnType<typeof handleUcpProfileProxy>>):
 }
 
 describe("handleUcpProfileProxy", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn().mockResolvedValue(
@@ -92,7 +93,7 @@ describe("handleUcpProfileProxy", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it("forwards conditional request headers but not shopper state", async () => {
+  it("forwards conditional request headers and sets the Hydrogen User-Agent without leaking caller headers", async () => {
     const lastModified = "Thu, 27 Aug 2026 20:00:00 GMT";
     await handleUcpProfileProxy(
       new Request(`https://headless.example${UCP_PATH}`, {
@@ -114,7 +115,17 @@ describe("handleUcpProfileProxy", () => {
       ["accept", "application/json"],
       ["if-modified-since", lastModified],
       ["if-none-match", '"old-profile"'],
+      ["user-agent", HYDROGEN_USER_AGENT],
     ]);
+  });
+
+  it("sets the Hydrogen User-Agent when the caller sends no User-Agent header", async () => {
+    await handleUcpProfileProxy(new Request(`https://headless.example${UCP_PATH}`));
+
+    const call = mockFetch.mock.calls[0];
+    assert(call, "expected fetch to be called");
+    const headers = new Headers(call[1].headers);
+    expect(headers.get("user-agent")).toBe(HYDROGEN_USER_AGENT);
   });
 
   it("passes through upstream 304 responses with public caching and validation headers", async () => {

@@ -14,7 +14,7 @@ export interface CollectionParams {
   filters: ProductFilter[];
   /** Storefront API sort key from the `sort_by` param, or `undefined` when the param is missing or unrecognized. */
   sortKey: ProductCollectionSortKeys | undefined;
-  /** `true` when the `sort_by` value ends with `-descending`. */
+  /** `true` only when the `sort_by` value is a descending price, title, created, or ID sort. `false` for all other values, also for other sort keys that end with `-descending` and for unrecognized values. */
   reverse: boolean;
 }
 
@@ -33,30 +33,21 @@ const SORT_KEY_TO_SORT_BY: Record<string, string> = {
   COLLECTION_DEFAULT: "collection-default",
 };
 
-const SORT_BY_TO_SORT_KEY: Record<string, ProductCollectionSortKeys> = Object.fromEntries(
+// A Map, not a plain object, so `sort_by` values such as `constructor` don't match
+// `Object.prototype` members.
+const SORT_BY_TO_SORT_KEY = new Map<string, ProductCollectionSortKeys>(
   Object.entries(SORT_KEY_TO_SORT_BY).map(([key, value]) => [
     value,
     key as ProductCollectionSortKeys,
   ]),
 );
 
-const STANDARD_EVENTS_COLLECTION_SORT_KEY: Record<string, ProductCollectionSortKeys> = {
-  "best-selling": "BEST_SELLING",
-  "created-ascending": "CREATED",
-  "created-descending": "CREATED",
-  "price-ascending": "PRICE",
-  "price-descending": "PRICE",
-  "title-ascending": "TITLE",
-  "title-descending": "TITLE",
-  manual: "MANUAL",
-};
-
 /**
  * Reads collection filters and sort from URL search params. Pass the result to your Storefront API collection query.
  *
  * The function reads Liquid-compatible `filter.p.*` and `filter.v.*` keys and the `sort_by` param.
  *
- * A URL that sets availability to both in stock and out of stock produces no availability filter. A price bound must be a non-negative number as `<input type="number">` submits it, such as `12.5`; the function ignores any other value, such as `12,50`, the same way on the server and in the browser. The function recognizes the best-selling and manual sort values, plus created, price, and title with an ascending or descending suffix. For other sort values, the sort key is `undefined`. The `parseSortByValue` function also recognizes relevance, collection default, and ID.
+ * A URL that sets availability to both in stock and out of stock produces no availability filter. A price bound must be a non-negative number as `<input type="number">` submits it, such as `12.5`; the function ignores any other value, such as `12,50`, the same way on the server and in the browser. The function reads the `sort_by` param with `parseSortByValue`, so it reads every value that `getSortByValue` writes. For unrecognized values, the sort key is `undefined` and `reverse` is `false`.
  *
  * @param searchParams - URL search params to read.
  * @returns The filters, sort key, and sort direction from the URL.
@@ -64,9 +55,7 @@ const STANDARD_EVENTS_COLLECTION_SORT_KEY: Record<string, ProductCollectionSortK
  */
 export function parseCollectionParams(searchParams: URLSearchParams): CollectionParams {
   const filters = parseProductFilters(searchParams);
-  const sortKey = parseCollectionSortKey(searchParams);
-  const rawSortBy = searchParams.get("sort_by");
-  const reverse = rawSortBy?.endsWith(SORT_BY_DESCENDING_SUFFIX) ?? false;
+  const { sortKey, reverse } = parseSortByValue(searchParams.get("sort_by") ?? "");
 
   return { filters, sortKey, reverse };
 }
@@ -74,9 +63,9 @@ export function parseCollectionParams(searchParams: URLSearchParams): Collection
 /**
  * Converts collection filters and sort to URL search params with Liquid-compatible keys. Use the result to build collection URLs.
  *
- * The result holds only the `filter.*` and `sort_by` keys. The function leaves out `sort_by` for the collection's default sort.
+ * The result holds only the `filter.*` and `sort_by` keys. The function leaves out `sort_by` when the sort key is `undefined`. The `COLLECTION_DEFAULT` sort key writes `collection-default`.
  *
- * Category filters convert to `filter.p.category`, which `parseCollectionParams` doesn't read. A price filter with a minimum and a maximum produces two params. To build a filter checkbox, parse a filter value's `input` string and convert the parsed filter. The resulting entries give the checkbox name and value.
+ * A price filter with a minimum and a maximum produces two params. To build a filter checkbox, parse a filter value's `input` string and convert the parsed filter. The resulting entries give the checkbox name and value.
  *
  * @param state - The filters, sort key, and sort direction to convert.
  * @returns URL search params that hold the filters and sort.
@@ -98,9 +87,33 @@ export function serializeCollectionParams(
   return params;
 }
 
+/** The filters and sort of a store, and the search term of a search store. */
+type BrowseState = Pick<CollectionState, "filters" | "sortKey" | "reverse"> & { query?: string };
+
 /** Returns `true` when the param key is owned by the collection store. */
 function isStoreOwnedParam(key: string): boolean {
   return key === "sort_by" || key.startsWith("filter.");
+}
+
+/**
+ * Reads the filters, sort, and, on a search page, the trimmed `q` search term from URL params.
+ * A collection page ignores `q` and reads an empty search term.
+ */
+export function parseBrowseParams(
+  searchParams: URLSearchParams,
+  search: boolean,
+): CollectionParams & { query: string } {
+  return {
+    ...parseCollectionParams(searchParams),
+    query: search ? (searchParams.get("q") ?? "").trim() : "",
+  };
+}
+
+/** Writes the store's params. On a search page, the params start with `q` when the term isn't empty. */
+export function serializeBrowseParams(state: BrowseState, search: boolean): URLSearchParams {
+  const params = serializeCollectionParams(state);
+  if (!search || !state.query) return params;
+  return new URLSearchParams([["q", state.query], ...params]);
 }
 
 /**
@@ -118,11 +131,14 @@ export function normalizeCollectionSearch(search: string): string {
  * Merges store-owned params from `state` into `existing`, preserving
  * unrelated keys (e.g. `grid`, `view`) already present in the URL. Collection
  * pagination cursors (`before`, `after`) are cleared so changed browse intent
- * starts from the first page.
+ * starts from the first page. On a search page, `q` also belongs to the store:
+ * the function writes the state's term in place of the old one, and drops `q`
+ * when the term is empty.
  */
 export function mergeCollectionParams(
   existing: URLSearchParams,
-  state: Pick<CollectionState, "filters" | "sortKey" | "reverse">,
+  state: BrowseState,
+  search: boolean,
 ): URLSearchParams {
   const merged = new URLSearchParams(existing);
 
@@ -134,6 +150,12 @@ export function mergeCollectionParams(
 
   clearPaginationCursors(merged);
 
+  if (search) {
+    // `set` keeps the position of the first `q`, so the URL keeps its order.
+    if (state.query) merged.set("q", state.query);
+    else merged.delete("q");
+  }
+
   for (const [key, value] of serializeCollectionParams(state)) {
     merged.append(key, value);
   }
@@ -141,29 +163,30 @@ export function mergeCollectionParams(
   return merged;
 }
 
-/** Returns `true` when two router search strings describe the same collection filters and sort. */
-export function collectionSearchEqual(a: string, b: string): boolean {
-  const parsedA = parseCollectionParams(new URLSearchParams(normalizeCollectionSearch(a)));
-  const parsedB = parseCollectionParams(new URLSearchParams(normalizeCollectionSearch(b)));
-
-  return (
-    parsedA.sortKey === parsedB.sortKey &&
-    parsedA.reverse === parsedB.reverse &&
-    filtersEqual(parsedA.filters, parsedB.filters)
+/** Returns `true` when two router search strings describe the same filters and sort, and on a search page the same search term. */
+export function collectionSearchEqual(a: string, b: string, search: boolean): boolean {
+  return browseStateEqual(
+    parseBrowseParams(new URLSearchParams(normalizeCollectionSearch(a)), search),
+    parseBrowseParams(new URLSearchParams(normalizeCollectionSearch(b)), search),
   );
 }
 
-/** Returns `true` when URL params and collection browse state describe the same filters and sort. */
+/** Returns `true` when URL params and browse state describe the same filters and sort, and on a search page the same search term. */
 export function collectionParamsMatchState(
   searchParams: URLSearchParams,
-  state: Pick<CollectionState, "filters" | "sortKey" | "reverse">,
+  state: BrowseState,
+  search: boolean,
 ): boolean {
-  const parsed = parseCollectionParams(searchParams);
+  return browseStateEqual(parseBrowseParams(searchParams, search), state);
+}
 
+/** Returns `true` when two browse states have the same search term, filters, and sort. */
+export function browseStateEqual(a: BrowseState, b: BrowseState): boolean {
   return (
-    parsed.sortKey === state.sortKey &&
-    parsed.reverse === state.reverse &&
-    filtersEqual(parsed.filters, state.filters)
+    (a.query ?? "") === (b.query ?? "") &&
+    a.sortKey === b.sortKey &&
+    a.reverse === b.reverse &&
+    filtersEqual(a.filters, b.filters)
   );
 }
 
@@ -214,10 +237,10 @@ export function getSortByValue(sortKey: ProductCollectionSortKeys, reverse: bool
  * Converts a Liquid-compatible `sort_by` value to a Storefront API
  * sort key and direction. The `getSortByValue` function does the opposite conversion.
  *
- * For unrecognized values, the sort key is `undefined`.
+ * For unrecognized values, the sort key is `undefined` and `reverse` is `false`.
  *
  * @param value - A `sort_by` value, such as `price-ascending` or `best-selling`.
- * @returns The sort key and `reverse`, which reads `true` for descending values.
+ * @returns The sort key and `reverse`. `reverse` reads `true` only for descending price, title, created, and ID values. For all other values, `reverse` reads `false`. This includes other sort keys, such as `best-selling-descending`, and unrecognized values, such as `foo-descending`.
  * @publicDocs
  */
 export function parseSortByValue(value: string): {
@@ -225,20 +248,21 @@ export function parseSortByValue(value: string): {
   reverse: boolean;
 } {
   if (value.endsWith(SORT_BY_DESCENDING_SUFFIX)) {
-    const base = value.slice(0, -SORT_BY_DESCENDING_SUFFIX.length);
-    return { sortKey: SORT_BY_TO_SORT_KEY[base], reverse: true };
+    const sortKey = SORT_BY_TO_SORT_KEY.get(value.slice(0, -SORT_BY_DESCENDING_SUFFIX.length));
+    return { sortKey, reverse: sortKey !== undefined && isDirectionalSortKey(sortKey) };
   }
 
   if (value.endsWith(SORT_BY_ASCENDING_SUFFIX)) {
     const base = value.slice(0, -SORT_BY_ASCENDING_SUFFIX.length);
-    return { sortKey: SORT_BY_TO_SORT_KEY[base], reverse: false };
+    return { sortKey: SORT_BY_TO_SORT_KEY.get(base), reverse: false };
   }
 
-  return { sortKey: SORT_BY_TO_SORT_KEY[value], reverse: false };
+  return { sortKey: SORT_BY_TO_SORT_KEY.get(value), reverse: false };
 }
 
 /**
- * Mirrors `parseProductFilters` from storefront-standard-events.
+ * Based on `parseProductFilters` from storefront-standard-events. Also reads
+ * the `filter.p.category` param that Hydrogen writes for category filters.
  *
  * Keep this local because Hydrogen only vendors Standard Events
  * declarations, so importing CollectionUpdateEvent would require runtime JS.
@@ -269,6 +293,10 @@ function parseProductFilters(searchParams: URLSearchParams): ProductFilter[] {
 
   for (const tag of searchParams.getAll("filter.p.tag")) {
     filters.push({ tag });
+  }
+
+  for (const id of searchParams.getAll("filter.p.category")) {
+    filters.push({ category: { id } });
   }
 
   for (const [key, value] of searchParams) {
@@ -312,14 +340,6 @@ function parseProductFilters(searchParams: URLSearchParams): ProductFilter[] {
   }
 
   return filters;
-}
-
-/** Mirrors `getCollectionSortKey` from storefront-standard-events. */
-function parseCollectionSortKey(
-  searchParams: URLSearchParams,
-): ProductCollectionSortKeys | undefined {
-  const rawSortBy = searchParams.get("sort_by");
-  return rawSortBy ? STANDARD_EVENTS_COLLECTION_SORT_KEY[rawSortBy] : undefined;
 }
 
 // The HTML valid floating-point number grammar, which <input type="number"> submits and
@@ -428,6 +448,12 @@ function clearPaginationCursors(params: URLSearchParams): void {
   for (const key of PAGINATION_CURSOR_PARAMS) {
     params.delete(key);
   }
+}
+
+/** Returns `true` when the search string has a `before` or `after` pagination cursor. */
+export function hasPaginationCursor(search: string): boolean {
+  const params = new URLSearchParams(normalizeCollectionSearch(search));
+  return PAGINATION_CURSOR_PARAMS.some((key) => params.has(key));
 }
 
 /**

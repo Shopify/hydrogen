@@ -7,6 +7,7 @@
  */
 import type { parseDocument } from "gql.tada";
 
+import type { StorefrontDeferredResult } from "../client/types";
 import type { introspection } from "./generated/graphql-env";
 import type { StorefrontScalars } from "./scalars";
 
@@ -81,6 +82,15 @@ type FieldAlias<Node> = Node extends { alias: undefined; name: any }
   : Node extends { alias: any }
     ? Node["alias"]["value"]
     : never;
+
+type IsDeferred<Node> = Node extends { directives: any[] }
+  ? Node["directives"][number]["name"]["value"] & "defer" extends never
+    ? false
+    : true
+  : false;
+
+/** A deferred fragment's single field, which arrives in a later part of the response. */
+type DeferredFields<Fields> = { [K in keyof Fields]: Promise<StorefrontDeferredResult<Fields[K]>> };
 
 type IsConditional<Node> = Node extends { directives: any[] }
   ? Node["directives"][number]["name"]["value"] & ("include" | "skip" | "defer") extends never
@@ -201,15 +211,22 @@ type SelectionWalker<
       Node extends { kind: "FragmentSpread" | "InlineFragment" }
         ? SpreadSubtype<Node, Type, Schema, Fragments> extends infer Sub extends ObjectLikeType
           ? PossibleType extends TypenameOf<Sub>
-            ? IsConditional<Node> extends true
+            ? IsDeferred<Node> extends true
               ? SelectionAcc<
-                  Acc["fields"],
-                  Acc["rest"] & ({} | FragmentSelection<Node, PossibleType, Sub, Schema, Fragments>)
-                >
-              : SelectionAcc<
-                  Acc["fields"] & FragmentSelection<Node, PossibleType, Sub, Schema, Fragments>,
+                  Acc["fields"] &
+                    DeferredFields<FragmentSelection<Node, PossibleType, Sub, Schema, Fragments>>,
                   Acc["rest"]
                 >
+              : IsConditional<Node> extends true
+                ? SelectionAcc<
+                    Acc["fields"],
+                    Acc["rest"] &
+                      ({} | FragmentSelection<Node, PossibleType, Sub, Schema, Fragments>)
+                  >
+                : SelectionAcc<
+                    Acc["fields"] & FragmentSelection<Node, PossibleType, Sub, Schema, Fragments>,
+                    Acc["rest"]
+                  >
             : Acc
           : Acc
         : Node extends { kind: "Field"; name: any; selectionSet: any }
@@ -498,6 +515,349 @@ export type InferOperationKind<T extends string> =
       ? "unknown"
       : OperationKindType<Doc>
     : "unknown";
+
+// ---------------------------------------------------------------------------
+// @defer rules
+// ---------------------------------------------------------------------------
+
+// Keep these rules in sync with `createDeferPlan` in `src/client/deferred-plan.ts`.
+
+type DirectiveNames<Node> = Node extends { directives: readonly (infer Directive)[] }
+  ? Directive extends { name: { value: infer Name } }
+    ? Name
+    : never
+  : never;
+
+type DeferDirectiveArgumentNames<Node> = Node extends { directives: readonly (infer Directive)[] }
+  ? Directive extends { name: { value: "defer" }; arguments: readonly (infer Argument)[] }
+    ? Argument extends { name: { value: infer Name } }
+      ? Name
+      : never
+    : never
+  : never;
+
+/**
+ * The fragment that a selection sits in, for the object that the selection reads: the nearest type
+ * condition, whether that fragment selects `__typename`, and whether an inline fragment on the way
+ * has `@include` or `@skip`.
+ */
+type DeferScope = {
+  condition: string | undefined;
+  selectsTypename: boolean;
+  conditional: boolean;
+  /** Response keys that other selections of the same object fill, outside this fragment. */
+  outerKeys: OuterKey;
+};
+/** A response key, with the type condition of the fragment whose field fills it. */
+type OuterKey = readonly [key: string, condition: string | undefined];
+type UntypedScope = {
+  condition: undefined;
+  selectsTypename: false;
+  conditional: false;
+  outerKeys: never;
+};
+
+/**
+ * `true` for a field that always reads `__typename` into the `__typename` key, aliased or not. A
+ * field with `@include` or `@skip` doesn't count: when it's skipped, the client can't tell the
+ * object's type.
+ */
+type TypenameField<Selection> = Selection extends { kind: "Field"; name: { value: "__typename" } }
+  ? FieldAlias<Selection> extends "__typename"
+    ? IsConditionalNode<Selection> extends true
+      ? never
+      : true
+    : never
+  : never;
+
+type SelectsTypename<Selections> = Selections extends readonly (infer Selection)[]
+  ? [TypenameField<Selection>] extends [never]
+    ? false
+    : true
+  : false;
+
+type IsConditionalNode<Node> = ("include" | "skip") & DirectiveNames<Node> extends never
+  ? false
+  : true;
+
+type FragmentScope<
+  Node,
+  Scope extends DeferScope,
+  OuterKeys extends OuterKey = never,
+> = Node extends {
+  typeCondition: { name: { value: infer Condition extends string } };
+  selectionSet: { selections: infer Selections };
+}
+  ? {
+      condition: Condition;
+      selectsTypename: SelectsTypename<Selections>;
+      conditional: IsConditionalNode<Node> extends true ? true : Scope["conditional"];
+      outerKeys: Scope["outerKeys"] | OuterKeys;
+    }
+  : {
+      condition: Scope["condition"];
+      selectsTypename: Scope["selectsTypename"];
+      conditional: IsConditionalNode<Node> extends true ? true : Scope["conditional"];
+      outerKeys: Scope["outerKeys"] | OuterKeys;
+    };
+
+/** The object type names of a type: itself for an object type, its possible types otherwise. */
+type PossibleTypes<Name> = Name extends keyof StorefrontSchema["types"]
+  ? StorefrontSchema["types"][Name] extends { possibleTypes: infer Types }
+    ? Types
+    : Name
+  : Name;
+
+/** Whether one object can match both type conditions. `undefined` stands for no condition. */
+type ConditionsOverlap<A, B> = A extends string
+  ? B extends string
+    ? [PossibleTypes<A> & PossibleTypes<B>] extends [never]
+      ? false
+      : true
+    : true
+  : true;
+
+/**
+ * The response keys of the fields that `Selections` fill on an object under `Condition`, outside
+ * deferred fragments, each with `Where`: the type condition of the fragment that holds its field. A
+ * typed fragment counts when its type condition can match the same object. `Seen` stops at a
+ * fragment cycle, which a document can hold while it's being edited.
+ */
+type ObjectKeys<
+  Selections,
+  Condition,
+  Fragments,
+  Where,
+  Seen extends string = never,
+> = Selections extends readonly (infer Selection)[]
+  ? SelectionObjectKeys<Selection, Condition, Fragments, Where, Seen>
+  : never;
+
+type SelectionObjectKeys<
+  Selection,
+  Condition,
+  Fragments,
+  Where,
+  Seen extends string,
+> = Selection extends { kind: "Field" }
+  ? readonly [FieldAlias<Selection>, Where]
+  : IsDeferred<Selection> extends true
+    ? never
+    : Selection extends { selectionSet: { selections: infer Inner } }
+      ? Selection extends { typeCondition: { name: { value: infer Own } } }
+        ? ConditionsOverlap<Own, Condition> extends true
+          ? ObjectKeys<Inner, Condition, Fragments, Own, Seen>
+          : never
+        : ObjectKeys<Inner, Condition, Fragments, Where, Seen>
+      : Selection extends { kind: "FragmentSpread"; name: { value: infer Name extends string } }
+        ? [Name] extends [Seen]
+          ? never
+          : Extract<Fragments, { name: { value: Name }; typeCondition: unknown }> extends {
+                typeCondition: { name: { value: infer Own } };
+                selectionSet: { selections: infer Inner };
+              }
+            ? ConditionsOverlap<Own, Condition> extends true
+              ? ObjectKeys<Inner, Condition, Fragments, Own, Seen | Name>
+              : never
+            : never
+        : never;
+
+/** `true` when an outer key is `Key` and its fragment can match an object under `Condition`. */
+type OuterKeyClash<Key, OuterKeys, Condition> = OuterKeys extends readonly [Key, infer Where]
+  ? ConditionsOverlap<Where, Condition>
+  : never;
+
+/** Whether `Selections` holds a `@defer` at any depth, through fragment spreads too. */
+type ContainsDefer<
+  Selections,
+  Fragments,
+  Seen extends string = never,
+> = Selections extends readonly [infer Node, ...infer Rest]
+  ? IsDeferred<Node> extends true
+    ? true
+    : // `true extends`: a union of results holds a `@defer` when any member does.
+      true extends (
+          Node extends { selectionSet: { selections: infer Inner } }
+            ? ContainsDefer<Inner, Fragments, Seen>
+            : SpreadContainsDefer<Node, Fragments, Seen>
+        )
+      ? true
+      : ContainsDefer<Rest, Fragments, Seen>
+  : false;
+
+/**
+ * Whether a fragment spread's fragment holds a `@defer`. `Fragments` is the union of the document's
+ * definitions, and `Seen` stops at a fragment cycle.
+ */
+type SpreadContainsDefer<Node, Fragments, Seen extends string> = Node extends {
+  kind: "FragmentSpread";
+  name: { value: infer Name extends string };
+}
+  ? [Name] extends [Seen]
+    ? false
+    : Extract<Fragments, { name: { value: Name }; typeCondition: unknown }> extends {
+          selectionSet: { selections: infer Inner };
+        }
+      ? ContainsDefer<Inner, Fragments, Seen | Name>
+      : false
+  : false;
+
+/** The response key of a field, or of a deferred fragment's field. */
+type SelectionKey<Selection> = Selection extends { kind: "Field" }
+  ? FieldAlias<Selection>
+  : IsDeferred<Selection> extends true
+    ? Selection extends { selectionSet: { selections: readonly [infer Field] } }
+      ? FieldAlias<Field>
+      : never
+    : never;
+
+/** Whether more than one of `Siblings`, the deferred field's own fragment included, uses `Key`. */
+type KeyUsedTwice<Siblings, Key, Seen extends boolean = false> = Siblings extends readonly [
+  infer Selection,
+  ...infer Rest,
+]
+  ? [Key] extends [SelectionKey<Selection>]
+    ? Seen extends true
+      ? true
+      : KeyUsedTwice<Rest, Key, true>
+    : KeyUsedTwice<Rest, Key, Seen>
+  : false;
+
+type IsAbstractType<Name> = Name extends keyof StorefrontSchema["types"]
+  ? StorefrontSchema["types"][Name] extends { kind: "INTERFACE" | "UNION" }
+    ? true
+    : false
+  : false;
+
+type TypenameViolation =
+  "A typed fragment that holds a `@defer`, at any depth, needs `__typename` in that fragment, so the client knows which objects it applies to.";
+type AbstractTypeViolation =
+  "A `@defer` can't sit in a fragment on an interface or union. Use a fragment on an object type, such as `... on Product`.";
+type KeyClashViolation =
+  "A deferred field shares its response key with another field. Give one of them an alias.";
+type ConditionalDeferViolation =
+  "`@include` and `@skip` aren't supported on a deferred fragment or on any selection around one. Write two documents instead.";
+
+/** The violation of a typed scope that holds a `@defer`, if any. */
+type TypedScopeViolation<Scope extends DeferScope> = Scope["condition"] extends string
+  ? Scope["selectsTypename"] extends false
+    ? TypenameViolation
+    : IsAbstractType<Scope["condition"]> extends true
+      ? AbstractTypeViolation
+      : never
+  : never;
+
+type DeferredFieldViolation<Field, Scope extends DeferScope, Siblings> =
+  IsConditionalNode<Field> extends true
+    ? ConditionalDeferViolation
+    : Scope["conditional"] extends true
+      ? ConditionalDeferViolation
+      : [TypedScopeViolation<Scope>] extends [never]
+        ? KeyUsedTwice<Siblings, FieldAlias<Field>> extends true
+          ? KeyClashViolation
+          : true extends OuterKeyClash<FieldAlias<Field>, Scope["outerKeys"], Scope["condition"]>
+            ? KeyClashViolation
+            : never
+        : TypedScopeViolation<Scope>;
+
+type InlineDeferViolation<
+  Node,
+  Selections,
+  Scope extends DeferScope,
+  Siblings,
+  Fragments,
+> = Node extends {
+  typeCondition: { kind: "NamedType" };
+}
+  ? "A deferred fragment can't have a type condition. Put `... @defer { field }` inside the typed fragment instead."
+  : IsConditionalNode<Node> extends true
+    ? ConditionalDeferViolation
+    : "if" extends DeferDirectiveArgumentNames<Node>
+      ? "`@defer` doesn't support the `if` argument. Write two documents instead."
+      : Selections extends readonly [infer Field extends { kind: "Field" }]
+        ?
+            | DeferredFieldViolation<Field, Scope, Siblings>
+            // The deferred field's own selections start a new object, with the same rules.
+            | (Field extends { selectionSet: { selections: infer Inner } }
+                ? DeferViolationInSelections<Inner, UntypedScope, Fragments>
+                : never)
+        : "A deferred fragment must select exactly one field, such as `... @defer { cart { id } }`.";
+
+/** A field's selections start a new object; a typed scope around a nested `@defer` needs `__typename`. */
+type FieldViolation<Field, Inner, Scope extends DeferScope, Fragments> =
+  | DeferViolationInSelections<Inner, UntypedScope, Fragments>
+  | (true extends ContainsDefer<Inner, Fragments>
+      ? Scope["conditional"] extends true
+        ? ConditionalDeferViolation
+        : IsConditionalNode<Field> extends true
+          ? ConditionalDeferViolation
+          : TypedScopeViolation<Scope>
+      : never);
+
+type DeferViolationInSelections<
+  Selections,
+  Scope extends DeferScope,
+  Fragments,
+  Siblings = Selections,
+  Before extends readonly unknown[] = [],
+> = Selections extends readonly [infer Node, ...infer Rest]
+  ?
+      | (Node extends { kind: "FragmentSpread" }
+          ? IsDeferred<Node> extends true
+            ? "`@defer` isn't supported on fragment spreads. Use an inline fragment, such as `... @defer { field }`."
+            : never
+          : Node extends { selectionSet: { selections: infer Inner } }
+            ? Node extends { kind: "InlineFragment" }
+              ? IsDeferred<Node> extends true
+                ? InlineDeferViolation<Node, Inner, Scope, Siblings, Fragments>
+                : DeferViolationInSelections<
+                    Inner,
+                    FragmentScope<
+                      Node,
+                      Scope,
+                      FragmentOuterKeys<Node, [...Before, ...Rest], Scope, Fragments>
+                    >,
+                    Fragments
+                  >
+              : FieldViolation<Node, Inner, Scope, Fragments>
+            : never)
+      | DeferViolationInSelections<Rest, Scope, Fragments, Siblings, [...Before, Node]>
+  : never;
+
+/**
+ * For an inline fragment, the keys that the other selections of its object fill, such as
+ * `... on Node { id }` next to `... on Product { … }`, or `name` next to `... { … }`. A typed
+ * fragment collects the keys under its own type condition, an untyped one under the enclosing one.
+ */
+type FragmentOuterKeys<Node, Others, Scope extends DeferScope, Fragments> = Node extends {
+  typeCondition: { name: { value: infer Condition } };
+}
+  ? ObjectKeys<Others, Condition, Fragments, Scope["condition"]>
+  : ObjectKeys<Others, Scope["condition"], Fragments, Scope["condition"]>;
+
+/**
+ * The message for each `@defer` in a query string that the Storefront API client can't stream
+ * safely, or `never` when every `@defer` follows the rules. The messages name the rules: a deferred
+ * fragment is inline, without a type condition, `if`, `@include`, or `@skip`, and selects exactly
+ * one field whose response key no other field in the selection uses. No inline fragment or field
+ * around it has `@include` or `@skip`, and a typed fragment that holds it, at any depth, selects
+ * `__typename` and is on an object type.
+ */
+export type InferDeferRuleViolation<T extends string> = T extends `${string}@defer${string}`
+  ? parseDocument<T> extends { definitions: infer Defs extends readonly unknown[] }
+    ? DefinitionViolation<Defs[number], Defs[number]>
+    : never
+  : never;
+
+/**
+ * The violations of each definition, checked one at a time. A fragment definition's type condition
+ * scopes its selections; an operation has none.
+ */
+type DefinitionViolation<Def, Definitions> = Def extends {
+  selectionSet: { selections: infer Selections };
+}
+  ? DeferViolationInSelections<Selections, FragmentScope<Def, UntypedScope>, Definitions>
+  : never;
 
 type DeclaredNameOfType<Definition, Types> = Definition extends {
   variable: { name: { value: infer Name extends keyof Types } };

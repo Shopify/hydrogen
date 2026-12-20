@@ -1,9 +1,12 @@
 export { createCollectionStore } from "./collection";
 export type {
+  CollectionActionOptions,
   CollectionActions,
   CollectionData,
+  CollectionHistoryStrategy,
   CollectionStore,
   CreateCollectionStoreOptions,
+  SearchCollectionData,
 } from "./collection";
 
 export type {
@@ -31,3 +34,13 @@ export {
   serializeCollectionParams,
 } from "./url";
 export type { CollectionParams } from "./url";
+
+export { getCollectionViewAttributes } from "./collection-view";
+export type { CollectionViewCollection, CollectionViewOptions } from "./collection-view";
+
+export { createCollectionController } from "./controller";
+export type {
+  CollectionController,
+  CollectionControllerStore,
+  CreateCollectionControllerOptions,
+} from "./controller";

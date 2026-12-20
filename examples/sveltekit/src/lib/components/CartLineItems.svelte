@@ -1,9 +1,11 @@
 <script lang="ts">
+	import { attachQuantityInput } from '@shopify/hydrogen';
 	import { tick } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 
-	import { cartState, createCartForm } from '$lib/cart';
-	import { closeCartDrawer } from '$lib/cart-drawer';
-	import { formatMoney } from '$lib/money';
+	import { cartState, createCartForm } from '#lib/cart.ts';
+	import { closeCartDrawer } from '#lib/cart-drawer.ts';
+	import { formatMoney } from '#lib/money.ts';
 
 	let {
 		emptyHeadingLevel = 'h2',
@@ -20,6 +22,10 @@
 	const { formProps, register } = createCartForm();
 	let cartLinesRegion: HTMLElement | null = $state(null);
 	let previousLineCount = $state(0);
+
+	// A typed quantity submits the line's form with its set button when the input changes.
+	const submitOnChange: Attachment<HTMLInputElement> = (input) =>
+		input.form ? attachQuantityInput(input, input.form) : undefined;
 
 	$effect(() => {
 		const nextLineCount = $lines.length;
@@ -144,6 +150,7 @@
 
 							<input
 								{...register('quantity', { value: line.quantity, interactive: true })}
+								{@attach submitOnChange}
 								disabled={line.id.startsWith('optimistic:')}
 								aria-label={`Quantity for ${line.merchandise?.product.title ?? 'cart item'}`}
 								aria-invalid={Boolean(lineError)}

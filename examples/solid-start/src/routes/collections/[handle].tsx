@@ -23,6 +23,7 @@ const COLLECTION_QUERY = gql(`
       description
       products(first: 24, filters: $filters, sortKey: $sortKey, reverse: $reverse) {
         nodes {
+          id
           handle
           title
           featuredImage {
@@ -150,6 +151,7 @@ export default function Collection() {
           <CollectionBrowser
             title={loaded().collection.title}
             description={loaded().collection.description}
+            id={loaded().collection.id}
             handle={loaded().collection.handle}
             dataSearch={loaded().dataSearch}
             products={loaded().collection.products.nodes}

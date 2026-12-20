@@ -11,6 +11,7 @@ import {
   resolveSupportedLocale,
   UnsupportedLocaleError,
 } from "./index";
+import { getShopifyLocaleTag } from "./locale";
 
 const EN_US = { language: "EN", country: "US" } as const;
 const FR_CA = { language: "FR", country: "CA" } as const;
@@ -438,6 +439,19 @@ describe("getHtmlLang", () => {
     ["ZH_TW", "zh-Hant"],
   ] as const)("converts %s -> %s", (language, expected) => {
     expect(getHtmlLang(language)).toBe(expected);
+  });
+});
+
+describe("getShopifyLocaleTag", () => {
+  it.each([
+    ["EN", "en"],
+    ["FR", "fr"],
+    ["PT_BR", "pt-BR"],
+    ["PT_PT", "pt-PT"],
+    ["ZH_CN", "zh-CN"],
+    ["ZH_TW", "zh-TW"],
+  ] as const)("converts %s -> %s", (language, expected) => {
+    expect(getShopifyLocaleTag(language)).toBe(expected);
   });
 });
 

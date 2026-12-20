@@ -2,22 +2,27 @@
 
 import {
   getPredictiveSearchItemUrl,
+  getSearchLinkProps,
+  getSearchResultUrl,
   type PredictiveSearchData,
   type PredictiveSearchState,
 } from "@shopify/hydrogen";
 import {
   PredictiveSearchProvider,
+  ProductView,
   usePredictiveSearch,
   usePredictiveSearchActions,
   usePredictiveSearchForm,
 } from "@shopify/hydrogen/react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 
 import { content } from "@/lib/content";
 import { shopifyImageUrl } from "@/lib/image";
 import { formatPrice } from "@/lib/money";
 import { routeTemplates } from "@/lib/route-templates";
+import { notifySearchPageOpen } from "@/lib/search-page";
 
 const PREDICTIVE_SEARCH_LIMIT = 5;
 const PREDICTIVE_SEARCH_DIALOG_ID = "search-modal";
@@ -50,12 +55,19 @@ function PredictiveSearchDialogInner({
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const state = usePredictiveSearch();
   const { clear } = usePredictiveSearchActions();
   const { formProps, register } = usePredictiveSearchForm();
+  const router = useRouter();
+  const openSearchPage = (url: string) => {
+    notifySearchPageOpen(url);
+    onClose();
+    router.push(url);
+  };
 
-  // Open/close the native <dialog> and clear predictive state on close so stale
-  // suggestions do not reappear on the next open.
+  // Open/close the native <dialog> and clear the term and the predictive state on
+  // close, such as after a search, so they do not reappear on the next open.
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -63,6 +75,8 @@ function PredictiveSearchDialogInner({
       dialog.showModal();
     } else if (!isOpen && dialog.open) {
       dialog.close();
+      // Assigning through the element keeps React's input value tracker in sync.
+      if (inputRef.current) inputRef.current.value = "";
       clear();
     }
   }, [isOpen, clear]);
@@ -73,7 +87,13 @@ function PredictiveSearchDialogInner({
       id={PREDICTIVE_SEARCH_DIALOG_ID}
       className="dialog-center"
       aria-labelledby="search-modal-title"
-      onClose={onClose}
+      onClose={() => {
+        // Escape closes the dialog before `isOpen` changes, so the effect above
+        // skips it. Clear the term and the predictive state here too.
+        if (inputRef.current) inputRef.current.value = "";
+        clear();
+        onClose();
+      }}
       onClick={(event) => {
         // Backdrop click: the `<dialog>` element is the click target (the
         // backdrop is part of the dialog). Close only when the click did NOT
@@ -86,11 +106,16 @@ function PredictiveSearchDialogInner({
       </h2>
       <div className="flex h-full flex-col">
         <div className="border-border flex shrink-0 items-center gap-2 border-b p-4">
-          <form {...formProps()} role="search" className="flex flex-1 items-center gap-2">
+          <form
+            {...formProps({ onNavigate: openSearchPage })}
+            role="search"
+            className="flex flex-1 items-center gap-2"
+          >
             <label htmlFor="predictive-search-q" className="sr-only">
               {content.search.label}
             </label>
             <input
+              ref={inputRef}
               id="predictive-search-q"
               type="search"
               {...register("query")}
@@ -133,8 +158,10 @@ function PredictiveSearchDialogInner({
         {state.result.items.products.length > 0 ? (
           <div className="border-border shrink-0 border-t p-4">
             <Link
-              href={`/search?q=${encodeURIComponent(state.result.term)}`}
-              onClick={onClose}
+              {...getSearchLinkProps(
+                getSearchResultUrl({ baseUrl: "/search", term: state.result.term }),
+                { onNavigate: openSearchPage },
+              )}
               className="rounded-button button-secondary inline-flex h-11 w-full items-center justify-center px-4 text-sm font-medium no-underline"
             >
               View all results
@@ -186,25 +213,27 @@ function PredictiveBody({
         const price = variant?.price ?? null;
         return (
           <li key={product.id} role="listitem">
-            <Link
-              href={href}
-              onClick={onNavigate}
-              className="hover:bg-surface-secondary flex items-center gap-3 rounded p-2 no-underline"
-            >
-              {image ? (
-                <img
-                  src={shopifyImageUrl(image.url, { width: 64 })}
-                  alt={image.altText ?? product.title}
-                  className="size-12 rounded object-cover"
-                />
-              ) : null}
-              <span className="flex flex-col">
-                <span className="type-body-sm text-on-surface font-medium">{product.title}</span>
-                {price ? (
-                  <span className="text-on-surface-secondary text-sm">{formatPrice(price)}</span>
+            <ProductView product={product} context="search" className="block">
+              <Link
+                href={href}
+                onClick={onNavigate}
+                className="hover:bg-surface-secondary flex items-center gap-3 rounded p-2 no-underline"
+              >
+                {image ? (
+                  <img
+                    src={shopifyImageUrl(image.url, { width: 64 })}
+                    alt={image.altText ?? product.title}
+                    className="size-12 rounded object-cover"
+                  />
                 ) : null}
-              </span>
-            </Link>
+                <span className="flex flex-col">
+                  <span className="type-body-sm text-on-surface font-medium">{product.title}</span>
+                  {price ? (
+                    <span className="text-on-surface-secondary text-sm">{formatPrice(price)}</span>
+                  ) : null}
+                </span>
+              </Link>
+            </ProductView>
           </li>
         );
       })}

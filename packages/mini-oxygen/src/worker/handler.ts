@@ -4,12 +4,15 @@ export type MiniOxygenHandlerEnv = {
   entry: Service;
   assets?: Service;
   hook?: Service;
+  exceptions?: Service;
   staticAssetExtensions?: string[];
   oxygenHeadersMap: Record<string, string>;
+  omitSecFetchModeHeader?: string;
+  omitSecFetchModeToken?: string;
 };
 
 export function getMiniOxygenHandlerScript() {
-  return `export default { fetch: ${miniOxygenHandler} }\n${withRequestHook}`;
+  return `export default { fetch: ${miniOxygenHandler}, tail: ${miniOxygenTail} }\n${withRequestHook}`;
 }
 
 /**
@@ -26,6 +29,17 @@ async function miniOxygenHandler(
   context: ExecutionContext,
 ) {
   const {pathname} = new URL(request.url);
+  const incomingHeaders = Object.fromEntries(request.headers.entries());
+
+  if (env.omitSecFetchModeHeader) {
+    if (
+      env.omitSecFetchModeToken &&
+      incomingHeaders[env.omitSecFetchModeHeader] === env.omitSecFetchModeToken
+    ) {
+      delete incomingHeaders['sec-fetch-mode'];
+    }
+    delete incomingHeaders[env.omitSecFetchModeHeader];
+  }
 
   if (env.assets && env.staticAssetExtensions && request.method === 'GET') {
     const staticAssetExtensions = new Set(env.staticAssetExtensions);
@@ -40,7 +54,7 @@ async function miniOxygenHandler(
       const response = await env.assets.fetch(
         new Request(request.url, {
           signal: request.signal,
-          headers: request.headers,
+          headers: incomingHeaders,
         }),
       );
 
@@ -58,7 +72,7 @@ async function miniOxygenHandler(
     headers: {
       'request-id': crypto.randomUUID(),
       ...env.oxygenHeadersMap,
-      ...Object.fromEntries(request.headers.entries()),
+      ...incomingHeaders,
       traceparent,
     },
   } satisfies RequestInit;
@@ -75,6 +89,36 @@ async function miniOxygenHandler(
         context,
       })
     : handleRequest();
+}
+
+type TailEvent = {
+  exceptions?: Array<{
+    name?: string;
+    message?: string;
+    stack?: string;
+    timestamp?: number;
+  }>;
+};
+
+// This function is stringified and runs in the routing worker;
+// do not reference anything from the outer scope here.
+async function miniOxygenTail(
+  events: TailEvent[],
+  env: MiniOxygenHandlerEnv,
+) {
+  if (!env.exceptions) return;
+
+  const exceptions = events.flatMap((event) => event.exceptions ?? []);
+  if (exceptions.length === 0) return;
+
+  try {
+    await env.exceptions.fetch('http://localhost', {
+      method: 'POST',
+      body: JSON.stringify(exceptions),
+    });
+  } catch {
+    // Ignore errors when the runtime is shutting down.
+  }
 }
 
 type RequestHookOptions = {

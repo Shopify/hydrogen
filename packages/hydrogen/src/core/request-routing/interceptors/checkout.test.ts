@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../../../client/client";
 import { configureLogging } from "../../logging";
@@ -99,7 +99,7 @@ function createTestSessionManager(request: Request) {
 }
 
 describe("handleCheckoutRedirect", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   afterEach(() => {
     configureLogging({});
@@ -318,7 +318,7 @@ describe("handleCheckoutRedirect", () => {
 });
 
 describe("handleBuyPermalinkRedirect", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn();

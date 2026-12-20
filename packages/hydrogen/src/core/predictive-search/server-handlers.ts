@@ -7,7 +7,7 @@ import type {
   SearchableField,
 } from "../../graphql/generated/storefront-api-types";
 import { getLogger } from "../logging";
-import { createProxyResponseHeaders } from "../request-routing/interceptors/proxy";
+import { createStorefrontRouteResponseHeaders } from "../request-routing/interceptors/proxy";
 import {
   RATE_LIMITED_STATUS,
   createRateLimitResponseHeaders,
@@ -129,6 +129,8 @@ export type PredictiveSearchDataFromHandlers<
  * Route path, custom fragments, and default search settings for the predictive search route.
  *
  * A request overrides a default search setting with a URL parameter of the same name.
+ * `createPredictiveSearchServerHandlers` throws for `fragments` with `@defer`, which the route can't
+ * stream.
  */
 export interface CreatePredictiveSearchServerHandlersOptions extends CreatePredictiveSearchQueriesOptions {
   /** Route path that the GET handler serves. Defaults to `/api/predictive-search`. */
@@ -157,7 +159,7 @@ export interface CreatePredictiveSearchServerHandlersOptions extends CreatePredi
  * An invalid setting value or a failed Storefront API query returns HTTP status `400` with a JSON body of `{error: {code, message}}`. The `code` value is `invalid_predictive_search_request`.
  * With `rateLimitHandling: "response"`, Storefront API rate limits return status `429` with the same error code, `Cache-Control: no-store`, and a valid `Retry-After` header. The body never includes the upstream response.
  * The route logs the original error of a failed Storefront API query once, at `error` level through Hydrogen's logger. An invalid setting value isn't logged.
- * A successful response forwards the Storefront API response headers except the content encoding, content length, and server timing headers.
+ * A successful response forwards the Storefront API response headers except the content encoding, content length, server timing, and `Set-Cookie` headers. Storefront API cookies reach the browser only through `requestContext.applyResponseHeaders()`, which keeps them off `GET` responses.
  *
  * @publicDocs
  */
@@ -175,6 +177,12 @@ export function createPredictiveSearchServerHandlers(
   const queries = options.fragments
     ? makePredictiveSearchQueries(options)
     : predictiveSearchQueries;
+  // The route answers with JSON, which can't carry a deferred field's promise.
+  if (queries.predictiveSearch.includes("@defer")) {
+    throw new Error(
+      "createPredictiveSearchServerHandlers doesn't stream @defer: the route answers with JSON, so a deferred field would reach the browser empty. Remove @defer from the fragments.",
+    );
+  }
   const handler = createCallableRouteHandler(
     options.path ?? PREDICTIVE_SEARCH_API_PATH,
     PREDICTIVE_SEARCH_GET_METHOD,
@@ -204,7 +212,7 @@ async function handleGet(
     return {
       type: "json",
       data: result.data,
-      headers: createProxyResponseHeaders(result.headers),
+      headers: createStorefrontRouteResponseHeaders(result.headers),
     };
   } catch (error) {
     // The route returns these failures as results, so the framework's error reporting never sees

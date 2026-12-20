@@ -2,7 +2,7 @@ import { getSupportedLocales } from "../../i18n/define";
 import { getLocaleHostname } from "../../i18n/locale";
 import { resolveSupportedLocale } from "../../i18n/match";
 import type { ShopifyI18n, ShopifyLocale } from "../../i18n/types";
-import { DEFAULT_STANDARD_ROUTES } from "../../standard-routes/defaults";
+import { withDefaultRouteTemplates } from "../../standard-routes/defaults";
 import type { ShopifyRouteTemplates, StandardRouteName } from "../../standard-routes/types";
 import { HYDROGEN_MANIFEST_PATH } from "../../url";
 import type { HydrogenRouteInterceptor } from "../route-types";
@@ -73,29 +73,9 @@ function buildHydrogenManifest(
 ): HydrogenManifest {
   return {
     version: MANIFEST_VERSION,
-    routes: routeTemplates ? buildRoutes(routeTemplates) : null,
+    // Copies only the known routes: the manifest is public, so nothing else on the object may leak.
+    routes: routeTemplates ? withDefaultRouteTemplates(routeTemplates) : null,
     i18n: i18n ? buildI18n(i18n) : null,
-  };
-}
-
-// Allowlists known route names and own string values: templates are only type-checked, and the
-// manifest is public, so nothing else on the object may leak into it.
-function buildRoutes(routeTemplates: ShopifyRouteTemplates): Record<StandardRouteName, string> {
-  const route = (name: StandardRouteName): string => {
-    const template = Object.hasOwn(routeTemplates, name) ? routeTemplates[name] : undefined;
-    return typeof template === "string" ? template : DEFAULT_STANDARD_ROUTES[name][0];
-  };
-  return {
-    product: route("product"),
-    collection: route("collection"),
-    collectionList: route("collectionList"),
-    page: route("page"),
-    policy: route("policy"),
-    blog: route("blog"),
-    article: route("article"),
-    productInCollection: route("productInCollection"),
-    cart: route("cart"),
-    search: route("search"),
   };
 }
 

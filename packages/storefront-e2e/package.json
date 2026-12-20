@@ -8,7 +8,7 @@
     "test": "pnpm run test:unit",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test",
-    "test:unit": "vitest run src/runtime-config.test.ts"
+    "test:unit": "vitest run src"
   },
   "dependencies": {
     "@shopify/hydrogen": "workspace:*"
@@ -17,6 +17,6 @@
     "@playwright/test": "^1.57.0",
     "@types/node": "^25.8.0",
     "typescript": "catalog:",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   }
 }

@@ -1,6 +1,15 @@
 export type { RedirectOptions } from "./request-routing/handle-shopify-redirects";
-export { createShopifyRouteTemplates, defineShopifyRouteTemplates } from "./standard-routes/index";
-export type { ShopifyRouteTemplates } from "./standard-routes/index";
+export {
+  createShopifyRouteTemplates,
+  defineShopifyRouteTemplates,
+  getStandardRoute,
+} from "./standard-routes/index";
+export type {
+  ShopifyRouteTemplates,
+  StandardRouteHandles,
+  StandardRouteName,
+  StandardRouteOptions,
+} from "./standard-routes/index";
 export {
   defineShopifyI18n,
   getHtmlLang,
@@ -27,6 +36,12 @@ export type {
 } from "./i18n/index";
 export { handleShopifyRedirects } from "./request-routing/handle-shopify-redirects";
 export { handleShopifyRoutes } from "./request-routing/handle-shopify-routes";
+export { createAppProxyServerHandlers } from "./app-proxy";
+export type {
+  AppProxyPrefix,
+  AppProxyServerHandlers,
+  CreateAppProxyServerHandlersOptions,
+} from "./app-proxy";
 export { createShopifyRouteHandler } from "./request-routing/registered-routes";
 export type {
   CallableRouteHandler,
@@ -38,6 +53,7 @@ export type {
   ShopifyRouteHandlerResult,
   ShopifyRouteJsonResult,
   ShopifyRouteRedirectResult,
+  ShopifyRouteResponseResult,
   ShopifyRedirectStatus,
 } from "./request-routing/registered-routes";
 export { createStorefrontClient } from "../client/client";
@@ -76,6 +92,7 @@ export type {
   StorefrontApi,
   StorefrontClient,
   StorefrontClientOptions,
+  StorefrontDeferredResult,
   StorefrontGraphql,
   StorefrontGraphqlOptions,
   StorefrontGraphqlResult,
@@ -173,6 +190,7 @@ export {
   renderShopifyScriptTags,
   getShopifyScriptHashes,
 } from "./shopify-scripts/index";
+export { VIEW_EVENT_TAG_NAME } from "./shopify-scripts/view-event-element";
 export type {
   ShopifyRoutesOptions,
   ShopifyScriptsAnalyticsConfig,
@@ -186,12 +204,15 @@ export type {
 
 export { createCollectionReconciler, createCollectionStore } from "./collection";
 export type {
+  CollectionActionOptions,
   CollectionActions,
   CollectionReconciler,
   CollectionData,
+  CollectionHistoryStrategy,
   CollectionStore,
   CreateCollectionStoreOptions,
   ReconcilerCallbacks,
+  SearchCollectionData,
   AvailableFilter,
   AvailableFilterValue,
   CollectionState,
@@ -211,6 +232,14 @@ export {
   parseCollectionParams,
   parseSortByValue,
   serializeCollectionParams,
+} from "./collection";
+export { getCollectionViewAttributes } from "./collection";
+export type { CollectionViewCollection, CollectionViewOptions } from "./collection";
+export { createCollectionController } from "./collection";
+export type {
+  CollectionController,
+  CollectionControllerStore,
+  CreateCollectionControllerOptions,
 } from "./collection";
 
 export {
@@ -232,6 +261,8 @@ export type {
 export { buildProductSelectionSearchParams } from "./product";
 export type { ProductSelectionLinkStyle } from "./product";
 export { getSelectedProductOptions } from "./product";
+export { getProductViewAttributes } from "./product";
+export type { ProductViewOptions, ProductViewProduct } from "./product";
 export type {
   ProductInput,
   ProductAddToCartProps,
@@ -264,6 +295,7 @@ export {
   createPredictiveSearchStore,
   getPredictiveSearchFormAttributes,
   getPredictiveSearchItemUrl,
+  getSearchLinkProps,
   getSearchResultUrl,
   makePredictiveSearchQueries,
   queryPredictiveSearch,
@@ -293,6 +325,7 @@ export type {
   PredictiveSearchStatus,
   PredictiveSearchStore,
   QueryPredictiveSearchOptions,
+  SearchLinkProps,
   SearchResultUrlOptions,
 } from "./predictive-search";
 

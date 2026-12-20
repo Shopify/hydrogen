@@ -56,11 +56,17 @@ export function CollectionBrowser(props: Props) {
     <CollectionProvider
       // dataSearch is the server-committed search string for the loaded products.
       // urlSearch is the live browser URL and can be ahead during transitions.
-      data={{ handle: props.handle, dataSearch: props.dataSearch }}
+      // productsCount is the number of products that the page shows.
+      data={{
+        id: props.id,
+        handle: props.handle,
+        productsCount: props.products.length,
+        dataSearch: props.dataSearch,
+      }}
       urlSearch={urlSearch}
-      onChange={(search) => {
+      onChange={(search, strategy) => {
         const href = `${pathname}${search}`;
-        if (urlSearch) router.replace(href, { scroll: false });
+        if (strategy === "replace") router.replace(href, { scroll: false });
         else router.push(href, { scroll: false });
         router.refresh();
       }}
@@ -95,21 +101,25 @@ This helper is only an adapter from Storefront API `FilterValue.input` to Hydrog
 
 ## Search Pages
 
-Use the same component with a discriminated `mode`:
+Use the same component with a discriminated `mode`. Search pages pass no handle:
 
 ```tsx
-const handle = props.mode === "collection" ? props.handle : `search:${props.term}`;
+const data =
+  props.mode === "collection"
+    ? { id: props.id, handle: props.handle, productsCount: props.products.length, dataSearch: props.dataSearch }
+    : { totalCount: props.term ? props.totalCount : undefined, dataSearch: props.dataSearch };
 ```
 
 For search forms:
 
-- Render a separate search form with `name="q"`.
-- Inside the filter/sort form, include `<input type="hidden" name="q" value={term} />`.
+- Render the search box inside the provider as a `formProps()` form with `<input name="q">`. The store owns the term.
+- Inside the filter/sort form, include `{state.query ? <input type="hidden" name="q" value={state.query} /> : null}`, with `state` from `useCollection()`.
+- When a filtered search has no results, keep the filter form and the active filter chips on the page, so the customer can clear the filters. Check the filters of the loader data (`parseCollectionParams(new URLSearchParams(props.dataSearch)).filters`), not the store state, which changes before the new results load.
 - Use `SEARCH_SORT_OPTIONS` with `RELEVANCE` and `PRICE`; do not offer collection-only sorts.
 
 ## Links And Clear URLs
 
-Use `next/link` for clear links and active filter chips. If a removal URL is `"?"`, link to the base pathname. For search pages, preserve `q` when removing filters.
+Use `next/link` for clear links and active filter chips. If a removal URL is `"?"`, link to the base pathname. For search pages, preserve `q` when removing filters. On a plain click, run the store action as the chip rule in SKILL.md says (see `ActiveFilterChip` in the React reference).
 
 ## Gotchas
 

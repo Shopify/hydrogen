@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { createStorefrontClient } from "../../client/client";
+import { gql } from "../../graphql";
 import { configureLogging } from "../logging";
 import { createShopifyRequestContext } from "../request-context";
 import { handleShopifyRoutes as handleShopifyRoutesImpl } from "../request-routing/handle-shopify-routes";
@@ -95,7 +96,7 @@ function parseGraphqlVariables(fetchCall: unknown[]) {
 }
 
 describe("createPredictiveSearchServerHandlers", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = vi.fn();
@@ -115,6 +116,16 @@ describe("createPredictiveSearchServerHandlers", () => {
       expect(handlers.get.method).toBe("GET");
     });
 
+    it("throws for fragments with @defer, which the route can't stream", () => {
+      const product = gql(
+        `fragment PredictiveSearchProductFragment on Product { __typename ... @defer { vendor } }`,
+      );
+
+      expect(() => createPredictiveSearchServerHandlers({ fragments: { product } })).toThrow(
+        "createPredictiveSearchServerHandlers doesn't stream @defer",
+      );
+    });
+
     it("returns predictive search data directly from get", async () => {
       const headers = new Headers({
         "x-request-id": "123",
@@ -123,6 +134,10 @@ describe("createPredictiveSearchServerHandlers", () => {
         "cache-control": "public, s-maxage=600",
         "cdn-cache-control": "public, s-maxage=600",
       });
+      headers.append(
+        "set-cookie",
+        "_shopify_essential=refreshed-session; Path=/; HttpOnly; Secure",
+      );
       mockFetch.mockResolvedValueOnce(mockGqlResponse({ predictiveSearch: MOCK_ITEMS }, headers));
       const request = createPredictiveSearchRequest();
       const handlers = createPredictiveSearchServerHandlers();
@@ -141,6 +156,29 @@ describe("createPredictiveSearchServerHandlers", () => {
       expect(new Headers(result.headers).get("server-timing")).toBeNull();
       expect(new Headers(result.headers).get("cache-control")).toBe("public, s-maxage=600");
       expect(new Headers(result.headers).get("cdn-cache-control")).toBe("public, s-maxage=600");
+      expect(new Headers(result.headers).getSetCookie()).toEqual([]);
+    });
+  });
+
+  describe("response headers", () => {
+    it("keeps Shopify cookies off the response so it stays cacheable", async () => {
+      const headers = new Headers({ "cache-control": "public, s-maxage=600" });
+      headers.append(
+        "set-cookie",
+        "_shopify_essential=refreshed-session; Path=/; HttpOnly; Secure",
+      );
+      mockFetch.mockResolvedValueOnce(mockGqlResponse({ predictiveSearch: MOCK_ITEMS }, headers));
+
+      const result = await handlePredictiveSearchRequest(
+        new Request("https://my-app.com/api/predictive-search?q=snow", {
+          headers: { cookie: "_shopify_essential=existing-session" },
+        }),
+      );
+
+      assert(result, "expected a response");
+      expect(result.status).toBe(200);
+      expect(result.headers.getSetCookie()).toEqual([]);
+      expect(result.headers.get("cache-control")).toBe("public, s-maxage=600");
     });
   });
 

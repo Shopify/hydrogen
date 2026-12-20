@@ -2,7 +2,7 @@ import type { AgentResult, Stagehand } from "@browserbasehq/stagehand";
 import type { Page } from "playwright-core";
 
 import { errorMessage, untilAborted, within } from "../async.ts";
-import type { ModelConfig } from "./model-config.ts";
+import { redactKey, type ModelConfig } from "./model-config.ts";
 
 /** Guest-shopper rules: overlays such as cookie banners and dialogs, and pages that update slowly. */
 const SYSTEM_PROMPT = [
@@ -27,11 +27,6 @@ const DETACH_TIMEOUT_MS = 2_000;
 /** Stagehand 3.7.3 returns, not throws, runtime failures with this message prefix. */
 const FAILURE_PREFIX = "Failed to execute task:";
 
-/** The stop reason of the tests that the command stops at the first add event. */
-export const STOPPED_AT_ADD = "Stopped by the command after the add event.";
-/** The stop reason of `change-quantity-and-remove`: the command stops it after the cart changes. */
-export const STOPPED_AFTER_CART_CHANGES = "Stopped by the command after the cart changes.";
-
 /** What the agent run reports. It feeds the `agent` field of the result, never the verdict. */
 export type AgentOutcome =
   | { completed: true; summary: string }
@@ -45,6 +40,31 @@ export type AgentOutcome =
       message?: string;
     };
 
+/**
+ * One finished agent step: the model's own text and the tool captions, not tool results. The text
+ * can still quote what the page showed.
+ */
+export type AgentStep = {
+  /** The 1-based number of the step in the agent run. */
+  step: number;
+  /** The model's own text of the step, with the model key redacted. Empty when it has none. */
+  text: string;
+  /**
+   * One caption for each tool call: the tool name and one argument, with whitespace collapsed,
+   * redacted.
+   */
+  actions: string[];
+};
+
+/** What one agent run returns: its outcome, and each finished step. */
+export type AgentRun = {
+  outcome: AgentOutcome;
+  /** True when the run ended with an agent or model failure: a thrown error or a failure result. */
+  failed?: true;
+  /** Every step, in step order, recorded until the run returned. */
+  steps: AgentStep[];
+};
+
 export type AgentRunInput = {
   /** The page the agent works on. */
   page: Page;
@@ -55,16 +75,18 @@ export type AgentRunInput = {
   interrupt: AbortSignal;
   /** When it aborts, `run` returns at once with `stopReason` and does not throw. */
   stop: AbortSignal;
-  /**
-   * The `reason` of the outcome when `stop` aborts, such as {@link STOPPED_AT_ADD} or
-   * {@link STOPPED_AFTER_CART_CHANGES}.
-   */
+  /** The `reason` of the outcome when `stop` aborts. Each test has its own. */
   stopReason: string;
+  /**
+   * Optional. Called synchronously after each finished step, until `run` returns. It must not
+   * block: the agent loop waits for it.
+   */
+  onStep?: (step: AgentStep) => void;
 };
 
 export interface StagehandAgent {
   /** Runs the task once. The run has its own step limit and deadline. */
-  run(input: AgentRunInput): Promise<AgentOutcome>;
+  run(input: AgentRunInput): Promise<AgentRun>;
   /**
    * Closes Stagehand's CDP connection and resolves only after the socket closed, so Stagehand
    * can no longer drive the browser. Rejects when that is not confirmed in time. The browser
@@ -105,16 +127,41 @@ export async function attachStagehand(cdpUrl: string): Promise<StagehandAgent> {
   };
 }
 
-async function runTask(
+/** An interrupt rejects. Every other end, also a stop or the deadline, returns the steps so far. */
+async function runTask(stagehand: Stagehand, input: AgentRunInput): Promise<AgentRun> {
+  const steps: AgentStep[] = [];
+  let open = true;
+  // A step that Stagehand finishes after the return is not reported, and a failing callback never
+  // changes the run.
+  const notifyStep = (step: AgentStep): void => {
+    if (!open) return;
+    try {
+      input.onStep?.(step);
+    } catch {
+      // The report must never change the run.
+    }
+  };
+  try {
+    const end = await runSteps(stagehand, input, steps, notifyStep);
+    // A copy: a step that Stagehand finishes after the return is not kept.
+    return { ...end, steps: [...steps] };
+  } finally {
+    open = false;
+  }
+}
+
+async function runSteps(
   stagehand: Stagehand,
   { page, task, model, interrupt, stop, stopReason }: AgentRunInput,
-): Promise<AgentOutcome> {
+  stepTexts: AgentStep[],
+  notifyStep: (step: AgentStep) => void,
+): Promise<Omit<AgentRun, "steps">> {
   const deadline = AbortSignal.timeout(RUN_DEADLINE_MS);
   // Stagehand passes this signal to the model calls of the agent loop. The race below returns at
   // once; the caller then detaches Stagehand. A tool call still in flight can finish before the
   // detach is confirmed, and cannot act after it.
   const signal = AbortSignal.any([interrupt, stop, deadline]);
-  const redact = (text: string) => text.replaceAll(model.apiKey, "[redacted]");
+  const redact = (text: string) => redactKey(text, model.apiKey);
   const modelOptions = {
     modelName: model.modelName,
     apiKey: model.apiKey,
@@ -122,7 +169,7 @@ async function runTask(
     baseURL: model.baseURL,
     headers: { ...model.headers },
   };
-  let steps = 0;
+  let stepCount = 0;
   let lastStepCutOff = false;
   let result: AgentResult;
   try {
@@ -142,7 +189,12 @@ async function runTask(
         signal,
         callbacks: {
           onStepFinish: (step) => {
-            steps += 1;
+            stepCount += 1;
+            const text = redact(stepText(step.text, step.toolCalls));
+            const actions = step.toolCalls.map((call) => redact(actionCaption(call)));
+            const finished = { step: stepCount, text, actions };
+            stepTexts.push(finished);
+            notifyStep(finished);
             // Stagehand stops the loop itself after a step that calls `done`.
             lastStepCutOff =
               step.toolCalls.length > 0 && !step.toolCalls.some((call) => call.toolName === "done");
@@ -153,25 +205,97 @@ async function runTask(
     );
   } catch (error) {
     interrupt.throwIfAborted();
-    if (stop.aborted) return notCompleted(stopReason);
+    if (stop.aborted) return { outcome: notCompleted(stopReason) };
     if (deadline.aborted) {
-      return notCompleted(`The agent did not finish in ${RUN_DEADLINE_MS} ms.`);
+      return { outcome: notCompleted(`The agent did not finish in ${RUN_DEADLINE_MS} ms.`) };
     }
-    return notCompleted(redact(`The agent failed: ${errorMessage(error)}`));
+    return {
+      outcome: notCompleted(redact(`The agent failed: ${errorMessage(error)}`)),
+      failed: true,
+    };
   }
   const message = redact(result.message);
   // The loop was cut off while the agent still wanted to act.
-  if (steps >= MAX_STEPS && lastStepCutOff) {
-    return notCompleted(`The agent reached the ${MAX_STEPS}-step limit.`, message);
+  if (stepCount >= MAX_STEPS && lastStepCutOff) {
+    return { outcome: notCompleted(`The agent reached the ${MAX_STEPS}-step limit.`, message) };
   }
   if (result.message.startsWith(FAILURE_PREFIX)) {
     const cause = errorMessage(result.message.slice(FAILURE_PREFIX.length));
-    return notCompleted(redact(`The agent failed: ${cause}`), message);
+    return { outcome: notCompleted(redact(`The agent failed: ${cause}`), message), failed: true };
   }
   if (!confirmsCompletion(result)) {
-    return notCompleted("The agent did not confirm that it completed the task.", message);
+    return {
+      outcome: notCompleted("The agent did not confirm that it completed the task.", message),
+    };
   }
-  return { completed: true, summary: message };
+  return { outcome: { completed: true, summary: message } };
+}
+
+/** The one argument of each Stagehand 3.7.3 tool that the step caption shows. */
+const CAPTION_ARGS: ReadonlyMap<string, string> = new Map([
+  ["act", "action"],
+  ["click", "describe"],
+  ["type", "describe"],
+  ["keys", "value"],
+  ["scroll", "direction"],
+  ["extract", "instruction"],
+]);
+/** Plain captions for the Stagehand 3.7.3 tools that only read the page. */
+const PLAIN_CAPTIONS: ReadonlyMap<string, string> = new Map([
+  ["ariaTree", "read the page text"],
+  ["screenshot", "looked at the page"],
+]);
+
+/**
+ * The tool name and its one caption argument, such as `act: click the Add to cart button`, or a
+ * plain caption such as `waited 1.5s`. Not the text that `type`, or `keys` with `method: "type"`,
+ * types, and not the tool result.
+ */
+function actionCaption({ toolName, input }: { toolName: string; input: unknown }): string {
+  const plain = PLAIN_CAPTIONS.get(toolName);
+  if (plain !== undefined) return plain;
+  const arg = (key: string): unknown =>
+    typeof input === "object" && input !== null ? Reflect.get(input, key) : undefined;
+  if (toolName === "wait") {
+    const timeMs = arg("timeMs");
+    return typeof timeMs === "number" && Number.isFinite(timeMs) && timeMs >= 0
+      ? `waited ${timeMs / 1000}s`
+      : toolName;
+  }
+  if (toolName === "keys" && arg("method") === "type") return "keys: type";
+  const key = CAPTION_ARGS.get(toolName);
+  const value = key === undefined ? undefined : arg(key);
+  return typeof value === "string" || typeof value === "number"
+    ? `${toolName}: ${String(value).replaceAll(/\s+/g, " ").trim()}`
+    : toolName;
+}
+
+/** The tool arguments of Stagehand 3.7.3 that hold the model's own reasoning. */
+const REASONING_ARGS: ReadonlyMap<string, string> = new Map([
+  ["think", "reasoning"],
+  ["done", "reasoning"],
+  ["navback", "reasoningText"],
+]);
+
+/**
+ * The model's own text of one step: its text, then the reasoning arguments of its tool calls,
+ * one per line. Not the tool results, which can hold page content.
+ */
+function stepText(
+  text: string,
+  toolCalls: ReadonlyArray<{ toolName: string; input: unknown }>,
+): string {
+  const parts = [text];
+  for (const { toolName, input } of toolCalls) {
+    const key = REASONING_ARGS.get(toolName);
+    if (key === undefined || typeof input !== "object" || input === null) continue;
+    const value: unknown = Reflect.get(input, key);
+    if (typeof value === "string") parts.push(value);
+  }
+  return parts
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .join("\n");
 }
 
 /**

@@ -38,6 +38,17 @@ class MemoryWebCache implements Pick<Cache, "match" | "put" | "delete"> {
   }
 }
 
+class SharedWebCache extends MemoryWebCache {
+  async put(request: Request, response: Response) {
+    const directives = (response.headers.get("cache-control") ?? "")
+      .split(",")
+      .map((directive) => directive.trim().toLowerCase());
+    if (directives.includes("private")) return;
+
+    await super.put(request, response);
+  }
+}
+
 class SlowSetKeyValueCache extends MemoryKeyValueCache {
   readonly setDeferred = Promise.withResolvers<void>();
 
@@ -198,6 +209,36 @@ describe("createRunWithCache", () => {
     });
   });
 
+  it("never serves a private result to another caller from a Web Cache that refuses private responses", async () => {
+    const cache = new SharedWebCache();
+    const waitUntil = vi.fn();
+    const runWithCache = createRunWithCache({ cache, waitUntil });
+    const run = vi.fn(async (caller: string) => ({ data: { caller }, shouldCache: true }));
+    const privateStrategy = CacheStrategy({ mode: "private", maxAge: 60 });
+    const publicStrategy = CacheStrategy({ mode: "public", maxAge: 60 });
+
+    await expect(
+      runWithCache({ key: "account", strategy: privateStrategy }, () => run("first")),
+    ).resolves.toEqual({ data: { caller: "first" }, cacheStatus: "miss" });
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+
+    await expect(
+      runWithCache({ key: "account", strategy: privateStrategy }, () => run("second")),
+    ).resolves.toEqual({ data: { caller: "second" }, cacheStatus: "miss" });
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(cache.store.size).toBe(0);
+
+    await runWithCache({ key: "catalog", strategy: publicStrategy }, () => run("first"));
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+
+    await expect(
+      runWithCache({ key: "catalog", strategy: publicStrategy }, () => run("second")),
+    ).resolves.toEqual({ data: { caller: "first" }, cacheStatus: "hit" });
+    expect(cache.store.size).toBe(1);
+  });
+
   it("ignores malformed envelopes without a strategy", async () => {
     const cache = new MemoryKeyValueCache();
     const runWithCache = createRunWithCache({ cache });
@@ -276,23 +317,18 @@ describe("createRunWithCache", () => {
     ).rejects.toThrow("runWithCache callback must return {data, shouldCache}.");
   });
 
-  it("serves stale data and schedules background revalidation for stale hits", async () => {
+  it("serves stale data and schedules one revalidation for concurrent stale hits", async () => {
     const cache = new MemoryKeyValueCache();
     const waitUntil = vi.fn();
     const runWithCache = createRunWithCache({ cache, waitUntil });
-    const firstRevalidation = Promise.withResolvers<{
-      data: { value: string };
-      shouldCache: boolean;
-    }>();
-    const secondRevalidation = Promise.withResolvers<{
+    const revalidation = Promise.withResolvers<{
       data: { value: string };
       shouldCache: boolean;
     }>();
     const run = vi
       .fn()
       .mockResolvedValueOnce({ data: { value: "first" }, shouldCache: true })
-      .mockReturnValueOnce(firstRevalidation.promise)
-      .mockReturnValueOnce(secondRevalidation.promise);
+      .mockReturnValueOnce(revalidation.promise);
 
     await runWithCache({ key: "stale", strategy }, run);
     await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
@@ -307,20 +343,227 @@ describe("createRunWithCache", () => {
       { data: { value: "first" }, cacheStatus: "hit" },
     ]);
 
-    expect(waitUntil).toHaveBeenCalledTimes(3);
-    firstRevalidation.resolve({ data: { value: "second" }, shouldCache: true });
-    secondRevalidation.resolve({ data: { value: "second" }, shouldCache: true });
+    expect(waitUntil).toHaveBeenCalledTimes(2);
+    revalidation.resolve({ data: { value: "second" }, shouldCache: true });
     await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
-    expect(run.mock.calls).toEqual([
-      [{ background: false }],
-      [{ background: true }],
-      [{ background: true }],
-    ]);
+    expect(run.mock.calls).toEqual([[{ background: false }], [{ background: true }]]);
 
     await expect(runWithCache({ key: "stale", strategy }, run)).resolves.toEqual({
       data: { value: "second" },
       cacheStatus: "hit",
     });
+  });
+
+  it("shares the refresh lock across runners that wrap the same store", async () => {
+    const store = new MemoryKeyValueCache();
+    // A new cache object per request over the same store, as `caches.open` gives.
+    const wrap = () => ({
+      get: (key: string) => store.get(key),
+      set: (key: string, value: unknown, options?: Parameters<KeyValueCacheLike["set"]>[2]) =>
+        store.set(key, value, options),
+      delete: (key: string) => store.delete(key),
+    });
+    const waitUntil = vi.fn();
+    await createRunWithCache({ cache: wrap(), waitUntil })(
+      { key: "shared", strategy },
+      async () => ({ data: { value: "first" }, shouldCache: true }),
+    );
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    waitUntil.mockClear();
+
+    vi.advanceTimersByTime(2000);
+    const refresh = Promise.withResolvers<{ data: { value: string }; shouldCache: boolean }>();
+    const run = vi.fn().mockReturnValueOnce(refresh.promise);
+    await createRunWithCache({ cache: wrap(), waitUntil })({ key: "shared", strategy }, run);
+    await createRunWithCache({ cache: wrap(), waitUntil })({ key: "shared", strategy }, run);
+    await createRunWithCache({ cache: wrap(), waitUntil })({ key: "shared", strategy }, run);
+
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    refresh.resolve({ data: { value: "second" }, shouldCache: true });
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    expect(run.mock.calls).toEqual([[{ background: true }]]);
+  });
+
+  it("lets a new refresh start once a stuck refresh's lock expires", async () => {
+    const cache = new MemoryKeyValueCache();
+    const waitUntil = vi.fn();
+    const runWithCache = createRunWithCache({ cache, waitUntil });
+    const longStale = CacheStrategy.short({ maxAge: 1, staleWhileRevalidate: 300 });
+    await runWithCache({ key: "stuck", strategy: longStale }, async () => ({
+      data: { value: "first" },
+      shouldCache: true,
+    }));
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    waitUntil.mockClear();
+
+    vi.advanceTimersByTime(2000);
+    const stuck = vi.fn().mockReturnValueOnce(new Promise(() => {}));
+    await runWithCache({ key: "stuck", strategy: longStale }, stuck);
+    await runWithCache({ key: "stuck", strategy: longStale }, stuck);
+    expect(stuck).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(31_000);
+    waitUntil.mockClear();
+    const next = vi.fn().mockResolvedValue({ data: { value: "third" }, shouldCache: true });
+    await runWithCache({ key: "stuck", strategy: longStale }, next);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    expect(next).toHaveBeenCalledWith({ background: true });
+  });
+
+  it("does not let a late-settling expired refresh clear a newer refresh's lock", async () => {
+    const cache = new MemoryKeyValueCache();
+    const waitUntil = vi.fn();
+    const runWithCache = createRunWithCache({ cache, waitUntil });
+    const longStale = CacheStrategy.short({ maxAge: 1, staleWhileRevalidate: 300 });
+    await runWithCache({ key: "late-settle", strategy: longStale }, async () => ({
+      data: { value: "first" },
+      shouldCache: true,
+    }));
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    waitUntil.mockClear();
+
+    vi.advanceTimersByTime(2000);
+    const firstRefresh = Promise.withResolvers<{ data: { value: string }; shouldCache: boolean }>();
+    const secondRefresh = Promise.withResolvers<{
+      data: { value: string };
+      shouldCache: boolean;
+    }>();
+    const run = vi
+      .fn()
+      .mockReturnValueOnce(firstRefresh.promise)
+      .mockReturnValueOnce(secondRefresh.promise);
+
+    await runWithCache({ key: "late-settle", strategy: longStale }, run);
+    const firstScheduled = waitUntil.mock.calls[0]?.[0];
+
+    vi.advanceTimersByTime(31_000);
+    await runWithCache({ key: "late-settle", strategy: longStale }, run);
+    expect(waitUntil).toHaveBeenCalledTimes(2);
+    const secondScheduled = waitUntil.mock.calls[1]?.[0];
+
+    // Resolve the expired first refresh while the second is still in flight; its
+    // cleanup must not remove the second refresh's lock.
+    firstRefresh.resolve({ data: { value: "late" }, shouldCache: false });
+    await firstScheduled;
+
+    await runWithCache({ key: "late-settle", strategy: longStale }, run);
+    expect(run).toHaveBeenCalledTimes(2);
+
+    secondRefresh.resolve({ data: { value: "second" }, shouldCache: true });
+    await secondScheduled;
+  });
+
+  it("prunes expired locks for other keys when a new lock is set", async () => {
+    const cache = new MemoryKeyValueCache();
+    const waitUntil = vi.fn();
+    const runWithCache = createRunWithCache({ cache, waitUntil });
+    const longStale = CacheStrategy.short({ maxAge: 1, staleWhileRevalidate: 300 });
+    const startTime = Date.now();
+
+    await runWithCache({ key: "expired-a", strategy: longStale }, async () => ({
+      data: { value: "a" },
+      shouldCache: true,
+    }));
+    await runWithCache({ key: "other-b", strategy: longStale }, async () => ({
+      data: { value: "b" },
+      shouldCache: true,
+    }));
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    waitUntil.mockClear();
+
+    vi.advanceTimersByTime(2000);
+    const stuckA = vi.fn().mockReturnValueOnce(new Promise(() => {}));
+    await runWithCache({ key: "expired-a", strategy: longStale }, stuckA);
+    expect(stuckA).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(31_000);
+    waitUntil.mockClear();
+    const refreshB = vi.fn().mockResolvedValue({ data: { value: "b2" }, shouldCache: true });
+    await runWithCache({ key: "other-b", strategy: longStale }, refreshB);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    expect(refreshB).toHaveBeenCalledTimes(1);
+
+    // Rewind inside the original 30s lock window: if "expired-a" were still in the
+    // map, its lock would look active again and skip this refresh.
+    vi.setSystemTime(startTime + 10_000);
+    waitUntil.mockClear();
+    const retryA = vi.fn().mockResolvedValue({ data: { value: "a2" }, shouldCache: true });
+    await runWithCache({ key: "expired-a", strategy: longStale }, retryA);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    expect(retryA).toHaveBeenCalledWith({ background: true });
+  });
+
+  it("refreshes a stale entry once while its refresh is in flight", async () => {
+    const cache = new MemoryKeyValueCache();
+    const waitUntil = vi.fn();
+    const runWithCache = createRunWithCache({ cache, waitUntil });
+    const refresh = Promise.withResolvers<{ data: { value: string }; shouldCache: boolean }>();
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { value: "first" }, shouldCache: true })
+      .mockReturnValue(refresh.promise);
+
+    await runWithCache({ key: "stale", strategy }, run);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    vi.advanceTimersByTime(2000);
+
+    await Promise.all([1, 2, 3].map(() => runWithCache({ key: "stale", strategy }, run)));
+    refresh.resolve({ data: { value: "second" }, shouldCache: true });
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+
+    expect(run.mock.calls).toEqual([[{ background: false }], [{ background: true }]]);
+  });
+
+  it("allows a new stale refresh after the previous one failed", async () => {
+    const cache = new MemoryKeyValueCache();
+    const waitUntil = vi.fn();
+    const runWithCache = createRunWithCache({ cache, waitUntil });
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { value: "first" }, shouldCache: true })
+      .mockRejectedValueOnce(new Error("origin down"))
+      .mockResolvedValue({ data: { value: "second" }, shouldCache: true });
+
+    await runWithCache({ key: "stale", strategy }, run);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    vi.advanceTimersByTime(2000);
+
+    await runWithCache({ key: "stale", strategy }, run);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    await runWithCache({ key: "stale", strategy }, run);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+
+    expect(run.mock.calls).toEqual([
+      [{ background: false }],
+      [{ background: true }],
+      [{ background: true }],
+    ]);
+  });
+
+  it("allows a new stale refresh after the previous one skipped caching", async () => {
+    const cache = new MemoryKeyValueCache();
+    const waitUntil = vi.fn();
+    const runWithCache = createRunWithCache({ cache, waitUntil });
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { value: "first" }, shouldCache: true })
+      .mockResolvedValueOnce({ data: { value: "skip" }, shouldCache: false })
+      .mockResolvedValue({ data: { value: "second" }, shouldCache: true });
+
+    await runWithCache({ key: "stale-skip", strategy }, run);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    vi.advanceTimersByTime(2000);
+
+    await runWithCache({ key: "stale-skip", strategy }, run);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+    await runWithCache({ key: "stale-skip", strategy }, run);
+    await Promise.all(waitUntil.mock.calls.map(([promise]) => promise));
+
+    expect(run.mock.calls).toEqual([
+      [{ background: false }],
+      [{ background: true }],
+      [{ background: true }],
+    ]);
   });
 
   it("serves stale-if-error data when synchronous refresh fails", async () => {

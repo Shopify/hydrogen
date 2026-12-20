@@ -1,9 +1,12 @@
-const ROBOTS_TXT = `User-agent: *
+import type { Route } from "./+types/robots[.]txt";
+
+const ROBOT_RULES = `User-agent: *
 Disallow: /admin
 Disallow: /cart
 Disallow: /account
 Disallow: /checkout
 Disallow: /buy/
+Disallow: /discount/
 Disallow: /api/
 Disallow: /__shopify
 Disallow: /search
@@ -18,8 +21,9 @@ Disallow: /checkout
 Disallow: /search
 `;
 
-export function loader() {
-  return new Response(ROBOTS_TXT, {
+export function loader({ request }: Route.LoaderArgs) {
+  const { origin } = new URL(request.url);
+  return new Response(`${ROBOT_RULES}\nSitemap: ${origin}/sitemap.xml\n`, {
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
       "Cache-Control": `public, max-age=${60 * 60 * 24}`,

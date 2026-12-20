@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 
 import type { CacheInstance, ShopifyI18n } from "../core";
 import { Cache } from "../core/cache";
@@ -53,7 +53,7 @@ function createMockFetch(response?: Response) {
 }
 
 describe("createStorefrontClient", () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock;
 
   beforeEach(() => {
     mockFetch = createMockFetch();
@@ -278,6 +278,26 @@ describe("createStorefrontClient", () => {
       expect(headers.get("X-Shopify-VisitToken")).toBeNull();
       expect(headers.get("Custom-Storefront-Request-Group-ID")).toBeTruthy();
       expect(headers.get("Sec-Shopify-Storefront-Origin")).toBe("https://example.com");
+    });
+
+    it("keeps a reply's session out of later calls on a static request context", async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          mockResponse(
+            { data: { shop: { name: "Shop" } } },
+            { headers: { "set-cookie": "_shopify_essential=replied; Path=/; HttpOnly; Secure" } },
+          ),
+        )
+        .mockResolvedValueOnce(mockResponse({ data: { shop: { name: "Shop" } } }));
+      const client = createPublicClient({
+        fetch: mockFetch,
+        requestContext: createTestRequestContext(),
+      });
+
+      await client.graphql(SHOP_QUERY);
+      await client.graphql(SHOP_QUERY);
+
+      expect(getHeaders(mockFetch).get("cookie")).toBeNull();
     });
 
     it.each([null, "1"])("preserves Sec-GPC on Storefront requests: %s", async (secGpc) => {
@@ -1430,12 +1450,12 @@ function createPrivateNoBuyerContextClient(
   });
 }
 
-function getHeaders(mockFn: ReturnType<typeof vi.fn>): Headers {
+function getHeaders(mockFn: Mock): Headers {
   const [, init] = mockFn.mock.calls[mockFn.mock.calls.length - 1];
   return new Headers(init?.headers);
 }
 
-function getBody(mockFn: ReturnType<typeof vi.fn>): {
+function getBody(mockFn: Mock): {
   query: string;
   variables: Record<string, unknown>;
 } {

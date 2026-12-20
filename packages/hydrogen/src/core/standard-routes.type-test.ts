@@ -1,6 +1,14 @@
 import { describe, expectTypeOf, it } from "vitest";
 
-import { defineShopifyRouteTemplates, getStandardRoute, type ShopifyRouteTemplates } from "./standard-routes/index";
+import {
+  createShopifyRouteTemplates,
+  defineShopifyRouteTemplates,
+  getStandardRoute,
+  type ShopifyRouteTemplates,
+  type StandardRouteHandles,
+  type StandardRouteName,
+  type StandardRouteOptions,
+} from "./index";
 
 describe("ShopifyRouteTemplates types", () => {
   it("accepts templates with required placeholders", () => {
@@ -25,6 +33,42 @@ describe("ShopifyRouteTemplates types", () => {
     expectTypeOf(routes.product).toEqualTypeOf<"/p/:productHandle">();
     void routes;
     void canonicalProductRoutes;
+  });
+
+  it("returns every standard route, typed with the template that each route holds", () => {
+    const defaultRoutes = defineShopifyRouteTemplates({});
+    const customRoutes = defineShopifyRouteTemplates({ product: "/p/:productHandle" });
+    const deprecatedRoutes = createShopifyRouteTemplates({ product: "/p/:productHandle" });
+    const untypedRoutes: ShopifyRouteTemplates = {};
+    const widenedRoutes = defineShopifyRouteTemplates(untypedRoutes);
+
+    expectTypeOf(defaultRoutes).toMatchTypeOf<Required<ShopifyRouteTemplates>>();
+    expectTypeOf(customRoutes).toMatchTypeOf<Required<ShopifyRouteTemplates>>();
+    expectTypeOf(widenedRoutes).toMatchTypeOf<Required<ShopifyRouteTemplates>>();
+
+    expectTypeOf(defaultRoutes.product).toBeString();
+    expectTypeOf(defaultRoutes.product).toEqualTypeOf<"/products/:productHandle">();
+    expectTypeOf(customRoutes.product).toBeString();
+    expectTypeOf(customRoutes.product).toEqualTypeOf<"/p/:productHandle">();
+    expectTypeOf(customRoutes.collection).toEqualTypeOf<"/collections/:collectionHandle">();
+    expectTypeOf(deprecatedRoutes.product).toEqualTypeOf<"/p/:productHandle">();
+    expectTypeOf(widenedRoutes.product).toEqualTypeOf<
+      NonNullable<ShopifyRouteTemplates["product"]>
+    >();
+  });
+
+  it("keeps the templates of each member of a union of route templates", () => {
+    const productRoutes: { product: "/p/:productHandle" } = { product: "/p/:productHandle" };
+    const cartRoutes: { cart: "/basket" } = { cart: "/basket" };
+    const pickRoutes = (useProductRoutes: boolean) =>
+      useProductRoutes ? productRoutes : cartRoutes;
+    const routes = defineShopifyRouteTemplates(pickRoutes(true));
+
+    expectTypeOf(routes.product).toEqualTypeOf<
+      "/p/:productHandle" | "/products/:productHandle"
+    >();
+    expectTypeOf(routes.cart).toEqualTypeOf<"/basket" | "/cart">();
+    expectTypeOf(routes.collection).toEqualTypeOf<"/collections/:collectionHandle">();
   });
 
   it("rejects templates without the required placeholders", () => {
@@ -79,5 +123,48 @@ describe("ShopifyRouteTemplates types", () => {
     getStandardRoute(routes, "policy", { pageHandle: "privacy-policy" });
     // @ts-expect-error cart routes have no parameters.
     getStandardRoute(routes, "cart", { productHandle: "snowboard" });
+  });
+
+  it("requires the params of each route in a union of routes", () => {
+    const routes = defineShopifyRouteTemplates({ collection: "/c/:collectionHandle" });
+    const isCollection = Math.random() > 0.5;
+    const isCart = Math.random() > 0.5;
+
+    expectTypeOf(
+      getStandardRoute(routes, isCollection ? "collection" : "product", {
+        collectionHandle: "winter",
+        productHandle: "snowboard",
+      }),
+    ).toBeString();
+    expectTypeOf(
+      getStandardRoute(routes, isCart ? "cart" : "product", { productHandle: "snowboard" }),
+    ).toBeString();
+
+    // @ts-expect-error the collection route also requires collectionHandle.
+    getStandardRoute(routes, isCollection ? "collection" : "product", { productHandle: "winter" });
+    // @ts-expect-error a route name of any type requires the handles of every route.
+    getStandardRoute(routes, "product" as StandardRouteName, { productHandle: "snowboard" });
+  });
+
+  it("types an app's own route helper with the exported route types", () => {
+    const routes = defineShopifyRouteTemplates({ product: "/p/:productHandle" });
+
+    function link<TRoute extends StandardRouteName>(
+      route: TRoute,
+      params: StandardRouteHandles<TRoute>,
+      options?: StandardRouteOptions,
+    ) {
+      return getStandardRoute(routes, route, params, options);
+    }
+
+    expectTypeOf(link("product", { productHandle: "snowboard" }, { pathPrefix: "/fr-ca" })).toBeString();
+    expectTypeOf(link("cart", {})).toBeString();
+
+    // @ts-expect-error product routes require productHandle.
+    link("product", { collectionHandle: "winter" });
+    // @ts-expect-error the collection route also requires collectionHandle.
+    link(Math.random() > 0.5 ? "collection" : "product", { productHandle: "winter" });
+    // @ts-expect-error the options take only pathPrefix.
+    link("cart", {}, { prefix: "/fr-ca" });
   });
 });

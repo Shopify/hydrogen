@@ -3,7 +3,8 @@ name: hydrogen-routing
 description: >
   Guide for Hydrogen route templates and Shopify storefront URL routing. Use when
   adding, modifying, or reviewing defineShopifyRouteTemplates, routeTemplates,
-  custom Shopify resource or utility-page paths, handleShopifyRoutes,
+  getStandardRoute, links to Shopify resources, custom Shopify resource or
+  utility-page paths, handleShopifyRoutes,
   standard route redirects, ShopifyScripts routes, predictive search result URLs,
   or localized path prefixes from defineShopifyI18n.
 ---
@@ -45,6 +46,19 @@ export const routeTemplates = defineShopifyRouteTemplates({});
 
 Each key is a Shopify standard route identity. Each value is the app's custom pathname template for that identity. Templates must start with `/` and include the required named placeholders for that key. Add a key only when the app handles that route at a non-standard pathname, or when the app intentionally canonicalizes a standard Shopify variant such as `productInCollection`.
 
+`defineShopifyRouteTemplates` returns a new object with every standard route key. A key that you set keeps your template, with its literal type. A key that you leave out holds Shopify's default template, so `routeTemplates.product` is always a string:
+
+```ts
+const routeTemplates = defineShopifyRouteTemplates({ collection: "/c/:collectionHandle" });
+
+routeTemplates.collection; // "/c/:collectionHandle"
+routeTemplates.product; // "/products/:productHandle", Shopify's default
+```
+
+Each value is a pathname template, not a URL. To build a link, pass `routeTemplates` to `getStandardRoute()` (see "Links To Shopify Resources" below).
+
+Hydrogen treats a route whose template is Shopify's default as not customized. So a key that you leave out adds no redirect, and Shopify's default path of that route stays a normal 404 when the app does not serve it.
+
 ## Shopify Standard Storefront Routes
 
 Before adding a template key, inspect the app's router and compare its resolved paths to Shopify's standard storefront paths. For file-system routers, translate the framework's filename syntax into URL patterns. For config-based routers, read the route config. For middleware, rewrites, catch-all routes, and localized route groups, trace how the request path is normalized before it reaches the route.
@@ -79,6 +93,20 @@ const shopifyRoute = handleShopifyRoutes({
   handlers: [cartHandlers],
 });
 ```
+
+### Links To Shopify Resources
+
+Build each link to a Shopify resource or utility page with `getStandardRoute(routeTemplates, route, params, options?)`, such as the links of product and collection cards, sitemaps, and canonical URLs. It fills each placeholder of the route's template with the URL-encoded handle, uses Shopify's default template for a key that you left out, and adds the locale path prefix that you pass:
+
+```ts
+import { getStandardRoute } from "@shopify/hydrogen";
+
+getStandardRoute(routeTemplates, "product", { productHandle: product.handle });
+getStandardRoute(routeTemplates, "collection", { collectionHandle: collection.handle });
+getStandardRoute(routeTemplates, "cart", {}, { pathPrefix: requestContext.locale.pathPrefix });
+```
+
+TypeScript requires the handles of the route's placeholders, such as both `blogHandle` and `articleHandle` for `article`. Pass `{}` for a route without placeholders. When the route is chosen at runtime, such as `isCollection ? "collection" : "product"`, pass the handles of each route. The result is a pathname: join it to the request's origin, such as `new URL(path, request.url)`, when you need an absolute URL. Do not fill a template yourself with `.replace(":productHandle", ...)`: a handle that you forget to encode can change the shape of the path.
 
 ### Redirects
 
@@ -148,6 +176,7 @@ Hydrogen applies `requestContext.locale.pathPrefix` separately:
 - `handleShopifyRedirects()` reads it from `storefrontClient.locale.pathPrefix`.
 - `ShopifyScripts` receives it through the `i18n` prop or option; pass `requestContext.locale` there.
 - `getPredictiveSearchItemUrl()` receives it through `pathPrefix`.
+- `getStandardRoute()` receives it through the `pathPrefix` option.
 
 ### Localized routing
 
@@ -177,7 +206,8 @@ Build locale switchers and `hreflang` links with `getLocalizedHref(href, { i18n,
 - Inspect the app's actual route files before adding a template key.
 - Create one `routeTemplates` manifest, even when it is empty.
 - Add only keys whose Shopify route is rendered at a non-standard pathname.
-- Reuse one `routeTemplates` object across Shopify routes, redirects, ShopifyScripts, and predictive search.
+- Reuse one `routeTemplates` object across Shopify routes, redirects, ShopifyScripts, predictive search, and links.
+- Build links to Shopify resources with `getStandardRoute()`, not by filling templates by hand.
 - Keep route templates serializable. Use strings, not callback functions.
 - Do not query Shopify to verify resource existence before redirecting a standard route. Redirect to the app route and let that route handle missing resources.
 - Do not include query strings or hashes in route templates. Consumers preserve or append query parameters separately.
@@ -188,6 +218,7 @@ Build locale switchers and `hreflang` links with `getLocalizedHref(href, { i18n,
 - Passing route templates to `handleShopifyRedirects()` but not `ShopifyScripts`.
 - Passing route templates to `handleShopifyRedirects()` but not `handleShopifyRoutes()`.
 - Hard-coding predictive search links separately from `routeTemplates`.
+- Filling a template with `.replace()` or string concatenation instead of `getStandardRoute()`.
 - Creating different template objects for different Hydrogen routing consumers.
 - Using callback URL builders for standard Shopify resources when a route template can describe the URL shape.
 - Adding templates for default paths just to be explicit; keep the manifest empty or omit those keys instead.

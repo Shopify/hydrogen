@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
   "scripts": {
     "dev": "node --conditions=development node_modules/vite/bin/vite.js dev",
     "dev:https": "node --conditions=development node_modules/vite/bin/vite.js dev",
@@ -13,18 +16,19 @@
   },
   "dependencies": {
     "@shopify/hydrogen": "workspace:*",
+    "@shopify/hydrogen-examples-shared": "workspace:*",
     "lru-cache": "^11.3.6"
   },
   "devDependencies": {
-    "@sveltejs/adapter-node": "^5.3.3",
-    "@sveltejs/kit": "^2.57.0",
+    "@sveltejs/adapter-node": "^6.0.6",
+    "@sveltejs/kit": "^3.1.1",
     "@sveltejs/vite-plugin-svelte": "^7.0.0",
     "@tailwindcss/vite": "^4.2.2",
     "gql.tada": "^1.9.2",
-    "svelte": "^5.55.2",
+    "svelte": "^5.57.1",
     "svelte-check": "^4.4.6",
     "tailwindcss": "^4.2.2",
     "typescript": "^6.0.2",
-    "vite": "^8.0.7"
+    "vite": "^8.0.12"
   }
 }

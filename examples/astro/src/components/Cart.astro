@@ -1,0 +1,364 @@
+---
+import type { CartData } from "@shopify/hydrogen";
+import CartLine from "./CartLine.astro";
+import { formatMoney } from "../lib/money";
+
+interface Props {
+  /** The cart that the server read. `undefined` means that the browser still loads it. */
+  cart?: CartData | null;
+  /** The cart drawer scrolls its lines between a fixed header and footer. */
+  layout: "page" | "drawer";
+  /** Makes the IDs of line errors unique when the page and the drawer both show the cart. */
+  errorIdPrefix: string;
+}
+
+const { cart, layout, errorIdPrefix } = Astro.props;
+const loading = cart === undefined;
+const lines = cart?.lines.nodes ?? [];
+const EmptyHeading = layout === "drawer" ? "h3" : "h2";
+---
+
+{
+  /*
+   * The server renders the cart that it read, or a loading state. In the browser, <cart-view> then
+   * shows the cart store's state, which includes the changes that Shopify has not confirmed yet.
+   */
+}
+<cart-view
+  data-error-id-prefix={errorIdPrefix}
+  class={layout === "drawer" ? "flex min-h-0 flex-1 flex-col" : "block"}
+>
+  {/* Stays mounted, so it reports a change that settles before the cart's first load ends. */}
+  <span role="status" class="sr-only" data-cart-status></span>
+
+  <div class={layout === "drawer" ? "min-h-0 flex-1 overflow-y-auto px-6 py-4" : ""}>
+    <div role="alert" hidden class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900" data-cart-errors>
+      <div class="flex items-start justify-between gap-4">
+        <div class="space-y-1" data-cart-error-messages></div>
+        <button
+          type="button"
+          aria-label="Dismiss cart error messages"
+          class="min-h-10 shrink-0 px-2 text-xs font-semibold tracking-wide text-red-700 uppercase hover:text-red-950"
+          data-cart-errors-dismiss
+        >
+          Dismiss
+        </button>
+      </div>
+    </div>
+
+    <div role="status" hidden={!loading} class="animate-pulse space-y-6 py-6" data-cart-loading>
+      <span class="sr-only">Loading cart items</span>
+      {
+        [1, 2].map(() => (
+          <div class="flex items-center gap-4">
+            <div class="h-20 w-20 rounded-lg bg-black/5" />
+            <div class="flex-1 space-y-2">
+              <div class="h-4 w-32 rounded bg-black/5" />
+              <div class="h-3 w-20 rounded bg-black/5" />
+            </div>
+          </div>
+        ))
+      }
+    </div>
+
+    <div hidden={loading || lines.length > 0} class="py-16 text-center" data-cart-empty>
+      <EmptyHeading class="text-2xl font-bold">Your cart is empty</EmptyHeading>
+      <p class="mt-2 text-black/60">Add some items to get started.</p>
+      <a
+        href="/collections"
+        class="mt-6 inline-block rounded-full bg-black px-8 py-3 text-sm font-semibold text-white hover:opacity-90"
+      >
+        Continue shopping
+      </a>
+    </div>
+
+    <ul class="divide-y divide-black/10" data-cart-lines>
+      {lines.map((line) => <CartLine line={line} />)}
+    </ul>
+    <p hidden class="mt-4 text-sm text-black/60" data-cart-loading-rest>
+      Loading the rest of your cart…
+    </p>
+  </div>
+
+  <div
+    hidden={!cart?.checkoutUrl || lines.length === 0}
+    class={layout === "drawer" ? "shrink-0 border-t border-black/10 px-6 py-4" : "mt-8 border-t border-black/10 pt-6"}
+    data-cart-totals
+  >
+    <dl class="space-y-2 transition-opacity" data-cart-amounts>
+      <div class="flex justify-between text-sm text-black/70">
+        <dt>Subtotal</dt>
+        <dd data-cart-subtotal>{cart?.checkoutUrl && formatMoney(cart.cost.subtotalAmount)}</dd>
+      </div>
+      <div class="flex justify-between text-lg font-semibold">
+        <dt>Total</dt>
+        <dd data-cart-total>{cart?.checkoutUrl && formatMoney(cart.cost.totalAmount)}</dd>
+      </div>
+    </dl>
+    <a
+      href={cart?.checkoutUrl}
+      class="mt-6 block rounded-full bg-black px-6 py-3 text-center text-sm font-semibold text-white hover:opacity-90"
+      data-cart-checkout
+    >
+      Check out
+    </a>
+    {
+      layout === "drawer" && (
+        <a href="/cart" class="mt-3 block text-center text-sm underline hover:text-black/70" data-cart-page-link>
+          Go to the cart page
+        </a>
+      )
+    }
+  </div>
+
+  <template data-cart-line-template><CartLine /></template>
+</cart-view>
+
+<script>
+  import { attachQuantityInput, type CartLine, type CartState } from "@shopify/hydrogen";
+  import { cartStore } from "../lib/cart";
+  import { closeCartDrawer } from "../lib/cart-drawer";
+  import { getCartLineErrorId, getCartLineText, isOptimisticCartLine } from "../lib/cart-view";
+  import { formatMoney } from "../lib/money";
+
+  const PENDING_CLASS = "opacity-30";
+
+  function showCartQuantity(input: HTMLInputElement) {
+    const lineId = input.closest<HTMLElement>("[data-line-id]")?.dataset.lineId;
+    const line = cartStore.getState().data.lines.nodes.find((node) => node.id === lineId);
+    if (line) input.value = String(line.quantity);
+  }
+
+  function isCartChanging({ pending }: CartState) {
+    return (
+      pending.lines.size > 0 ||
+      pending.cost === true ||
+      pending.note ||
+      pending.attributes ||
+      pending.discountCodes.size > 0
+    );
+  }
+
+  class CartView extends HTMLElement {
+    #unsubscribe: (() => void) | undefined;
+    #sawPending = false;
+    #errorsDismissedAt = 0;
+    /** A click on Check out or Go to the cart page that waits for a cart change to settle. */
+    #waitingLink: { href: () => string | undefined; requestedAt: number } | undefined;
+
+    connectedCallback() {
+      this.addEventListener("submit", this.#submit);
+      this.#find("[data-cart-errors-dismiss]").addEventListener("click", this.#dismissErrors);
+      this.#find("[data-cart-empty] a").addEventListener("click", closeCartDrawer);
+      this.#find("[data-cart-checkout]").addEventListener("click", this.#checkout);
+      this.querySelector<HTMLAnchorElement>("[data-cart-page-link]")?.addEventListener("click", this.#cartPage);
+      this.#unsubscribe = cartStore.subscribe((state) => this.#render(state));
+      this.#render(cartStore.getState());
+    }
+
+    disconnectedCallback() {
+      this.#unsubscribe?.();
+      this.removeEventListener("submit", this.#submit);
+    }
+
+    #find<T extends HTMLElement = HTMLElement>(selector: string, root: ParentNode = this): T {
+      const element = root.querySelector<T>(selector);
+      if (!element) throw new Error(`<cart-view> has no ${selector}`);
+      return element;
+    }
+
+    // Every line form submits through the store, which shows the change before Shopify confirms it.
+    #submit = (event: SubmitEvent) => {
+      event.preventDefault();
+      // The store reads an empty quantity as 0, which removes the line. A cleared field submits
+      // nothing and shows the cart's quantity again: Remove is the explicit way to take a line out.
+      const quantity = (event.target as HTMLFormElement).querySelector<HTMLInputElement>("[data-line-quantity]");
+      if (event.submitter?.getAttribute("value") === "set" && quantity && quantity.value.trim() === "") {
+        showCartQuantity(quantity);
+        return;
+      }
+      // The store puts a failed change in the state's errors, which the view shows.
+      cartStore.handleFormSubmit(event).catch(() => {});
+    };
+
+    // Checkout and the cart page read the cart from Shopify. While a change is still on its way
+    // there, they would show the cart as it was, and leaving the page can cancel the change. So a
+    // click waits until the change settles. Without JavaScript, both stay plain links.
+    #checkout = (event: MouseEvent) => {
+      this.#waitForChange(event, () => {
+        const { data } = cartStore.getState();
+        return data.lines.nodes.length > 0 ? (data.checkoutUrl ?? undefined) : undefined;
+      });
+    };
+
+    #cartPage = (event: MouseEvent) => {
+      this.#waitForChange(event, () => "/cart");
+    };
+
+    #waitForChange(event: MouseEvent, href: () => string | undefined) {
+      if (!isCartChanging(cartStore.getState())) return;
+      event.preventDefault();
+      this.#waitingLink ??= { href, requestedAt: Date.now() };
+    }
+
+    #dismissErrors = () => {
+      this.#errorsDismissedAt = Date.now();
+      this.#render(cartStore.getState());
+    };
+
+    #render(state: CartState) {
+      const lines = state.data.lines.nodes;
+      const changing = isCartChanging(state);
+      if (this.#waitingLink !== undefined && !changing) {
+        // When the change failed, the shopper stays to read the error instead of leaving the page.
+        const { href, requestedAt } = this.#waitingLink;
+        this.#waitingLink = undefined;
+        const target = href();
+        if (state.errors.lastUpdatedAt < requestedAt && target) window.location.assign(target);
+      }
+      const totalsPending = state.pending.cost === true || state.revalidating === true;
+      if (totalsPending) this.#sawPending = true;
+
+      this.#find("[data-cart-status]").textContent = totalsPending
+        ? "Updating cart totals"
+        : this.#sawPending && state.errors.network.length === 0
+          ? "Cart totals updated"
+          : "";
+
+      this.#renderErrors(state);
+      this.#find("[data-cart-loading]").hidden = !state.loading || lines.length > 0;
+      this.#find("[data-cart-empty]").hidden = state.loading || lines.length > 0;
+      // A change made during the first load shows before the rest of the cart arrives.
+      this.#find("[data-cart-loading-rest]").hidden = !state.loading || lines.length === 0;
+      this.#renderLines(state);
+
+      // An empty cart has no currency yet, so the totals wait for a cart that Shopify created.
+      const totals = this.#find("[data-cart-totals]");
+      totals.hidden = !state.data.checkoutUrl || lines.length === 0;
+      if (totals.hidden) return;
+      const amounts = this.#find("[data-cart-amounts]");
+      amounts.classList.toggle("opacity-60", totalsPending);
+      amounts.setAttribute("aria-busy", String(totalsPending));
+      this.#find("[data-cart-subtotal]").textContent = formatMoney(state.data.cost.subtotalAmount);
+      this.#find("[data-cart-total]").textContent = formatMoney(state.data.cost.totalAmount);
+      const checkout = this.#find<HTMLAnchorElement>("[data-cart-checkout]");
+      checkout.href = state.data.checkoutUrl ?? "";
+      checkout.setAttribute("aria-busy", String(changing));
+    }
+
+    // Shows the errors that have no line to show them: network errors, cart errors, and errors of a
+    // line that is gone.
+    #renderErrors(state: CartState) {
+      const { errors } = state;
+      const lineIds = new Set(state.data.lines.nodes.map((line) => line.id));
+      const orphanedLineErrors = [...errors.lines]
+        .filter(([lineId]) => !lineIds.has(lineId))
+        .flatMap(([, group]) => [...group.userErrors, ...group.warnings]);
+      const messages = new Set([
+        ...errors.network.map((error) => error.message),
+        ...errors.cart.userErrors.map((error) => error.message),
+        ...errors.cart.warnings.map((warning) => warning.message),
+        ...orphanedLineErrors.map((error) => error.message),
+      ]);
+
+      const banner = this.#find("[data-cart-errors]");
+      banner.hidden = messages.size === 0 || errors.lastUpdatedAt <= this.#errorsDismissedAt;
+      this.#find("[data-cart-error-messages]").replaceChildren(
+        ...[...messages].map((message) => Object.assign(document.createElement("p"), { textContent: message })),
+      );
+    }
+
+    // Keeps one <li> for each line, in the cart's order. It updates a line in place, so a quantity
+    // input that the shopper is typing in keeps its focus.
+    #renderLines(state: CartState) {
+      const list = this.#find("[data-cart-lines]");
+      const template = this.#find<HTMLTemplateElement>("[data-cart-line-template]");
+      const items = new Map(
+        [...list.querySelectorAll<HTMLLIElement>(":scope > li")].map((item) => [item.dataset.lineId, item]),
+      );
+
+      state.data.lines.nodes.forEach((line, index) => {
+        let item = items.get(line.id);
+        items.delete(line.id);
+        if (!item) {
+          item = this.#find<HTMLLIElement>("li", document.importNode(template.content, true));
+          item.dataset.lineId = line.id;
+        }
+        this.#renderLine(item, line, state);
+        if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
+      });
+
+      for (const item of items.values()) {
+        const hadFocus = item.contains(document.activeElement);
+        item.remove();
+        // Keeps keyboard focus in the cart when the shopper removes the line that has it.
+        if (hadFocus) {
+          (list.querySelector<HTMLElement>("[data-line-quantity]") ?? this.#find("[data-cart-empty] a")).focus();
+        }
+      }
+    }
+
+    #renderLine(item: HTMLLIElement, line: CartLine, state: CartState) {
+      const text = getCartLineText(line);
+      const errorGroup = state.errors.lines.get(line.id);
+      const error = errorGroup?.userErrors[0] ?? errorGroup?.warnings[0];
+      const errorId = getCartLineErrorId(this.dataset.errorIdPrefix ?? "cart-line-error", line.id);
+      const pending = state.pending.lines.has(line.id);
+      const optimistic = isOptimisticCartLine(line);
+      const form = this.#find<HTMLFormElement>("form", item);
+      const quantity = this.#find<HTMLInputElement>("[data-line-quantity]", item);
+
+      if (!quantity.dataset.attached) {
+        attachQuantityInput(quantity, form);
+        // Enter submits and keeps the focus, so the render above skips this input while the
+        // request settles. On blur, show the quantity that the cart holds now, which can differ
+        // from the typed value when Shopify rejects the change or limits it to the stock.
+        quantity.addEventListener("blur", () => showCartQuantity(quantity));
+        quantity.dataset.attached = "true";
+      }
+
+      this.#find<HTMLInputElement>('input[name="lineId"]', item).value = line.id;
+      const image = this.#find<HTMLImageElement>("[data-line-image]", item);
+      const imageUrl = line.merchandise?.image?.url;
+      image.hidden = !imageUrl;
+      if (imageUrl && image.src !== imageUrl) image.src = imageUrl;
+      image.alt = line.merchandise?.image?.altText ?? text.title;
+      this.#find("[data-line-title]", item).textContent = text.title;
+      const variant = this.#find("[data-line-variant]", item);
+      variant.textContent = text.variant;
+      variant.hidden = !text.variant;
+      this.#find("[data-line-price]", item).textContent = text.price;
+      const total = this.#find("[data-line-total]", item);
+      total.textContent = text.total;
+      total.classList.toggle(PENDING_CLASS, pending);
+
+      // Leave the input alone while the shopper types in it.
+      if (document.activeElement !== quantity) quantity.value = String(line.quantity);
+      quantity.setAttribute("aria-label", text.quantityLabel);
+      quantity.classList.toggle(PENDING_CLASS, pending);
+      if (error) quantity.setAttribute("aria-invalid", "true");
+      else quantity.removeAttribute("aria-invalid");
+
+      const controls = {
+        "[data-line-decrease]": text.decreaseLabel,
+        "[data-line-increase]": text.increaseLabel,
+        "[data-line-remove]": text.removeLabel,
+      };
+      for (const [selector, label] of Object.entries(controls)) {
+        const button = this.#find<HTMLButtonElement>(selector, item);
+        button.setAttribute("aria-label", label);
+        button.disabled = optimistic;
+      }
+      quantity.disabled = optimistic;
+
+      const errorMessage = this.#find("[data-line-error]", item);
+      errorMessage.id = errorId;
+      errorMessage.textContent = error?.message ?? "";
+      errorMessage.hidden = !error;
+      if (error) form.setAttribute("aria-describedby", errorId);
+      else form.removeAttribute("aria-describedby");
+    }
+  }
+
+  customElements.define("cart-view", CartView);
+</script>

@@ -1,6 +1,6 @@
 import {join} from 'node:path';
-import {writeFile, rm as remove} from 'node:fs/promises';
-import {temporaryDirectory} from 'tempy';
+import {tmpdir} from 'node:os';
+import {writeFile, rm as remove, mkdtemp, realpath} from 'node:fs/promises';
 import {it, vi, describe, beforeEach, expect, afterEach} from 'vitest';
 import {
   startServer,
@@ -321,7 +321,9 @@ interface RedirectFixture {
 }
 
 async function createRedirectFixture(name: string): Promise<RedirectFixture> {
-  const directory = await temporaryDirectory({prefix: name});
+  // Resolve the system temporary directory's symlinks (macOS links it under
+  // /private), so that the fixture paths are real paths.
+  const directory = await mkdtemp(join(await realpath(tmpdir()), name));
   const paths = {
     root: directory,
     workerFile: join(directory, 'worker.mjs'),

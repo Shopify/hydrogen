@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { defaultI18n } from "@shared/config";
+import { resolveShopIdentity, type StorefrontModeConfig } from "@shared/storefront-mode";
 import { getShopifyScriptTags, initializeShopifyScripts } from "@shopify/hydrogen";
 
 import { CartProvider, useServerRenderedCart } from "~/storefront/cart";
-import { resolveShopIdentity } from "~/storefront/shop-identity";
-import type { StorefrontModeConfig } from "~/storefront/storefront-config";
+import { toHeadLink, toHeadScript } from "~/storefront/head-tags";
 import { routeTemplates } from "~/utils/route-templates";
 
 const route = useRoute();
@@ -27,11 +27,8 @@ const navigate = async (url: string) => {
 };
 
 useHead({
-  link: shopifyScriptTags.links.map(({ attributes }) => attributes),
-  script: shopifyScriptTags.scripts.map(({ attributes, innerHTML }) => ({
-    ...attributes,
-    ...(innerHTML ? { innerHTML } : {}),
-  })),
+  link: shopifyScriptTags.links.map(toHeadLink),
+  script: shopifyScriptTags.scripts.map(toHeadScript),
 });
 
 onMounted(() => {
@@ -44,7 +41,13 @@ onMounted(() => {
     () => route.fullPath,
     async () => {
       await nextTick();
-      document.getElementById("main-content")?.focus({ preventScroll: true });
+      // A filter or sort change navigates too: keep focus on its control inside the page. Also keep
+      // focus in the header search box: the customer went back to it while the page loaded.
+      const main = document.getElementById("main-content");
+      const active = document.activeElement;
+      if (main && !main.contains(active) && !active?.matches('header input[name="q"]')) {
+        main.focus({ preventScroll: true });
+      }
     },
   );
 });

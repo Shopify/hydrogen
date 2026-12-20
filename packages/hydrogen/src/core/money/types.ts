@@ -49,7 +49,7 @@ export type FormatMoneyOptions = {
 
 /** A formatted price, with structured parts for custom price layouts. */
 export type FormattedMoney = {
-  /** Formatted price, such as `$1,299.00`. */
+  /** Formatted price text, such as `$1,299.00`. This is the same text that `toString()` returns. */
   localizedString: string;
 
   /** Formatted number without the currency, such as `1,299.00` or `-19.99`. */
@@ -64,7 +64,7 @@ export type FormattedMoney = {
   /** Currency name in the locale's language, such as `US dollars`. Falls back to the currency code. */
   currencyName: string;
 
-  /** Amount as a number. */
+  /** Amount as a number. Do not use this value to calculate cart totals. Display the costs that Shopify returns. */
   numericAmount: number;
 
   /** Typed pieces of the formatted price, such as the currency, integer, and fraction, for custom layouts. */
@@ -76,13 +76,13 @@ export type FormattedMoney = {
   /** Formatted amount without the currency and without the fraction digits of a whole amount, such as `19`. */
   withoutTrailingZerosAndCurrency: string;
 
-  /** Returns the formatted price. Template literals and string concatenation call the method for you. */
+  /** Returns `localizedString`. Template literals and string concatenation call this method for you. */
   toString(): string;
 };
 
 /** A formatted price range, with its lowest and highest prices. */
 export type FormattedMoneyRange = {
-  /** The formatted range, such as `$10 – $19`. */
+  /** Formatted range text, such as `$10 – $19`. This is the same text that `toString()` returns. */
   localizedString: string;
 
   /** Lowest price in the input. */
@@ -94,6 +94,6 @@ export type FormattedMoneyRange = {
   /** Currency code that every price in the range shares, in uppercase. */
   currencyCode: string;
 
-  /** Returns the formatted range. Template literals and string concatenation call the method for you. */
+  /** Returns `localizedString`. Template literals and string concatenation call this method for you. */
   toString(): string;
 };

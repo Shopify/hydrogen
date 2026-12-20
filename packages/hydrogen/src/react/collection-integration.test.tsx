@@ -61,7 +61,7 @@ describe("CollectionProvider integration", () => {
     });
 
     expect(result.current.state.status).toBe("loading");
-    expect(onChange).toHaveBeenLastCalledWith(`?${BEIGE}`);
+    expect(onChange).toHaveBeenLastCalledWith(`?${BEIGE}`, "push");
 
     urlSearch = BEIGE;
     loaderData = { handle: "freestyle", dataSearch: BEIGE };
@@ -106,6 +106,23 @@ describe("CollectionProvider integration", () => {
     rerender();
 
     expect(result.current.state.status).toBe("idle");
-    expect(collectionParamsMatchState(new URLSearchParams(BEIGE), result.current.state)).toBe(true);
+    expect(
+      collectionParamsMatchState(new URLSearchParams(BEIGE), result.current.state, false),
+    ).toBe(true);
+  });
+
+  it("passes the history option of an action to onChange", () => {
+    const onChange = vi.fn();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(
+        CollectionProvider,
+        { data: { handle: "freestyle", dataSearch: BEIGE }, urlSearch: BEIGE, onChange },
+        children,
+      );
+    const { result } = renderHook(() => useCollectionActions(), { wrapper });
+
+    act(() => result.current.toggleFilter({ available: true }, { history: "push" }));
+
+    expect(onChange).toHaveBeenLastCalledWith(`?${BEIGE}&filter.v.availability=1`, "push");
   });
 });

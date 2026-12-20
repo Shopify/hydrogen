@@ -1,10 +1,22 @@
 import path from 'node:path';
-import {mkdir, writeFile, readFile, rm as remove} from 'node:fs/promises';
-import {temporaryDirectoryTask} from 'tempy';
+import {tmpdir} from 'node:os';
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  realpath,
+  rm as remove,
+} from 'node:fs/promises';
+import getPort from 'get-port';
 import {it, vi, describe, expect} from 'vitest';
 import {transformWithEsbuild} from 'vite';
 import {buildAssetsUrl} from './assets.js';
-import {createMiniOxygen, type MiniOxygenOptions} from './index.js';
+import {
+  createMiniOxygen,
+  Request as MiniOxygenRequest,
+  type MiniOxygenOptions,
+} from './index.js';
 import {findPort} from '../common/find-port.js';
 
 describe('MiniOxygen Worker Runtime', () => {
@@ -209,6 +221,463 @@ describe('MiniOxygen Worker Runtime', () => {
     );
   });
 
+  it('applies sourcemaps to error stack traces and Error.cause in debug mode', async () => {
+    await withFixtures(
+      async ({writeHandler}) => {
+        await writeHandler(
+          () => {
+            function innerFail() {
+              throw new Error('inner debug cause');
+            }
+
+            function outerFail() {
+              try {
+                innerFail();
+              } catch (cause) {
+                throw new Error('outer debug test', {cause});
+              }
+            }
+
+            try {
+              outerFail();
+            } catch (error) {
+              console.error(error);
+              throw error;
+            }
+
+            return new Response('ok');
+          },
+          {sourcemap: true},
+        );
+      },
+      async ({fetch, reloadMiniOxygen, miniOxygenOptions}) => {
+        const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        try {
+          const response = await fetch('/');
+          expect(response.status).toEqual(500);
+
+          await vi.waitFor(() => {
+            expect(spy, 'Logged with sourcemaps in debug mode').toHaveBeenCalledWith(
+              expect.objectContaining({
+                message: 'outer debug test',
+                stack: expect.stringMatching(
+                  /Error: outer debug test\nthrow new Error\("outer debug test", \{ cause \}\);\n.*at outerFail \(/s,
+                ),
+                cause: expect.stringMatching(
+                  /Error: inner debug cause\nthrow new Error\("inner debug cause"\);\n.*at innerFail \(/s,
+                ),
+              }),
+            );
+            expect(spy).toHaveBeenCalledWith(
+              expect.objectContaining({
+                message: expect.stringContaining('Uncaught Error: outer debug test'),
+              }),
+            );
+          });
+
+          spy.mockClear();
+
+          await remove(miniOxygenOptions.sourceMapPath!, {force: true});
+          await reloadMiniOxygen();
+
+          const unmappedResponse = await fetch('/');
+          expect(unmappedResponse.status).toEqual(500);
+
+          await vi.waitFor(() => {
+            expect(spy, 'Logged without sourcemaps in debug mode').toHaveBeenCalledWith(
+              expect.objectContaining({
+                message: 'outer debug test',
+                stack: expect.stringMatching(
+                  /Error: outer debug test\n\s+at \w .*at Object\.fetch/s,
+                ),
+                cause: expect.stringContaining('Error: inner debug cause'),
+              }),
+            );
+          });
+        } finally {
+          spy.mockRestore();
+        }
+      },
+      {debug: true},
+    );
+  });
+
+  it('handles logged errors with non-string stack properties in debug mode', async () => {
+    const unhandledRejections: unknown[] = [];
+    const onUnhandledRejection = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandledRejection);
+
+    try {
+      await withFixtures(
+        async ({writeHandler}) => {
+          await writeHandler(
+            () => {
+              const error = new Error('custom non-string stack');
+              (error as unknown as {stack: unknown}).stack = 42;
+              console.error(error);
+              return new Response('ok');
+            },
+            {sourcemap: true},
+          );
+        },
+        async ({fetch}) => {
+          const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+          try {
+            const response = await fetch('/');
+            expect(response.status).toEqual(200);
+            await expect(response.text()).resolves.toEqual('ok');
+
+            await vi.waitFor(() => {
+              expect(spy).toHaveBeenCalledWith(
+                expect.objectContaining({
+                  message: 'custom non-string stack',
+                  stack: '42',
+                }),
+              );
+            });
+
+            expect(unhandledRejections).toEqual([]);
+          } finally {
+            spy.mockRestore();
+          }
+        },
+        {debug: true},
+      );
+    } finally {
+      process.off('unhandledRejection', onUnhandledRejection);
+    }
+  });
+
+  it('applies sourcemaps to caught console.error(new Error(...)) logs', async () => {
+    await withFixtures(
+      async ({writeHandler}) => {
+        await writeHandler(
+          () => {
+            function doStuff() {
+              throw new Error('caught test');
+            }
+
+            try {
+              doStuff();
+            } catch (error) {
+              console.error(error);
+            }
+
+            return new Response('ok');
+          },
+          {sourcemap: true},
+        );
+      },
+      async ({fetch, reloadMiniOxygen, miniOxygenOptions}) => {
+        const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        try {
+          const response = await fetch('/');
+          expect(response.status).toEqual(200);
+          await expect(response.text()).resolves.toEqual('ok');
+
+          await vi.waitFor(() =>
+            expect(spy, 'Caught console.error logged with sourcemaps').toHaveBeenCalledWith(
+              expect.objectContaining({
+                stack: expect.stringMatching(
+                  /Error: caught test\nthrow new Error\("caught test"\);\n.*at doStuff \(/s,
+                ),
+              }),
+            ),
+          );
+          expect(spy).toHaveBeenCalledTimes(1);
+
+          spy.mockClear();
+
+          await remove(miniOxygenOptions.sourceMapPath!, {force: true});
+          await reloadMiniOxygen();
+
+          const unmappedResponse = await fetch('/');
+          expect(unmappedResponse.status).toEqual(200);
+
+          await vi.waitFor(() =>
+            expect(spy, 'Caught console.error logged without sourcemaps').toHaveBeenCalledWith(
+              expect.objectContaining({
+                stack: expect.stringMatching(
+                  /Error: caught test\n\s+at \w .*at Object\.fetch/s,
+                ),
+              }),
+            ),
+          );
+          expect(spy).toHaveBeenCalledTimes(1);
+        } finally {
+          spy.mockRestore();
+        }
+      },
+    );
+  });
+
+  it('does not apply the primary worker sourcemap to errors logged by a secondary worker', async () => {
+    const tmpDir = await mkdtemp(path.join(await realpath(tmpdir()), path.sep));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const primaryRelativePath = path.join('dist', 'worker', 'index.js');
+      const secondaryRelativePath = path.join('dist', 'secondary', 'index.js');
+      const primaryAbsolutePath = path.join(tmpDir, primaryRelativePath);
+      const secondaryAbsolutePath = path.join(tmpDir, secondaryRelativePath);
+
+      await mkdir(path.dirname(primaryAbsolutePath), {recursive: true});
+      await mkdir(path.dirname(secondaryAbsolutePath), {recursive: true});
+
+      const primaryBuilt = await transformWithEsbuild(
+        `export default {
+          async fetch(request, env) {
+            function primaryOnlyHelper() {
+              throw new Error('primary failure');
+            }
+            if (new URL(request.url).pathname === '/primary') {
+              try {
+                primaryOnlyHelper();
+              } catch (error) {
+                console.error(error);
+              }
+              return new Response('primary-ok');
+            }
+            return env.SECONDARY.fetch(request);
+          }
+        }`,
+        primaryRelativePath,
+        {minify: true, sourcemap: true},
+      );
+
+      const secondaryBuilt = await transformWithEsbuild(
+        `export default {
+          fetch() {
+            function secondaryBoom() {
+              throw new Error('secondary failure');
+            }
+            try {
+              secondaryBoom();
+            } catch (error) {
+              console.error(error);
+            }
+            return new Response('secondary-ok');
+          }
+        }`,
+        secondaryRelativePath,
+        {minify: true, sourcemap: false},
+      );
+
+      await writeFile(primaryAbsolutePath, primaryBuilt.code, 'utf-8');
+      await writeFile(
+        primaryAbsolutePath + '.map',
+        JSON.stringify(primaryBuilt.map),
+        'utf-8',
+      );
+      await writeFile(secondaryAbsolutePath, secondaryBuilt.code, 'utf-8');
+
+      const miniOxygen = createMiniOxygen({
+        debug: false,
+        requestHook: null,
+        workers: [
+          {
+            name: 'primary',
+            modulesRoot: path.dirname(primaryAbsolutePath),
+            modules: [
+              {
+                type: 'ESModule',
+                path: primaryAbsolutePath,
+                contents: primaryBuilt.code,
+              },
+            ],
+            serviceBindings: {
+              SECONDARY: 'secondary',
+            },
+          },
+          {
+            name: 'secondary',
+            modulesRoot: path.dirname(secondaryAbsolutePath),
+            modules: [
+              {
+                type: 'ESModule',
+                path: secondaryAbsolutePath,
+                contents: secondaryBuilt.code,
+              },
+            ],
+          },
+        ],
+      });
+
+      try {
+        const {workerUrl} = await miniOxygen.ready;
+
+        const secondaryResponse = await fetch(workerUrl.origin + '/secondary');
+        expect(secondaryResponse.status).toBe(200);
+
+        await vi.waitFor(() => {
+          expect(spy).toHaveBeenCalledTimes(1);
+        });
+        const secondaryLogged = spy.mock.calls[0]?.[0] as Error;
+        expect(secondaryLogged).toBeInstanceOf(Error);
+        expect(secondaryLogged.stack).toContain(secondaryAbsolutePath);
+        expect(secondaryLogged.stack).not.toContain('primaryOnlyHelper');
+        expect(secondaryLogged.stack).not.toContain(primaryRelativePath);
+
+        spy.mockClear();
+
+        const primaryResponse = await fetch(workerUrl.origin + '/primary');
+        expect(primaryResponse.status).toBe(200);
+
+        await vi.waitFor(() =>
+          expect(spy).toHaveBeenCalledWith(
+            expect.objectContaining({
+              stack: expect.stringMatching(
+                /Error: primary failure\nthrow new Error\('primary failure'\);\n.*at primaryOnlyHelper \(/s,
+              ),
+            }),
+          ),
+        );
+      } finally {
+        await miniOxygen.dispose();
+      }
+    } finally {
+      spy.mockRestore();
+      await remove(tmpDir, {force: true, recursive: true});
+    }
+  });
+
+  it('forwards secondary worker errors without applying the primary worker sourcemap in debug mode', async () => {
+    const tmpDir = await mkdtemp(path.join(await realpath(tmpdir()), path.sep));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const primaryRelativePath = path.join('dist', 'worker', 'index.js');
+      const secondaryRelativePath = path.join('dist', 'secondary', 'index.js');
+      const primaryAbsolutePath = path.join(tmpDir, primaryRelativePath);
+      const secondaryAbsolutePath = path.join(tmpDir, secondaryRelativePath);
+
+      await mkdir(path.dirname(primaryAbsolutePath), {recursive: true});
+      await mkdir(path.dirname(secondaryAbsolutePath), {recursive: true});
+
+      const primaryBuilt = await transformWithEsbuild(
+        `export default {
+          async fetch(request, env) {
+            function primaryOnlyHelper() {
+              throw new Error('primary debug failure');
+            }
+            if (new URL(request.url).pathname === '/primary') {
+              try {
+                primaryOnlyHelper();
+              } catch (error) {
+                console.error(error);
+              }
+              return new Response('primary-ok');
+            }
+            return env.SECONDARY.fetch(request);
+          }
+        }`,
+        primaryRelativePath,
+        {minify: true, sourcemap: true},
+      );
+
+      const secondaryBuilt = await transformWithEsbuild(
+        `export default {
+          fetch() {
+            function secondaryBoom() {
+              throw new Error('secondary debug failure');
+            }
+            try {
+              secondaryBoom();
+            } catch (error) {
+              console.error(error);
+            }
+            return new Response('secondary-ok');
+          }
+        }`,
+        secondaryRelativePath,
+        {minify: true, sourcemap: false},
+      );
+
+      await writeFile(primaryAbsolutePath, primaryBuilt.code, 'utf-8');
+      await writeFile(
+        primaryAbsolutePath + '.map',
+        JSON.stringify(primaryBuilt.map),
+        'utf-8',
+      );
+      await writeFile(secondaryAbsolutePath, secondaryBuilt.code, 'utf-8');
+
+      const miniOxygen = createMiniOxygen({
+        debug: true,
+        inspectorPort: await getPort({host: '127.0.0.1'}),
+        requestHook: null,
+        workers: [
+          {
+            name: 'primary',
+            modulesRoot: path.dirname(primaryAbsolutePath),
+            modules: [
+              {
+                type: 'ESModule',
+                path: primaryAbsolutePath,
+                contents: primaryBuilt.code,
+              },
+            ],
+            serviceBindings: {
+              SECONDARY: 'secondary',
+            },
+          },
+          {
+            name: 'secondary',
+            modulesRoot: path.dirname(secondaryAbsolutePath),
+            modules: [
+              {
+                type: 'ESModule',
+                path: secondaryAbsolutePath,
+                contents: secondaryBuilt.code,
+              },
+            ],
+          },
+        ],
+      });
+
+      try {
+        const {workerUrl} = await miniOxygen.ready;
+
+        const secondaryResponse = await fetch(workerUrl.origin + '/secondary');
+        expect(secondaryResponse.status).toBe(200);
+
+        await vi.waitFor(() => {
+          expect(spy).toHaveBeenCalledTimes(1);
+        });
+        const secondaryLogged = spy.mock.calls[0]?.[0] as Error;
+        expect(secondaryLogged).toBeInstanceOf(Error);
+        expect(secondaryLogged.message).toBe('secondary debug failure');
+        expect(secondaryLogged.stack).toContain(secondaryAbsolutePath);
+        expect(secondaryLogged.stack).not.toContain('primaryOnlyHelper');
+        expect(secondaryLogged.stack).not.toContain(primaryRelativePath);
+
+        spy.mockClear();
+
+        const primaryResponse = await fetch(workerUrl.origin + '/primary');
+        expect(primaryResponse.status).toBe(200);
+
+        await vi.waitFor(() =>
+          expect(spy).toHaveBeenCalledWith(
+            expect.objectContaining({
+              stack: expect.stringMatching(
+                /Error: primary debug failure\nthrow new Error\('primary debug failure'\);\n.*at primaryOnlyHelper \(/s,
+              ),
+            }),
+          ),
+        );
+      } finally {
+        await miniOxygen.dispose();
+      }
+    } finally {
+      spy.mockRestore();
+      await remove(tmpDir, {force: true, recursive: true});
+    }
+  });
+
   it('runs workers whose compatibility date the runtime does not support yet', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -237,6 +706,79 @@ describe('MiniOxygen Worker Runtime', () => {
       );
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  it('preserves Sec-Fetch-Mode and omits it when absent through dispatchFetch', async () => {
+    const miniOxygen = createMiniOxygen({
+      requestHook: null,
+      workers: [
+        {
+          name: 'test',
+          modules: true,
+          script: `
+            export default {
+              fetch(request) {
+                return Response.json({
+                  secFetchMode: request.headers.get('sec-fetch-mode'),
+                  hasSecFetchMode: request.headers.has('sec-fetch-mode'),
+                  omitHeader: request.headers.get('x-mini-oxygen-omit-sec-fetch-mode'),
+                });
+              },
+            };
+          `,
+        },
+      ],
+    });
+
+    try {
+      const {workerUrl} = await miniOxygen.ready;
+
+      for (const mode of ['navigate', 'cors', 'no-cors']) {
+        const response = await miniOxygen.dispatchFetch(
+          new MiniOxygenRequest('http://localhost/test', {
+            headers: {'sec-fetch-mode': mode},
+          }),
+        );
+        await expect(response.json()).resolves.toEqual({
+          secFetchMode: mode,
+          hasSecFetchMode: true,
+          omitHeader: null,
+        });
+      }
+
+      const absentResponse = await miniOxygen.dispatchFetch(
+        new MiniOxygenRequest('http://localhost/test'),
+      );
+      await expect(absentResponse.json()).resolves.toEqual({
+        secFetchMode: null,
+        hasSecFetchMode: false,
+        omitHeader: null,
+      });
+
+      // Keep working across reloads.
+      await miniOxygen.reload();
+
+      const afterReloadAbsent = await miniOxygen.dispatchFetch(
+        new MiniOxygenRequest('http://localhost/test'),
+      );
+      await expect(afterReloadAbsent.json()).resolves.toEqual({
+        secFetchMode: null,
+        hasSecFetchMode: false,
+        omitHeader: null,
+      });
+
+      // A direct HTTP request to workerd cannot spoof the internal omit header.
+      const directSpoof = await fetch(workerUrl.origin + '/test', {
+        headers: {'x-mini-oxygen-omit-sec-fetch-mode': 'spoofed'},
+      });
+      await expect(directSpoof.json()).resolves.toEqual({
+        secFetchMode: 'cors',
+        hasSecFetchMode: true,
+        omitHeader: null,
+      });
+    } finally {
+      await miniOxygen.dispose();
     }
   });
 
@@ -299,13 +841,18 @@ type ReloadOptions = Partial<
  * @param setup Project setup before creating a MiniOxygen instance
  * @param runTest Test function that can fetch from MiniOxygen
  */
-function withFixtures(
+async function withFixtures(
   setup: (
     params: WithFixturesSetupParams,
   ) => Promise<void | Partial<ReloadOptions>>,
   runTest: (params: WithFixturesTestParams) => Promise<void>,
+  options: {debug?: boolean} = {},
 ) {
-  return temporaryDirectoryTask(async (tmpDir) => {
+  // Resolve the system temporary directory's symlinks (macOS links it under
+  // /private), so that the fixture paths are real paths.
+  const tmpDir = await mkdtemp(path.join(await realpath(tmpdir()), path.sep));
+
+  try {
     const relativeDistClient = path.join('dist', 'client');
     const relativeDistWorker = path.join('dist', 'worker');
     const relativeWorkerEntry = path.join(relativeDistWorker, 'index.js');
@@ -349,6 +896,12 @@ function withFixtures(
     const absoluteBundlePath = path.join(tmpDir, relativeWorkerEntry);
 
     const miniOxygenOptions = {
+      ...(options.debug
+        ? {
+            debug: true,
+            inspectorPort: await getPort({host: '127.0.0.1'}),
+          }
+        : {}),
       assets: {
         directory: path.join(tmpDir, relativeDistClient),
         port: await findPort(1347),
@@ -406,5 +959,7 @@ function withFixtures(
     } finally {
       await miniOxygen.dispose();
     }
-  });
+  } finally {
+    await remove(tmpDir, {force: true, recursive: true});
+  }
 }

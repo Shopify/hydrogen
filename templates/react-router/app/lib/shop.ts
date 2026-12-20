@@ -11,7 +11,7 @@ import { defineShopifyI18n } from "@shopify/hydrogen";
 //   • mock.shop — the tokenless fallback used when no token is present (so a
 //     fresh deploy always renders), forced explicitly by MOCK_SHOP=1, and implied
 //     by a mock.shop host in PUBLIC_STORE_DOMAIN. mock.shop is many stores, each
-//     on its own host (directory: https://mock.shop/llms.txt); PUBLIC_STORE_DOMAIN
+//     on its own host (directory search: https://mock.shop/llms.txt); PUBLIC_STORE_DOMAIN
 //     picks one (e.g. pets.mock.shop), otherwise the default store at mock.shop.
 //
 // `storeDomain` below is the default used only when PUBLIC_STORE_DOMAIN is unset.
@@ -44,8 +44,7 @@ export function shouldUseMockShop(
 }
 
 // mock.shop is a catalog of stores, not one store. The default store at mock.shop
-// sells apparel basics; every other store lives on its own host (pets.mock.shop,
-// snowboards.mock.shop, ...) and is listed at https://mock.shop/llms.txt.
+// sells apparel basics. Find other store hosts using the search at https://mock.shop/llms.txt.
 export const MOCK_SHOP_DOMAIN = "mock.shop";
 
 export function isMockShopDomain(domain: string | undefined): domain is string {

@@ -1,22 +1,24 @@
 ---
 import "../styles/global.css";
-import { analyticsConsent, defaultI18n, shop } from "@shared/config";
+import { defaultI18n } from "@shared/config";
 import { HEADER_COLLECTIONS_QUERY, normalizeHeaderCollections } from "@shared/header";
-import { renderShopifyScriptTags } from "@shopify/hydrogen";
+import { renderShopifyScriptTags, type CartGetData } from "@shopify/hydrogen";
+import CartDrawer from "../components/CartDrawer.astro";
 import Header from "../components/Header.astro";
 import Footer from "../components/Footer.astro";
 
 interface Props {
   title: string;
+  /** The cart handler's data. Only the /cart page reads the cart on the server and passes it. */
+  cartData?: CartGetData;
 }
 
-const { title } = Astro.props;
+const { title, cartData } = Astro.props;
 const { data: headerData } = await Astro.locals.storefrontClient.graphql(HEADER_COLLECTIONS_QUERY);
 const headerCollections = normalizeHeaderCollections(headerData?.collections?.nodes);
 const shopifyScriptTagsHtml = renderShopifyScriptTags({
-  consent: analyticsConsent,
+  ...Astro.locals.storefront.shopIdentity,
   i18n: defaultI18n,
-  shop,
 }).join("\n");
 ---
 
@@ -35,13 +37,17 @@ const shopifyScriptTagsHtml = renderShopifyScriptTags({
     <Fragment set:html={shopifyScriptTagsHtml} />
     <title>{title}</title>
   </head>
-  <body class="bg-white text-black">
+  <body
+    class="bg-white text-black"
+    data-initial-cart={cartData ? JSON.stringify(cartData) : undefined}
+  >
     <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-full focus:bg-black focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-white">
       Skip to main content
     </a>
     <Header collections={headerCollections} />
     <slot />
     <Footer />
+    <CartDrawer cart={cartData?.cart} />
     <script>
       import { initializeShopifyScripts } from "@shopify/hydrogen";
       import {

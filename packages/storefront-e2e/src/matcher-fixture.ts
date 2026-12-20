@@ -3,22 +3,13 @@ import type { StorefrontClient } from "@shopify/hydrogen";
 
 import { getStorefrontBaseUrl } from "./runtime-config";
 import { createStorefrontApiClient } from "./storefront-api-discovery";
+import { AbortSuiteError, SkipTestGroupError } from "./suite-errors";
 
-const MATCHER_TIMEOUT_MS = 60_000;
+export { AbortSuiteError, SkipTestGroupError };
 
-export class AbortSuiteError extends Error {
-  constructor(reason: string) {
-    super(`Aborting suite: ${reason}`);
-    this.name = "AbortSuiteError";
-  }
-}
-
-export class SkipTestGroupError extends Error {
-  constructor(reason: string) {
-    super(`Skipping test group: ${reason}`);
-    this.name = "SkipTestGroupError";
-  }
-}
+// Fits a 30s GraphQL discovery budget plus bounded route-availability retries so hanging routes
+// report their route-validation error (or skip) instead of hitting Playwright's fixture timeout.
+const MATCHER_TIMEOUT_MS = 120_000;
 
 export type MatcherContext = {
   readonly storefrontBaseUrl: string;

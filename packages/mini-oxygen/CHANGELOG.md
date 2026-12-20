@@ -1,5 +1,40 @@
 # @shopify/mini-oxygen
 
+## 4.5.0
+
+### Minor Changes
+
+- Expose `compatibilityDate` directly on `OxygenPluginOptions` in `@shopify/mini-oxygen/vite` with calendar-date validation, and check `environments.ssr.build.outDir` before falling back to `dist/server` during `vite preview`.
+
+### Patch Changes
+
+- Cancel pending file-watcher reload timers when disposing the Node MiniOxygen runtime so file changes cannot trigger reloads after `dispose()`.
+- Forward the incoming `Sec-Fetch-Mode` request header through Miniflare instead of letting every dispatched request arrive as `cors`. In `vite dev`, `vite preview`, and `createMiniOxygen`, omit `Sec-Fetch-Mode` when the caller does not send it (`@shopify/mini-oxygen/node` still delivers `cors` when the header is absent). Workers running in MiniOxygen now see the browser's `Sec-Fetch-Mode` header, so Shopify discount links (`/discount/{code}`) apply codes and redirect in local `vite dev` and `vite preview`.
+- Security fix: MiniOxygen no longer opens the `workerd` inspector socket when `debug` is `false` (the default in the dev and preview servers). Previously, MiniOxygen started the inspector on every run to read worker logs, leaving the local inspector port open even when debugging was off.
+  
+  When `debug` is `false`, terminal logs come from `workerd` structured stdout logs and a tail handler instead of the inspector. Standard `console.log`, `console.info`, `console.debug`, `console.warn`, and `console.error` calls and uncaught worker exceptions still print in the terminal with source-mapped stack traces.
+  
+  Pass `debug: true` when you need features that depend on the inspector:
+  
+  - Attaching a debugger (Chrome DevTools or VS Code) to the worker.
+  - `console.table`, `console.dir`, `console.trace`, and `console.assert` output in the terminal (`workerd` structured logs do not emit these).
+  - Inspector-formatted objects, Maps, Sets, and source-mapped `Error.cause` stacks logged through `console.error`.
+
+## 4.4.0
+
+### Minor Changes
+
+- 6127d88: The Oxygen Vite plugin now uses the newest compatibility date its bundled Workers runtime supports, in both local development and the `oxygen.json` written for deployments, so local development and production run the same Workers behaviour.
+  
+  Previously the date came from your installed Hydrogen version, for example `2026-10-01` for Hydrogen 2026.10. The date now changes when you update `@shopify/mini-oxygen`, not when you update Hydrogen. This release uses `2026-07-30`.
+  
+  If you're on Hydrogen 2026.10 and don't set `compatibilityDate`, your production date moves back from `2026-10-01` to `2026-07-30`. To keep a specific date, set `compatibilityDate` explicitly. It still takes precedence in `oxygen.json`. Local development runs it too, or warns and runs the runtime's date if the runtime doesn't support it yet.
+
+### Patch Changes
+
+- d02b355: Update `body-parser` to 1.20.9 to pick up security fixes for [GHSA-v422-hmwv-36x6](https://github.com/expressjs/body-parser/security/advisories/GHSA-v422-hmwv-36x6) and [GHSA-27r3-jxmh-p828](https://github.com/expressjs/body-parser/security/advisories/GHSA-27r3-jxmh-p828).
+- 69a2191: Bump `undici` to 7.30.2 to pick up the upstream security fixes released in that version.
+
 ## 4.3.0
 
 ### Minor Changes

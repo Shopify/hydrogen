@@ -3,7 +3,7 @@ import { act, render, waitFor } from "@testing-library/react";
 import { createElement, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { configureCartEndpoint, resetStandardActionsForTests } from "../core/cart/cart";
 import type { CartData } from "../core/cart/state";
@@ -17,7 +17,7 @@ const FR_CA = { language: "FR", country: "CA", pathPrefix: "/fr-ca" } as const;
 const EN_CA = { language: "EN", country: "CA", pathPrefix: "/en-ca" } as const;
 const CART: CartData = { ...EMPTY_CART_DATA, id: "gid://shopify/Cart/123", totalQuantity: 1 };
 
-let fetchMock: ReturnType<typeof vi.fn>;
+let fetchMock: Mock;
 
 function requestedUrls(): unknown[] {
   return fetchMock.mock.calls.map(([url]) => url);

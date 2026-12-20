@@ -8,7 +8,7 @@ export {
   useCollectionActions,
   useCollectionForm,
 } from "./collection";
-export type { CollectionActions, CollectionData } from "./collection";
+export type { CollectionActions, CollectionData, SearchCollectionData } from "./collection";
 export { LocaleProvider, useLocale } from "./locale";
 export {
   PredictiveSearchProvider,
@@ -18,11 +18,16 @@ export {
 } from "./predictive-search";
 export type {
   PredictiveSearchActions,
+  PredictiveSearchFormNavigateOptions,
   PredictiveSearchFormPropsOptions,
   PredictiveSearchFormResult,
   PredictiveSearchQueryInputPropsOptions,
 } from "./predictive-search";
 export { createProductComponents, useProductForm } from "./product";
+export { CollectionView } from "./collection-view";
+export type { CollectionViewProps } from "./collection-view";
+export { ProductView } from "./product-view";
+export type { ProductViewProps } from "./product-view";
 export { ShopPayButton } from "./shop-pay";
 export type { ShopPayButtonProps } from "./shop-pay";
 export { ShopifyScripts } from "./shopify-scripts";

@@ -1,11 +1,17 @@
+import type { AnchorHTMLAttributes } from "react";
 import { describe, expectTypeOf, it } from "vitest";
 
 import {
   createPredictiveSearchServerHandlers,
+  getSearchLinkProps,
   type PredictiveSearchDataFromHandlers,
 } from "../core/index";
 import { gql } from "../graphql";
-import { usePredictiveSearch, usePredictiveSearchForm } from "./predictive-search";
+import {
+  usePredictiveSearch,
+  usePredictiveSearchForm,
+  type PredictiveSearchFormPropsOptions,
+} from "./predictive-search";
 
 const predictiveSearchHandlers = createPredictiveSearchServerHandlers({
   fragments: {
@@ -57,5 +63,44 @@ describe("predictive search React types", () => {
     }
 
     void Consumer;
+  });
+
+  it("takes onNavigate, or onSubmit and preventDefault, on the search form", () => {
+    function Consumer() {
+      const { formProps } = usePredictiveSearchForm();
+
+      formProps({ className: "search", onNavigate: (url) => url });
+      formProps({ preventDefault: true, onSubmit: () => {} });
+
+      // @ts-expect-error onNavigate submits the form, so it replaces onSubmit
+      formProps({ onNavigate: () => {}, onSubmit: () => {} });
+
+      // @ts-expect-error onNavigate cancels the native submission already
+      formProps({ onNavigate: () => {}, preventDefault: true });
+    }
+
+    void Consumer;
+  });
+
+  it("forwards the rest of the form props options with a wrapped onSubmit", () => {
+    function SearchForm(props: PredictiveSearchFormPropsOptions) {
+      const { formProps } = usePredictiveSearchForm();
+      const { onSubmit, ...rest } = props;
+
+      formProps({
+        ...rest,
+        onSubmit: (event, term) => {
+          onSubmit?.(event, term);
+        },
+      });
+    }
+
+    void SearchForm;
+  });
+
+  it("spreads search link props on an anchor", () => {
+    const props = getSearchLinkProps("/search?q=hat", { onNavigate: (url) => url });
+
+    expectTypeOf(props).toExtend<AnchorHTMLAttributes<HTMLAnchorElement>>();
   });
 });

@@ -3,8 +3,8 @@
 	import type { HeaderCollection } from '@shared/header';
 	import { onMount } from 'svelte';
 
-	import { cartState } from '$lib/cart';
-	import { CART_DRAWER_ID, openCartDrawer, supportsDialogCommands } from '$lib/cart-drawer';
+	import { cartState } from '#lib/cart.ts';
+	import { CART_DRAWER_ID, openCartDrawer, supportsDialogCommands } from '#lib/cart-drawer.ts';
 
 	let { collections }: { collections: HeaderCollection[] } = $props();
 

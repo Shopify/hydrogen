@@ -30,6 +30,7 @@ import {
   type PredictiveSearchStore,
 } from "../core/predictive-search";
 import { PREDICTIVE_SEARCH_API_PATH } from "../core/predictive-search/constants";
+import { isSameTabGetSubmission, navigateFromSearchForm } from "../core/predictive-search/navigate";
 import { applyI18nPathPrefix } from "../core/standard-routes/path";
 import { useLocalePathPrefix } from "./locale";
 
@@ -63,6 +64,7 @@ interface PredictiveSearchFormSubmitOptions {
   preventDefault?: boolean;
   /** Runs on submit with the event and the search term. Call `event.preventDefault()` to cancel both the page navigation and the browser search. */
   onSubmit?: (event: SubmitEvent<HTMLFormElement>, term: string) => void;
+  onNavigate?: never;
 }
 
 /**
@@ -75,6 +77,31 @@ export type PredictiveSearchFormPropsOptions = Omit<
   "onSubmit"
 > &
   PredictiveSearchFormSubmitOptions;
+
+/**
+ * Form attributes for a search form that opens the search page with your router on submit.
+ * You cannot pass `onSubmit` or `preventDefault` together with `onNavigate`.
+ *
+ * Any standard form attribute works. Attributes that you pass override the default action, method, and role.
+ */
+export type PredictiveSearchFormNavigateOptions = Omit<
+  FormHTMLAttributes<HTMLFormElement>,
+  "onSubmit"
+> & {
+  /**
+   * Opens the search page with your router, in place of a browser GET submission in the current
+   * tab, and sends Shopify's `shopify:search:update` event. A POST submission or another target,
+   * also from the button's `formmethod` or `formtarget` or from `<base target>`, stays with the
+   * browser. Gets the URL of the GET submission: the clicked submit button's `formaction`, or else
+   * the form's action, with the form fields, the button's name and value, and the trimmed term in
+   * `q`. Return your router's navigation promise, if any. The event starts at the form before
+   * `onNavigate` runs when the Standard Events module is loaded, and otherwise after the module
+   * loads, from the document when the form is gone.
+   */
+  onNavigate: (url: string) => unknown;
+  preventDefault?: never;
+  onSubmit?: never;
+};
 
 /**
  * Input attributes and a change callback for the search input.
@@ -107,9 +134,12 @@ export type PredictiveSearchFormResult = {
    * Returns the attributes for the search form.
    *
    * By default, submitting the form opens the search page at the provider's search action.
-   * Pass `preventDefault: true` to run the search in the browser and stay on the current page.
+   * Pass `onNavigate` to open it with your router and send Shopify's `shopify:search:update`
+   * event, or `preventDefault: true` to run the search in the browser and stay on the current page.
    */
-  formProps(options?: PredictiveSearchFormPropsOptions): FormHTMLAttributes<HTMLFormElement>;
+  formProps(
+    options?: PredictiveSearchFormPropsOptions | PredictiveSearchFormNavigateOptions,
+  ): FormHTMLAttributes<HTMLFormElement>;
   /**
    * Returns the attributes for the search input, which searches as the customer types.
    *
@@ -346,13 +376,22 @@ export function usePredictiveSearchForm(): PredictiveSearchFormResult {
   );
 
   const formProps = useCallback(
-    (props: PredictiveSearchFormPropsOptions = {}): FormHTMLAttributes<HTMLFormElement> => {
-      const { onSubmit, preventDefault, ...attributes } = props;
+    (
+      props: PredictiveSearchFormPropsOptions | PredictiveSearchFormNavigateOptions = {},
+    ): FormHTMLAttributes<HTMLFormElement> => {
+      const { onSubmit, onNavigate, preventDefault, ...attributes } = props;
 
       return {
         ...getPredictiveSearchFormAttributes(searchAction),
         ...attributes,
         onSubmit: (event: SubmitEvent<HTMLFormElement>) => {
+          if (onNavigate) {
+            const form = event.currentTarget;
+            const { submitter } = event.nativeEvent;
+            if (event.defaultPrevented || !isSameTabGetSubmission(form, submitter)) return;
+            event.preventDefault();
+            return navigateFromSearchForm(form, onNavigate, submitter);
+          }
           const term = readPredictiveSearchFormTerm(new FormData(event.currentTarget));
           onSubmit?.(event, term);
           if (event.defaultPrevented) return;

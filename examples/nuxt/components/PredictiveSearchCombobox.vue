@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import {
   getPredictiveSearchItemUrl,
+  getSearchLinkProps,
+  getSearchResultUrl,
   type PredictiveSearchData,
   type PredictiveSearchResourceItem,
   type MoneyV2,
 } from "@shopify/hydrogen";
+import { ProductView } from "@shopify/hydrogen/vue";
 
 import { formatMoney } from "~/storefront/money";
 import {
@@ -19,7 +22,10 @@ type PredictiveSearchItems = PredictiveSearchData["items"];
 const SEARCH_ENDPOINT = "/search";
 const THUMBNAIL_SIZE_IN_PIXELS = 56;
 
+const route = useRoute();
+const router = useRouter();
 const isOpen = ref(false);
+const searchInput = ref<HTMLInputElement | null>(null);
 const { clear, search } = usePredictiveSearchActions();
 const { formProps, register } = usePredictiveSearchForm();
 const state = usePredictiveSearch();
@@ -34,6 +40,24 @@ function closeSearch() {
   clear();
 }
 
+async function openSearchPage(url: string) {
+  closeSearch();
+  // Closes the on-screen keyboard. The empty box doesn't search the old term again on focus.
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  if (searchInput.value) searchInput.value.value = "";
+  // The search page discards its unsubmitted term and price, also for a search of the URL on screen.
+  window.dispatchEvent(new Event("header-search"));
+  const samePage = router.resolve(url).fullPath === route.fullPath;
+  await navigateTo(url);
+  // The focus watcher in app.vue runs only when the URL changes, so a search of the URL on screen
+  // moves focus to the page here. Otherwise the blur leaves it on the document body.
+  if (samePage) document.getElementById("main-content")?.focus({ preventScroll: true });
+}
+
+function searchLinkProps(url: string) {
+  return getSearchLinkProps(url, { onNavigate: openSearchPage });
+}
+
 function handleBlur(event: FocusEvent) {
   const nextFocusTarget = event.relatedTarget;
   if (nextFocusTarget instanceof Node && (event.currentTarget as Node).contains(nextFocusTarget)) {
@@ -45,13 +69,8 @@ function handleBlur(event: FocusEvent) {
 function handleFocus(event: FocusEvent) {
   isOpen.value = true;
   void search((event.currentTarget as HTMLInputElement).value);
-}
-
-function getSearchPageUrl(searchTerm: string): string {
-  const trimmed = searchTerm.trim();
-  if (!trimmed) return SEARCH_ENDPOINT;
-  const searchParams = new URLSearchParams({ q: trimmed });
-  return `${SEARCH_ENDPOINT}?${searchParams}`;
+  // Loads the search page ahead, as a NuxtLink to it does.
+  void preloadRouteComponents(SEARCH_ENDPOINT);
 }
 
 function getPredictiveSearchResourceUrl(
@@ -81,8 +100,9 @@ const showPanel = computed(() => isOpen.value && term.value);
 
 <template>
   <div class="relative" @blur="handleBlur">
-    <form v-bind="formProps({ onSubmit: closeSearch })" class="flex items-center gap-1">
+    <form v-bind="formProps({ onNavigate: openSearchPage })" class="flex items-center gap-1">
       <input
+        ref="searchInput"
         v-bind="
           register('query', {
             'aria-label': 'Search products',
@@ -128,13 +148,12 @@ const showPanel = computed(() => isOpen.value && term.value);
           <h2 class="mb-2 text-xs font-bold tracking-wider text-black/40 uppercase">Suggestions</h2>
           <ul class="space-y-1">
             <li v-for="query in result.items.queries" :key="query.text">
-              <NuxtLink
-                :to="getPredictiveSearchItemUrl(query)"
+              <a
+                v-bind="searchLinkProps(getPredictiveSearchItemUrl(query))"
                 class="flex items-center gap-3 rounded-lg p-2 hover:bg-black/5"
-                @click="closeSearch"
               >
                 <span class="text-sm font-medium">{{ query.text }}</span>
-              </NuxtLink>
+              </a>
             </li>
           </ul>
         </section>
@@ -144,27 +163,29 @@ const showPanel = computed(() => isOpen.value && term.value);
           <h2 class="mb-2 text-xs font-bold tracking-wider text-black/40 uppercase">Products</h2>
           <ul class="space-y-1">
             <li v-for="product in result.items.products" :key="product.id">
-              <NuxtLink
-                :to="getPredictiveSearchResourceUrl(product, term)"
-                class="flex items-center gap-3 rounded-lg p-2 hover:bg-black/5"
-                @click="closeSearch"
-              >
-                <img
-                  v-if="variantImageUrl(product)"
-                  :src="variantImageUrl(product)"
-                  :alt="variantImageAlt(product)"
-                  :width="THUMBNAIL_SIZE_IN_PIXELS"
-                  :height="THUMBNAIL_SIZE_IN_PIXELS"
-                  class="size-14 shrink-0 rounded object-cover"
-                />
-                <span v-else class="block size-14 shrink-0 rounded bg-black/5" />
-                <span class="min-w-0">
-                  <span class="block truncate text-sm font-medium">{{ product.title }}</span>
-                  <span v-if="variantPrice(product)" class="block text-xs text-black/50">
-                    {{ formatMoney(variantPrice(product)!) }}
+              <ProductView :product="product" context="search" class="block">
+                <NuxtLink
+                  :to="getPredictiveSearchResourceUrl(product, term)"
+                  class="flex items-center gap-3 rounded-lg p-2 hover:bg-black/5"
+                  @click="closeSearch"
+                >
+                  <img
+                    v-if="variantImageUrl(product)"
+                    :src="variantImageUrl(product)"
+                    :alt="variantImageAlt(product)"
+                    :width="THUMBNAIL_SIZE_IN_PIXELS"
+                    :height="THUMBNAIL_SIZE_IN_PIXELS"
+                    class="size-14 shrink-0 rounded object-cover"
+                  />
+                  <span v-else class="block size-14 shrink-0 rounded bg-black/5" />
+                  <span class="min-w-0">
+                    <span class="block truncate text-sm font-medium">{{ product.title }}</span>
+                    <span v-if="variantPrice(product)" class="block text-xs text-black/50">
+                      {{ formatMoney(variantPrice(product)!) }}
+                    </span>
                   </span>
-                </span>
-              </NuxtLink>
+                </NuxtLink>
+              </ProductView>
             </li>
           </ul>
         </section>
@@ -236,13 +257,14 @@ const showPanel = computed(() => isOpen.value && term.value);
         </section>
 
         <!-- View all results -->
-        <NuxtLink
-          :to="getSearchPageUrl(term)"
+        <a
+          v-bind="
+            searchLinkProps(getSearchResultUrl({ baseUrl: SEARCH_ENDPOINT, term: term.trim() }))
+          "
           class="block text-sm font-semibold"
-          @click="closeSearch"
         >
           View all results for "{{ term }}" →
-        </NuxtLink>
+        </a>
       </div>
     </div>
   </div>
