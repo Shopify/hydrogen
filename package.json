@@ -66,7 +66,7 @@
       "@ai-sdk/provider-utils@3>undici": "6.29.2",
       "tsup@8>esbuild": "^0.28.1",
       "@shopify/cli@3>esbuild": "^0.28.1",
-      "@mapbox/node-pre-gyp@2>tar": "^8.0.2",
+      "@mapbox/node-pre-gyp@2>tar": "8.1.9",
       "js-beautify@2>glob": "^14.0.6",
       "editorconfig@3>minimatch": "^11.0.10",
       "graphql-config@5>minimatch": "^11.0.10",
