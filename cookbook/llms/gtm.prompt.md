@@ -255,7 +255,7 @@ Insert Google Tag Manager tracking code in the head and body sections.
 @@ -153,8 +154,32 @@ export function Layout({children}: {children?: React.ReactNode}) {
          <link rel="stylesheet" href={appStyles}></link>
          <Meta />
-         <Links />
+         <Links nonce={typeof document === 'undefined' ? nonce : ''} />
 +        {/* @description Add Google Tag Manager script to head */}
 +        <Script
 +          nonce={nonce}
