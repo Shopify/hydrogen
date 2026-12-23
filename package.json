@@ -80,7 +80,7 @@
       "yaml-language-server@1>yaml": "2.8.4",
       "zod@>=4 <4.6.6": "4.6.7",
       "qs@>=6 <6.17.0": "6.17.1",
-      "domutils": "4.1.0"
+      "css-select@6>domutils@>=3 <4.1.0": "4.1.0"
     },
     "onlyBuiltDependencies": [
       "lefthook"
