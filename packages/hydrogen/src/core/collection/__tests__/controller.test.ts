@@ -359,6 +359,21 @@ describe("createCollectionController on a collection page", () => {
     ]);
   });
 
+  it("sends Storefront API taxonomy filters in the Standard Events shape", async () => {
+    const { store } = await started();
+
+    store.setFilters([
+      {
+        available: null,
+        taxonomyMetafield: { namespace: "shopify", key: "color.pattern", value: "striped" },
+      },
+    ]);
+
+    expect(updates().map((event) => event.productFilters)).toStrictEqual([
+      [{ taxonomyMetafield: { key: "shopify.color.pattern", value: "striped" } }],
+    ]);
+  });
+
   it("sends nothing when the filters and sort don't change, but still navigates", async () => {
     const { store, navigate } = await started();
 
@@ -632,6 +647,24 @@ describe("createCollectionController on a search page", () => {
     expect(navigate).toHaveBeenCalledExactlyOnceWith("?q=shirt&filter.p.vendor=Acme", "replace");
     expect(searches().map((event) => event.search)).toStrictEqual([
       { query: "shirt", productFilters: [{ productVendor: "Acme" }] },
+    ]);
+  });
+
+  it("sends Storefront API taxonomy filters as Standard Events filters", async () => {
+    const { store } = await started(results("q=shirt", 12), "q=shirt");
+
+    store.setFilters([
+      {
+        available: null,
+        taxonomyMetafield: { namespace: "shopify", key: "color.pattern", value: "striped" },
+      },
+    ]);
+
+    expect(searches().map((event) => event.search)).toStrictEqual([
+      {
+        query: "shirt",
+        productFilters: [{ taxonomyMetafield: { key: "shopify.color.pattern", value: "striped" } }],
+      },
     ]);
   });
 

@@ -2,7 +2,7 @@ import type * as StandardEvents from "../../../vendor/standard-events";
 import { getLogger } from "../logging";
 import { withStandardEvents } from "../shopify-scripts/load-standard-events";
 import { isSearchData, type CollectionData, type SearchCollectionData } from "./collection";
-import type { CollectionState } from "./state";
+import type { CollectionState, ProductFilter } from "./state";
 
 const log = getLogger("collection");
 
@@ -15,6 +15,7 @@ export type BrowseState = Pick<CollectionState, "query" | "filters" | "sortKey" 
 type PageData = CollectionData | SearchCollectionData;
 type CollectionPayload = Omit<StandardEvents.CollectionUpdatePayload, "promise">;
 type SearchPayload = Omit<StandardEvents.SearchUpdatePayload, "promise">;
+type StandardProductFilter = NonNullable<CollectionPayload["productFilters"]>[number];
 
 /**
  * What makes the update events of one page kind, such as `shopify:collection:update`. The event
@@ -152,7 +153,7 @@ export const collectionUpdateSpec: UpdateEventsSpec<
     const { id, handle, productsCount } = data;
     if (id === undefined || productsCount === undefined) return undefined;
     const payload: CollectionPayload = { collection: { id, handle, productsCount } };
-    if (filters.length > 0) payload.productFilters = filters;
+    if (filters.length > 0) payload.productFilters = filters.map(toStandardProductFilter);
     if (sortKey !== undefined) payload.sortKey = sortKey;
     return payload;
   },
@@ -188,7 +189,7 @@ export function createSearchPayload({
   sortKey,
 }: BrowseState): SearchPayload["search"] {
   const search: SearchPayload["search"] = { query };
-  if (filters.length > 0) search.productFilters = filters;
+  if (filters.length > 0) search.productFilters = filters.map(toStandardProductFilter);
   // Search sorts only by relevance or price. Standard Events' `getSortKey` maps sort values the
   // same way.
   if (sortKey !== undefined) search.sortKey = sortKey === "PRICE" ? "PRICE" : "RELEVANCE";
@@ -207,4 +208,75 @@ export function guard(run: () => void, message: string): void {
   } catch (error) {
     log.error(message, { error });
   }
+}
+
+/** Creates the collection update payload with filters in the Standard Events shape. */
+export function createCollectionUpdatePayload(
+  collection: CollectionPayload["collection"],
+  { filters, sortKey }: BrowseState,
+): CollectionPayload {
+  const payload: CollectionPayload = { collection };
+  if (filters.length > 0) payload.productFilters = filters.map(toStandardProductFilter);
+  if (sortKey !== undefined) payload.sortKey = sortKey;
+  return payload;
+}
+
+/** Converts Storefront API filters to the older Standard Events payload shape. */
+function toStandardProductFilter(filter: ProductFilter): StandardProductFilter {
+  return {
+    ...optionalStandardField("available", filter.available),
+    ...optionalStandardField("category", filter.category),
+    ...optionalStandardField("price", toStandardPriceFilter(filter.price)),
+    ...optionalStandardField("productMetafield", toStandardMetafield(filter.productMetafield)),
+    ...optionalStandardField("productType", filter.productType),
+    ...optionalStandardField("productVendor", filter.productVendor),
+    ...optionalStandardField("tag", filter.tag),
+    ...optionalStandardField(
+      "taxonomyMetafield",
+      toStandardTaxonomyMetafield(filter.taxonomyMetafield),
+    ),
+    ...optionalStandardField("variantMetafield", toStandardMetafield(filter.variantMetafield)),
+    ...optionalStandardField("variantOption", filter.variantOption),
+  };
+}
+
+function optionalStandardField<K extends keyof StandardProductFilter>(
+  key: K,
+  value: StandardProductFilter[K] | null | undefined,
+): Partial<StandardProductFilter> {
+  return value == null ? {} : { [key]: value };
+}
+
+function toStandardPriceFilter(
+  price: ProductFilter["price"],
+): StandardProductFilter["price"] | undefined {
+  if (price == null || (price.min == null && price.max == null)) return undefined;
+
+  return {
+    ...(price.min == null ? {} : { min: price.min }),
+    ...(price.max == null ? {} : { max: price.max }),
+  };
+}
+
+function toStandardMetafield(
+  metafield: ProductFilter["productMetafield"] | ProductFilter["variantMetafield"],
+): StandardProductFilter["productMetafield"] | undefined {
+  if (metafield == null) return undefined;
+
+  return {
+    namespace: metafield.namespace,
+    key: metafield.key,
+    ...(metafield.value == null ? {} : { value: metafield.value }),
+  };
+}
+
+function toStandardTaxonomyMetafield(
+  metafield: ProductFilter["taxonomyMetafield"],
+): StandardProductFilter["taxonomyMetafield"] | undefined {
+  if (metafield == null) return undefined;
+
+  return {
+    key: `${metafield.namespace}.${metafield.key}`,
+    value: metafield.value,
+  };
 }
