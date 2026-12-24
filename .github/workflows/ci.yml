@@ -260,21 +260,10 @@ jobs:
         # because they require a static redirect URL so we have a different CI
         # job to test Customer Account specific features.
         # The @customer-account tag is defined in e2e/specs/skeleton/customerAccount.spec.ts
+        # Failure details are in this job log, so CI does not keep an HTML report.
         run: pnpm exec playwright test --grep-invert "@customer-account"
         env:
           EJSON_PRIVATE_KEY: ${{ secrets.EJSON_PRIVATE_KEY }}
-
-      - name: 📤 Upload Playwright Report
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        if: ${{ failure() }}
-        with:
-          name: playwright-report
-          path: |
-            playwright-report/
-            !playwright-report/trace/**
-            !playwright-report/data/*.zip
-          if-no-files-found: warn
-          retention-days: 30
 
   test_scaffolding:
     name: ⬣ Scaffolding tests (${{ matrix.os }} / ${{ matrix.pm }})
@@ -501,23 +490,12 @@ jobs:
           echo "$HOME/go/bin" >> $GITHUB_PATH
 
       - name: 🧪 Run Customer Account E2E tests
+        # Failure details are in this job log, so CI does not keep an HTML report.
         run: pnpm exec playwright test --project=skeleton e2e/specs/skeleton/customerAccount.spec.ts
         env:
           CUSTOMER_ACCOUNT_URL: ${{ steps.deployment_info.outputs.url }}
           OXYGEN_AUTH_BYPASS_TOKEN: ${{ steps.deployment_info.outputs.auth_bypass_token }}
           EJSON_PRIVATE_KEY: ${{ secrets.EJSON_PRIVATE_KEY }}
-
-      - name: 📤 Upload Playwright Report
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        if: ${{ failure() }}
-        with:
-          name: playwright-report-customer-account
-          path: |
-            playwright-report/
-            !playwright-report/trace/**
-            !playwright-report/data/*.zip
-          if-no-files-found: warn
-          retention-days: 30
 
   test_unit:
     name: ⬣ Unit tests
