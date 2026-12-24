@@ -1,5 +1,11 @@
 # @shopify/hydrogen
 
+## 2026.4.1
+
+### Patch Changes
+
+- Fix the `/graphiql` route, which showed a blank page after GraphiQL 6 was released. The route now loads pinned versions of GraphiQL and its plugins from the CDN. ([#4539](https://github.com/Shopify/hydrogen/pull/4539)) by [@fredericoo](https://github.com/fredericoo)
+
 ## 2026.4.0
 
 ### Major Changes

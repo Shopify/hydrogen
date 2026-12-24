@@ -1,5 +1,12 @@
 # skeleton
 
+## 2026.4.1
+
+### Patch Changes
+
+- Updated dependencies [[`64329c77cf4daca3b544f6232cfba8d18ae85fc1`](https://github.com/Shopify/hydrogen/commit/64329c77cf4daca3b544f6232cfba8d18ae85fc1)]:
+  - @shopify/hydrogen@2026.4.1
+
 ## 2026.4.0
 
 ### Major Changes
